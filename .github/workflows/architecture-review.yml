@@ -25,7 +25,7 @@ name: Architecture review
 
 on:
   schedule:
-    - cron: "0 3 * * *" # 03:00 UTC = 08:30 IST
+    - cron: "0 23 * * *" # 23:00 UTC = 04:30 IST
   workflow_dispatch:
     inputs:
       scope:
