@@ -1,0 +1,122 @@
+{
+"0": {
+"cik_str": 320193,
+"ticker": "AAPL",
+"title": "Apple Inc."
+},
+"1": {
+"cik_str": 789019,
+"ticker": "MSFT",
+"title": "MICROSOFT CORP"
+},
+"2": {
+"cik_str": 1045810,
+"ticker": "NVDA",
+"title": "NVIDIA CORP"
+},
+"3": {
+"cik_str": 1652044,
+"ticker": "GOOGL",
+"title": "Alphabet Inc."
+},
+"4": {
+"cik_str": 1018724,
+"ticker": "AMZN",
+"title": "AMAZON COM INC"
+},
+"5": {
+"cik_str": 1326801,
+"ticker": "META",
+"title": "Meta Platforms, Inc."
+},
+"6": {
+"cik_str": 1318605,
+"ticker": "TSLA",
+"title": "Tesla, Inc."
+},
+"7": {
+"cik_str": 1067983,
+"ticker": "BRK-B",
+"title": "BERKSHIRE HATHAWAY INC"
+},
+"8": {
+"cik_str": 19617,
+"ticker": "JPM",
+"title": "JPMORGAN CHASE & CO"
+},
+"9": {
+"cik_str": 1640147,
+"ticker": "SNOW",
+"title": "Snowflake Inc."
+},
+"10": {
+"cik_str": 1754301,
+"ticker": "FOXA",
+"title": "Fox Corp"
+},
+"11": {
+"cik_str": 79282,
+"ticker": "BRO",
+"title": "BROWN & BROWN, INC."
+},
+"12": {
+"cik_str": 1874178,
+"ticker": "RIVN",
+"title": "Rivian Automotive, Inc. / DE"
+},
+"13": {
+"cik_str": 1274494,
+"ticker": "FSLR",
+"title": "FIRST SOLAR, INC."
+},
+"14": {
+"cik_str": 14693,
+"ticker": "BF-B",
+"title": "BROWN FORMAN CORP"
+},
+"15": {
+"cik_str": 1418121,
+"ticker": "APLE",
+"title": "Apple Hospitality REIT, Inc."
+},
+"16": {
+"cik_str": 1424929,
+"ticker": "FOXF",
+"title": "FOX FACTORY HOLDING CORP"
+},
+"17": {
+"cik_str": 1999111,
+"ticker": "MTTAF",
+"title": "Meta Critical Minerals Inc."
+},
+"18": {
+"cik_str": 1652044,
+"ticker": "GOOG",
+"title": "Alphabet Inc."
+},
+"19": {
+"cik_str": 1067983,
+"ticker": "BRK-A",
+"title": "BERKSHIRE HATHAWAY INC"
+},
+"20": {
+"cik_str": 19617,
+"ticker": "JPM-PC",
+"title": "JPMORGAN CHASE & CO"
+},
+"21": {
+"cik_str": 1754301,
+"ticker": "FOX",
+"title": "Fox Corp"
+},
+"22": {
+"cik_str": 14693,
+"ticker": "BF-A",
+"title": "BROWN FORMAN CORP"
+},
+"23": {
+"cik_str": 1326801,
+"ticker": "METAM",
+"title": "Meta Platforms, Inc."
+}
+}

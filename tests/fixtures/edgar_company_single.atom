@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+  <feed xmlns="http://www.w3.org/2005/Atom">
+    <author>
+      <email>webmaster@sec.gov</email>
+      <name>Webmaster</name>
+    </author>
+    <company-info>
+      <addresses>
+        <address type="mailing">
+          <city>SAN FRANCISCO</city>
+          <state>CA</state>
+          <street1>548 MARKET STREET</street1>
+          <street2>PMB 90375</street2>
+          <zip>94104</zip>
+        </address>
+        <address type="business">
+          <city>SAN FRANCISCO</city>
+          <phone>415-236-0599</phone>
+          <state>CA</state>
+          <street1>548 MARKET STREET</street1>
+          <street2>PMB 90375</street2>
+          <zip>94104</zip>
+        </address>
+      </addresses>
+      <assigned-sic>7372</assigned-sic>
+      <assigned-sic-desc>SERVICES-PREPACKAGED SOFTWARE</assigned-sic-desc>
+      <assigned-sic-href>https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;SIC=7372&amp;owner=include&amp;count=40</assigned-sic-href>
+      <cik>0002130357</cik>
+      <cik-href>https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK=0002130357&amp;owner=include&amp;count=40</cik-href>
+      <conformed-name>Anthropic, PBC</conformed-name>
+      <fiscal-year-end>1231</fiscal-year-end>
+      <state-location>CA</state-location>
+      <state-location-href>https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;State=CA&amp;owner=include&amp;count=40</state-location-href>
+      <state-of-incorporation>DE</state-of-incorporation>
+    </company-info>
+    <entry>
+      <category label="form type" scheme="https://www.sec.gov/" term="8-K" />
+      <content type="text/xml">
+        <accession-number>0001628280-26-075973</accession-number>
+        <act>34</act>
+        <file-number>001-43542</file-number>
+        <file-number-href>https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;filenum=001-43542&amp;owner=include&amp;count=40</file-number-href>
+        <filing-date>2026-11-25</filing-date>
+        <filing-href>https://www.sec.gov/Archives/edgar/data/2130357/000162828026075973/0001628280-26-075973-index.htm</filing-href>
+        <filing-type>8-K</filing-type>
+        <film-number>261600572</film-number>
+        <form-name>Current report</form-name>
+        <items-desc>items 1.01, 3.02, 3.03, 5.03, 7.01, 8.01 and 9.01</items-desc>
+        <size>1 MB</size>
+        <xbrl_href>https://www.sec.gov/cgi-bin/viewer?action=view&amp;amp;cik=2130357&amp;amp;accession_number=0001628280-26-075973&amp;amp;xbrl_type=v</xbrl_href>
+      </content>
+      <id>urn:tag:sec.gov,2008:accession-number=0001628280-26-075973</id>
+      <link href="https://www.sec.gov/Archives/edgar/data/2130357/000162828026075973/0001628280-26-075973-index.htm" rel="alternate" type="text/html" />
+      <summary type="html">&amp;lt;b&amp;gt;Filed:&amp;lt;/b&amp;gt; 2026-11-25 &amp;lt;b&amp;gt;AccNo:&amp;lt;/b&amp;gt; 0001628280-26-075973  &amp;lt;b&amp;gt;Size:&amp;lt;/b&amp;gt; 1 MB&amp;lt;br&amp;gt;Item 1.01: Entry into a Material Definitive Agreement&amp;lt;br&amp;gt;Item 3.02: Unregistered Sales of Equity Securities&amp;lt;br&amp;gt;Item 3.03: Material Modifications to Rights of Security Holders&amp;lt;br&amp;gt;Item 5.03: Amendments to Articles of Incorporation or Bylaws; Change in Fiscal Year&amp;lt;br&amp;gt;Item 7.01: Regulation FD Disclosure&amp;lt;br&amp;gt;Item 8.01: Other Events&amp;lt;br&amp;gt;Item 9.01: Financial Statements and Exhibits</summary>
+      <title>8-K  - Current report</title>
+      <updated>2026-11-25T16:10:29-05:00</updated>
+    </entry>
+</feed>

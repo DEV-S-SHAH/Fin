@@ -1,0 +1,56 @@
+"""Cold start without a model answers the question asked, or says it cannot.
+
+Before: every cold-start question got the business overview, so "What was
+Costco's net income?" was answered with what Costco does.
+"""
+
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+
+from sandbox_engine import provenance, query_ui
+from tests.test_coldstart_overview import _META, _TENK, _StubGraph
+
+
+def _ask(question):
+    with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
+               return_value=(_TENK, dict(_META))), \
+            patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: None), \
+            patch.object(query_ui, "_model_client", lambda *a, **k: None):
+        return query_ui.ask_rag(_StubGraph(), question)
+
+
+class ColdStartWithoutModel(unittest.TestCase):
+    def test_overview_question_still_quotes_the_business(self):
+        res = _ask("What does $EXRB do?")
+        self.assertIn("warehouse robots", res["answer"])
+        self.assertEqual(res["verdict"], provenance.SUPPORTED)
+
+    def test_figure_the_filing_text_does_not_state_is_a_gap_not_an_overview(self):
+        res = _ask("What was $EXRB's net income for its latest fiscal year?")
+        self.assertNotIn("in its own words", res["answer"])
+        self.assertNotIn("warehouse robots", res["answer"])
+        self.assertEqual(res["verdict"], provenance.REFUSED)
+
+    def test_topical_question_quotes_the_passage_that_addresses_it(self):
+        res = _ask("Does $EXRB sell warehouse robots to retailers?")
+        self.assertIn("> Example Robotics, Inc. designs, manufactures and sells warehouse robots", res["answer"])
+        self.assertNotEqual(res["verdict"], provenance.REFUSED)
+
+    def test_topic_outside_the_text_read_is_a_gap(self):
+        # The cold-start slice is Item 1; the fixture's risk sentence is in 1A.
+        res = _ask("Is $EXRB exposed to supply chain risk?")
+        self.assertEqual(res["verdict"], provenance.REFUSED)
+
+
+    def test_a_named_financial_concept_must_be_in_the_quoted_sentence(self):
+        # Shares "warehouse robots" and "retailers" with the business sentence,
+        # but asks for net income, which that sentence does not state. (Costco:
+        # "net income" was answered with a sentence about net sales.)
+        res = _ask("What was $EXRB's net income from warehouse robots sold to retailers?")
+        self.assertEqual(res["verdict"], provenance.REFUSED)
+
+
+if __name__ == "__main__":
+    unittest.main()

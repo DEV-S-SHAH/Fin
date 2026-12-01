@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+  <feed xmlns="http://www.w3.org/2005/Atom">
+    <author>
+      <email>webmaster@sec.gov</email>
+      <name>Webmaster</name>
+    </author>
+    <entry>
+      <content type="text/xml">
+        <company-info>
+          <addresses>
+            <address type="business">
+              <city>PLEASANTON</city>
+              <phone>925-694-8866</phone>
+              <state>CA</state>
+              <street1>7041 KOLL CENTER PKWY STE# 140</street1>
+              <zip>94566</zip>
+            </address>
+            <address type="mailing">
+              <city>PLEASANTON</city>
+              <state>CA</state>
+              <street1>7041 KOLL CENTER PKWY STE# 140</street1>
+              <zip>94566</zip>
+            </address>
+          </addresses>
+          <cancelled-ma-flag>N</cancelled-ma-flag>
+          <cik>0002024387</cik>
+          <fiscal-year-end>1231</fiscal-year-end>
+          <irs-number>993035828</irs-number>
+          <name>ANTHROPIC - A SERIES OF AURUM VP FUND LLC</name>
+          <revoked-ma-flag>N</revoked-ma-flag>
+          <state>CA</state>
+          <state-of-incorporation>DE</state-of-incorporation>
+        </company-info>
+      </content>
+      <id>urn:tag:www.sec.gov:cik=0002024387</id>
+      <link href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK=0002024387&amp;owner=exclude&amp;hidefilings=0" type="text/html" />
+      <summary type="html">&lt;strong&gt;CIK:&lt;/strong&gt; 0002024387, &lt;strong&gt;State:&lt;/strong&gt; CA</summary>
+      <title>ANTHROPIC - A SERIES OF AURUM VP FUND LLC</title>
+      <updated>2026-12-01T04:13:51-05:00</updated>
+    </entry>
+<entry>
+      <content type="text/xml">
+        <company-info>
+          <addresses>
+            <address type="business">
+              <city>MIAMI</city>
+              <phone>8024440039</phone>
+              <state>FL</state>
+              <street1>382 NE 191ST</street1>
+              <street2>PMB 88102</street2>
+              <zip>33179</zip>
+            </address>
+            <address type="mailing">
+              <city>MIAMI</city>
+              <state>FL</state>
+              <street1>382 NE 191ST</street1>
+              <street2>PMB 88102</street2>
+              <zip>33179</zip>
+            </address>
+          </addresses>
+          <cancelled-ma-flag>N</cancelled-ma-flag>
+          <cik>0001980650</cik>
+          <fiscal-year-end>1231</fiscal-year-end>
+          <irs-number>000000000</irs-number>
+          <name>Anthropic - Incepto AGI Funds LLC</name>
+          <revoked-ma-flag>N</revoked-ma-flag>
+          <state>FL</state>
+          <state-of-incorporation>DE</state-of-incorporation>
+        </company-info>
+      </content>
+      <id>urn:tag:www.sec.gov:cik=0001980650</id>
+      <link href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK=0001980650&amp;owner=exclude&amp;hidefilings=0" type="text/html" />
+      <summary type="html">&lt;strong&gt;CIK:&lt;/strong&gt; 0001980650, &lt;strong&gt;State:&lt;/strong&gt; FL</summary>
+      <title>Anthropic - Incepto AGI Funds LLC</title>
+      <updated>2026-12-01T04:13:51-05:00</updated>
+    </entry>
+<entry>
+      <content type="text/xml">
+        <company-info>
+          <addresses>
+            <address type="business">
+              <city>MIAMI</city>
+              <phone>8506284201</phone>
+              <state>FL</state>
+              <street1>382 NE 191ST</street1>
+              <street2>PMB 88102</street2>
+              <zip>33179</zip>
+            </address>
+            <address type="mailing">
+              <city>MIAMI</city>
+              <state>FL</state>
+              <street1>382 NE 191ST</street1>
+              <street2>PMB 88102</street2>
+              <zip>33179</zip>
+            </address>
+          </addresses>
+          <cancelled-ma-flag>N</cancelled-ma-flag>
+          <cik>0001975481</cik>
+          <fiscal-year-end>1231</fiscal-year-end>
+          <irs-number>000000000</irs-number>
+          <name>Anthropic - Iron Pine GoldenArc Co-Invest, LLC</name>
+          <revoked-ma-flag>N</revoked-ma-flag>
+          <state>FL</state>
+          <state-of-incorporation>DE</state-of-incorporation>
+        </company-info>
+      </content>
+      <id>urn:tag:www.sec.gov:cik=0001975481</id>
+      <link href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK=0001975481&amp;owner=exclude&amp;hidefilings=0" type="text/html" />
+      <summary type="html">&lt;strong&gt;CIK:&lt;/strong&gt; 0001975481, &lt;strong&gt;State:&lt;/strong&gt; FL</summary>
+      <title>Anthropic - Iron Pine GoldenArc Co-Invest, LLC</title>
+      <updated>2026-12-01T04:13:51-05:00</updated>
+    </entry>
+<entry>
+      <content type="text/xml">
+        <company-info>
+          <addresses>
+            <address type="business">
+              <city>SAN FRANCISCO</city>
+              <phone>415-236-0599</phone>
+              <state>CA</state>
+              <street1>548 MARKET STREET</street1>
+              <street2>PMB 90375</street2>
+              <zip>94104</zip>
+            </address>
+            <address type="mailing">
+              <city>SAN FRANCISCO</city>
+              <state>CA</state>
+              <street1>548 MARKET STREET</street1>
+              <street2>PMB 90375</street2>
+              <zip>94104</zip>
+            </address>
+          </addresses>
+          <cancelled-ma-flag>N</cancelled-ma-flag>
+          <cik>0002130357</cik>
+          <fiscal-year-end>1231</fiscal-year-end>
+          <irs-number>861696045</irs-number>
+          <name>Anthropic, PBC</name>
+          <revoke-flag>N</revoke-flag>
+          <revoked-ma-flag>N</revoked-ma-flag>
+          <sic>7372</sic>
+          <state>CA</state>
+          <state-of-incorporation>DE</state-of-incorporation>
+        </company-info>
+      </content>
+      <id>urn:tag:www.sec.gov:cik=0002130357</id>
+      <link href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK=0002130357&amp;owner=exclude&amp;hidefilings=0" type="text/html" />
+      <summary type="html">&lt;strong&gt;CIK:&lt;/strong&gt; 0002130357, &lt;strong&gt;State:&lt;/strong&gt; CA&lt;br /&gt;&lt;strong&gt;SIC:&lt;/strong&gt; SERVICES-PREPACKAGED SOFTWARE</summary>
+      <title>Anthropic, PBC</title>
+      <updated>2026-12-01T04:13:51-05:00</updated>
+    </entry></feed>
