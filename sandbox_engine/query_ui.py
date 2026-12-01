@@ -652,6 +652,13 @@ RAG_RETRIES = int(_setting("RAG_RETRIES", "2"))
 #: and the model answers from half a graph.
 RAG_NUM_CTX = int(_setting("RAG_NUM_CTX", "16384"))
 
+#: Nemotron's reasoning trace on the main answer call. Off by default: with it
+#: on, the model wrote a long trace over the whole evidence block before the
+#: first word of the answer, and the route waits for all of it. The answer is
+#: graded by rule either way, so the trace adds latency, not integrity. Set
+#: RAG_THINKING=1 to see the trace in the worksheet again.
+RAG_THINKING = _setting("RAG_THINKING", "0").lower() in {"1", "true", "yes", "on"}
+
 #: Probing a server that is not running is a refused connection, not a hang, so
 #: the deadline only bounds a wedged one. Thirty seconds is short enough that
 #: starting ``ollama serve`` after the UI is already up is noticed without a
@@ -2619,6 +2626,21 @@ def _graph_metrics(
     }
 
 
+def _synthesis_extra_body(backend: str, *, thinking: bool) -> "dict[str, Any] | None":
+    """Backend-specific request options for the main answer call.
+
+    Ollama's knobs ride in ``extra_body`` because the hosted API would reject
+    them as unknown parameters. For NVIDIA, ``thinking`` toggles Nemotron's
+    reasoning trace (returned as ``reasoning_content``); it is sent explicitly
+    either way so the model's own default never decides the latency.
+    """
+    if backend == "ollama":
+        return {"options": {"num_ctx": RAG_NUM_CTX, "temperature": 0.2}}
+    if backend == "nvidia":
+        return {"chat_template_kwargs": {"enable_thinking": thinking}}
+    return None
+
+
 def ask_rag(
     kg: KnowledgeGraph,
     question: str,
@@ -2878,19 +2900,9 @@ def ask_rag(
         "max_tokens": 16384,
         "stream": False,
     }
-    if backend == "ollama":
-        # Ollama-specific knobs ride along in extra_body; the hosted API would
-        # reject them as unknown parameters.
-        request["extra_body"] = {
-            "options": {"num_ctx": RAG_NUM_CTX, "temperature": 0.2},
-        }
-    elif backend == "nvidia":
-        # Nemotron's thinking mode, exactly as the NVIDIA quickstart passes it.
-        # The reasoning trace comes back on the message as ``reasoning_content``
-        # and is surfaced by the worksheet view alongside the answer.
-        request["extra_body"] = {
-            "chat_template_kwargs": {"enable_thinking": True},
-        }
+    extra_body = _synthesis_extra_body(backend, thinking=RAG_THINKING)
+    if extra_body is not None:
+        request["extra_body"] = extra_body
 
     try:
         # The synthesis stage is the whole model call, from request to last
