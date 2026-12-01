@@ -1,0 +1,140 @@
+# Nightly architecture review.
+#
+# Runs the `improve-codebase-architecture` skill unattended and publishes the
+# findings to a single GitHub issue, so they arrive as a notification instead of
+# a local HTML file nobody opens.
+#
+# Read-only by construction:
+#   - the agent runs under OpenCode's `plan` agent;
+#   - the job only has `contents: read`;
+#   - the run fails if the working tree changed, and nothing is ever committed.
+#
+# Quiet by default: the issue body is replaced only when the candidate
+# fingerprint in the report changes, so an unchanged codebase produces no new
+# notification.
+#
+# Model: defaults to a free model, which needs no secrets. To use a stronger
+# one, set the repository variable ARCH_REVIEW_MODEL (provider/model) and the
+# matching provider secret (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY or
+# NVIDIA_API_KEY).
+#
+# Run it on demand:
+#   gh workflow run architecture-review.yml -f scope=sandbox_engine
+
+name: Architecture review
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 03:00 UTC = 08:30 IST
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Optional area to focus on (path, module or pain point)
+        type: string
+        default: ""
+      model:
+        description: Optional model override (provider/model)
+        type: string
+        default: ""
+
+concurrency:
+  group: architecture-review
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  review:
+    name: Scan for deepening opportunities
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ARCH_REVIEW_MODEL: ${{ inputs.model || vars.ARCH_REVIEW_MODEL || 'opencode/deepseek-v4.1-flash-free' }}
+      ARCH_REVIEW_SCOPE: ${{ inputs.scope }}
+      # Empty when the secret is not configured; OpenCode ignores absent keys.
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          # Enough history for the skill's hot-spot pass over `git log`.
+          fetch-depth: 60
+
+      - name: Install OpenCode
+        run: |
+          curl -fsSL https://opencode.ai/install | bash -s -- --no-modify-path
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.opencode/bin:$PATH"
+          opencode --version
+
+      # Fail fast and legibly when the model or its credentials are wrong,
+      # instead of burning 30 minutes and publishing a half-written report.
+      - name: Check the model answers
+        run: |
+          set -euo pipefail
+          out=$(timeout 180 opencode run --standalone --agent plan \
+            --model "$ARCH_REVIEW_MODEL" \
+            "Reply with exactly: READY" </dev/null 2>/dev/null || true)
+          # Tolerate "READY.", "ready" and stray whitespace, but not an echoed prompt.
+          normalized=$(printf '%s' "$out" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:][:punct:]')
+          if [ "$normalized" != "ready" ]; then
+            echo "::error::Model '$ARCH_REVIEW_MODEL' did not answer. Set ARCH_REVIEW_MODEL (a valid id from \`opencode models\`) and the matching provider secret, then re-run."
+            echo "Model said: $out"
+            exit 1
+          fi
+
+      - name: Run the review
+        env:
+          REPORT: ${{ runner.temp }}/architecture-review/report.md
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$REPORT")"
+          LOG="$(dirname "$REPORT")/opencode.log"
+
+          prompt=$(cat .github/architecture-review/prompt.md)
+          if [ -n "${ARCH_REVIEW_SCOPE:-}" ]; then
+            prompt="$prompt"$'\n\n---\n\nFocus this run on: '"$ARCH_REVIEW_SCOPE"
+          fi
+
+          # The agent prints the report as its final message; stdout is the report.
+          status=0
+          timeout 2100 opencode run --standalone --agent plan --auto \
+            --model "$ARCH_REVIEW_MODEL" "$prompt" >"$REPORT" 2>"$LOG" </dev/null \
+            || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::error::The review run failed with exit $status."
+            tail -40 "$LOG"
+            exit 1
+          fi
+
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::The review agent modified the working tree; refusing to publish."
+            git status --porcelain
+            exit 1
+          fi
+
+          if ! grep -q 'architecture-review-fingerprint:' "$REPORT"; then
+            echo "::error::The report is missing its fingerprint line."
+            head -40 "$REPORT"
+            exit 1
+          fi
+
+          if [ "$(wc -l <"$REPORT")" -lt 20 ]; then
+            echo "::error::The report is too short to be a review."
+            cat "$REPORT"
+            exit 1
+          fi
+
+          wc -l "$REPORT"
+
+      - name: Publish the findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ runner.temp }}/architecture-review/report.md
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 .github/scripts/publish_architecture_review.py

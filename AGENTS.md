@@ -250,6 +250,12 @@ Default five-role vocabulary (needs-triage, needs-info, ready-for-agent, ready-f
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 
+### Nightly architecture review
+
+`.github/workflows/architecture-review.yml` runs the `improve-codebase-architecture` skill once a day at 03:00 UTC and publishes the findings to the single open issue labelled `architecture-review`. It is read-only — `plan` agent, `contents: read`, no commit and no pull request — and it replaces the issue body only when the candidate fingerprint changes. The two skills it loads (`improve-codebase-architecture`, `codebase-design`) are committed under `.agents/skills/` for that reason; the rest of `.agents/` stays local. Run it on demand with `gh workflow run architecture-review.yml -f scope=<area>`.
+
+The issue is a set of candidates, not a plan: a candidate still needs review, an ADR check and the tests listed in section 7 before it is implemented.
+
 ---
 
 **End of AGENTS.md**

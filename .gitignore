@@ -56,8 +56,14 @@ data/cache/
 # Generated benchmark output (re-run the benchmarks to recreate)
 benchmarks/results/
 
-# Local agent tooling and scratch notes (not part of the app)
-.agents/
+# Local agent tooling and scratch notes (not part of the app).
+# Exception: the nightly architecture review workflow loads these two skills,
+# so they are versioned with the repo.
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/improve-codebase-architecture/
+!.agents/skills/codebase-design/
 .claude/
-prompt.md
+/prompt.md
 skills-lock.json
