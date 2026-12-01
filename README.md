@@ -159,6 +159,13 @@ Fin/
 └── .env.example
 ```
 
+## Contributing
+
+Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the setup,
+the invariants a change must preserve (provenance, company isolation, idempotency,
+the 2.5 s fetch budget), the test matrix and the PR process. [`AGENTS.md`](AGENTS.md)
+is the engineering constitution and takes precedence over both.
+
 ## License
 
 This project is licensed under the MIT License.
