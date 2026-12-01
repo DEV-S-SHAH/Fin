@@ -1,6 +1,6 @@
 # India Company Graph — Consolidated Design
 
-**Status:** All design decisions settled (Rounds 1–5 complete).  
+**Status:** All design decisions settled (Rounds 1–5 complete). Partly superseded by `docs/adr/0001-india-first-fingraph.md` (2026-12-01): India now ships inside `ui/fingraph` (no FastAPI/React), covers every NSE/BSE-listed company (NIFTY 50 is only the offline fallback), sits beside the US market behind a switch, and adds an optional on-disk company cache.  
 **Relationship to FinGraph:** Fresh India-first product that reuses FinGraph's *patterns* (provenance tags, company isolation, graph traversal, fiscal calendars) but with its own India data model and ephemeral DB. No existing India/NSE/BSE/MCA/SEBI integration exists in FinGraph — this is a new build.
 
 ---
