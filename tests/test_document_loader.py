@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import document_loader as dl
+from ingestion import document_loader as dl
 
 # The corrupt-PDF fixtures below feed pypdf deliberately broken bytes, which it
 # reports through its logger. That is the test working, not a problem, so keep it

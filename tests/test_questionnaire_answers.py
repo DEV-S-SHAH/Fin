@@ -45,6 +45,8 @@ class QuestionnaireAnswers(unittest.TestCase):
         return r
 
     # -- narrative retrieval ranks the question's own topic ------------------
+    @unittest.skipUnless(_KG is not None and _KG.has_company("TSLA"),
+                         "TSLA is not in the built database")
     def test_tesla_battery_cell_suppliers(self):
         self.assertAnswers("Does Tesla depend on suppliers for battery cells?", "supplier")
 
@@ -79,6 +81,8 @@ class QuestionnaireAnswers(unittest.TestCase):
         r = self.assertAnswers("What did NVIDIA's 8-K filed on August 26, 2026 report?", "2.02")
         self.assertIn("Results of Operations", r["text"])
 
+    @unittest.skipUnless(_KG is not None and _KG.has_company("TSLA"),
+                         "TSLA is not in the built database")
     def test_tesla_8k_by_filing_date(self):
         self.assertAnswers("What did Tesla's 8-K filed on September 29, 2026 disclose?",
                            "Material Definitive Agreement")

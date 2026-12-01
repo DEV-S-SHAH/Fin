@@ -21,6 +21,11 @@ from http.server import ThreadingHTTPServer
 
 from sandbox_engine import provenance, query_ui
 
+try:  # openai 3.x moved its transport to httpx2; accept either
+    import httpx2 as httpx
+except ImportError:  # pragma: no cover - older SDKs
+    import httpx
+
 
 class _StubGraph:
     """Stands in for KnowledgeGraph; every route here is overridden anyway."""
@@ -347,7 +352,6 @@ class NvidiaConnectionErrorTests(unittest.TestCase):
     """A dropped NVIDIA connection must name its cause, not just "Connection error."."""
 
     def _connection_error(self):
-        import httpx
         from openai import APIConnectionError
 
         request = httpx.Request("POST", "https://integrate.api.nvidia.com/v1/chat/completions")
@@ -367,7 +371,6 @@ class NvidiaConnectionErrorTests(unittest.TestCase):
         self.assertIn(query_ui.NVIDIA_BASE_URL, text)
 
     def test_timeout_is_named(self):
-        import httpx
         from openai import APITimeoutError
 
         exc = APITimeoutError(request=httpx.Request("POST", "https://integrate.api.nvidia.com/v1"))
