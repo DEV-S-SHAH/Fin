@@ -50,6 +50,9 @@ def _run_publisher(
         check: bool = False,
     ):
         calls.append(cmd)
+        if "--body-file" in cmd:
+            body_file = cmd[cmd.index("--body-file") + 1]
+            written_bodies.append(pathlib.Path(body_file).read_text(encoding="utf-8"))
         if cmd[:3] == ["gh", "label", "create"]:
             return subprocess.CompletedProcess(cmd, 0, "", "")
         if cmd[:3] == ["gh", "issue", "list"]:
@@ -57,16 +60,10 @@ def _run_publisher(
                 cmd, 0, json.dumps(existing_issues), ""
             )
         if cmd[:3] == ["gh", "issue", "create"]:
-            body_file = cmd[cmd.index("--body-file") + 1]
-            written_bodies.append(pathlib.Path(body_file).read_text(encoding="utf-8"))
             return subprocess.CompletedProcess(
                 cmd, 0, "https://github.com/org/repo/issues/42\n", ""
             )
-        if cmd[:3] == ["gh", "issue", "edit"]:
-            body_file = cmd[cmd.index("--body-file") + 1]
-            written_bodies.append(pathlib.Path(body_file).read_text(encoding="utf-8"))
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        if cmd[:3] == ["gh", "issue", "close"]:
+        if cmd[:3] in (["gh", "issue", "edit"], ["gh", "issue", "comment"], ["gh", "issue", "close"]):
             return subprocess.CompletedProcess(cmd, 0, "", "")
         raise AssertionError(f"Unexpected command: {cmd}")
 
@@ -108,6 +105,7 @@ def test_skips_update_when_fingerprint_matches(
     assert rc == 0
     assert bodies == []
     assert not any(c[:3] == ["gh", "issue", "edit"] for c in calls)
+    assert not any(c[:3] == ["gh", "issue", "comment"] for c in calls)
     assert not any(c[:3] == ["gh", "issue", "create"] for c in calls)
 
 
@@ -131,6 +129,7 @@ def test_updates_issue_and_closes_duplicates_when_fingerprint_changes(
 
     assert rc == 0
     assert any(c[:4] == ["gh", "issue", "edit", "7"] for c in calls)
+    assert any(c[:4] == ["gh", "issue", "comment", "7"] for c in calls)
     assert any(c[:4] == ["gh", "issue", "close", "8"] for c in calls)
     assert len(bodies) == 1
     assert "alpha,gamma" in bodies[0]

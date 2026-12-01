@@ -116,6 +116,13 @@ def main() -> int:
         if issues:
             number = issues[0]["number"]
             gh("issue", "edit", str(number), "--body-file", body_path)
+            # GitHub does not notify on issue body edits; post a short comment so
+            # subscribers are notified when candidates actually change.
+            comment_body = (
+                f"Updated architecture review findings (fingerprint `{fingerprint}`)."
+                + (f" [Run log]({run_url})" if run_url else "")
+            )
+            gh("issue", "comment", str(number), "--body", comment_body)
             action = "updated"
             # A second open issue means an earlier run created a duplicate.
             for duplicate in issues[1:]:
