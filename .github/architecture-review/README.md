@@ -43,7 +43,7 @@ gh run watch
 Locally, the same job is one command:
 
 ```sh
-opencode run --agent plan --model opencode/deepseek-v4.1-flash-free \
+opencode run --agent plan --model opencode/nemotron-3.5-lightning-free \
   "$(cat .github/architecture-review/prompt.md)"
 ```
 

@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      ARCH_REVIEW_MODEL: ${{ inputs.model || vars.ARCH_REVIEW_MODEL || 'opencode/deepseek-v4.1-flash-free' }}
+      ARCH_REVIEW_MODEL: ${{ inputs.model || vars.ARCH_REVIEW_MODEL || 'opencode/nemotron-3.5-lightning-free' }}
       ARCH_REVIEW_SCOPE: ${{ inputs.scope }}
       # Empty when the secret is not configured; OpenCode ignores absent keys.
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -77,16 +77,20 @@ jobs:
       - name: Check the model answers
         run: |
           set -euo pipefail
+          probe_err=$(mktemp)
           out=$(timeout 180 opencode run --standalone --agent plan \
             --model "$ARCH_REVIEW_MODEL" \
-            "Reply with exactly: READY" </dev/null 2>/dev/null || true)
+            "Reply with exactly: READY" </dev/null 2>"$probe_err" || true)
           # Tolerate "READY.", "ready" and stray whitespace, but not an echoed prompt.
           normalized=$(printf '%s' "$out" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:][:punct:]')
           if [ "$normalized" != "ready" ]; then
             echo "::error::Model '$ARCH_REVIEW_MODEL' did not answer. Set ARCH_REVIEW_MODEL (a valid id from \`opencode models\`) and the matching provider secret, then re-run."
             echo "Model said: $out"
+            cat "$probe_err"
+            rm -f "$probe_err"
             exit 1
           fi
+          rm -f "$probe_err"
 
       - name: Run the review
         env:
