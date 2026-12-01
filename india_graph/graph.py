@@ -37,6 +37,8 @@ class SessionGraph:
     def __init__(self, cin: str, company_name: str = "") -> None:
         self.cin = cin
         self.company_name = company_name
+        #: Exchange symbol for the session company (alias of the CIN), if resolved.
+        self.ticker = ""
         self.graph = nx.DiGraph()
         self.built_at = datetime.now(timezone.utc).isoformat() + "Z"
         self._node_counter = 0
@@ -68,11 +70,20 @@ class SessionGraph:
         types are searchable without retrieval knowing their field names.
         """
         attrs["cin"] = self.cin
+        if not attrs.get("ticker"):
+            attrs["ticker"] = self.ticker
         if not attrs.get("search_text"):
             attrs["search_text"] = " ".join(
                 str(attrs[f]) for f in self._SEARCH_FIELDS if attrs.get(f)
             )
         self.graph.add_node(node_id, **attrs)
+
+    def set_ticker(self, ticker: str) -> None:
+        """Record the session company's symbol; stamped on nodes added later."""
+        self.ticker = ticker
+        node = self.find_company_node()
+        if node:
+            self.graph.nodes[node]["ticker"] = ticker
 
     def add_company(self, cin: str, name: str, **metadata: Any) -> str:
         node_id = self._next_id("Company")

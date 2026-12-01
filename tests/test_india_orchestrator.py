@@ -185,3 +185,15 @@ def test_document_count_is_bounded_most_recent_first():
     ingester = _docs([PageText(page=1, text="x", ocr=False)], fetched)
     _orch(FakeSource("NSE", anns), document_ingester=ingester, max_documents=3).build_for_cin(CIN)
     assert fetched == [f"https://nsearchives.nseindia.com/c/{d}.pdf" for d in (10, 9, 8)]
+
+
+def test_every_node_carries_the_session_ticker_for_citation():
+    graph = _orch(NSE, YAHOO).build_for_cin(CIN, "Reliance Industries Ltd")
+    for node in graph.as_nodes():
+        assert node.get("ticker") == "RELIANCE", node["type"]
+
+
+def test_dated_metrics_get_indian_fiscal_year():
+    graph = _orch(YAHOO).build_for_cin(CIN, "Reliance Industries Ltd")
+    [rev] = graph.find_metrics("Total Revenue")
+    assert rev["fiscal_year"] == 2027

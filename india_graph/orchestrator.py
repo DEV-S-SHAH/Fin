@@ -1,15 +1,18 @@
-"""Orchestrates scraping -> graph building for one company, one session.
+"""Orchestrates source fetching -> graph building for one company, one session.
 
-Called lazily on the user's first question. Scrapes NSE + BSE (announcements
-and financials) and MCA (company master via CIN), normalizes into ScrapedRecord
-objects, and builds the in-memory SessionGraph deterministically. Provenance on
-every record is set by source: NSE/BSE/MCA = STATED.
+Called lazily on the user's first question. Each Source (india_graph.sources:
+MCA, NSE, BSE, Yahoo Finance, Google Finance) yields typed records for the
+company; GraphWriter maps them onto the in-memory SessionGraph. The most recent
+announcement / board-meeting attachments are then parsed into page-cited
+DocumentChunk nodes (india_graph.documents). Provenance is assigned later by
+retrieval from each node's source: exchanges/MCA = STATED, aggregators =
+EXTERNAL, OCR'd pages = INFERRED.
 
-The NSE and BSE APIs are keyed on trading *symbol*, not MCA CIN. The orchestrator
-resolves cin -> symbol via the resolver before calling the exchange scrapers, and
-stores the canonical cin on every record so provenance/isolation stay correct.
+Exchanges key on trading *symbol*, not MCA CIN. The orchestrator resolves
+cin -> symbol before calling sources, and SessionGraph stamps the canonical CIN
+on every node so provenance/isolation stay correct.
 
-When live scraping returns nothing (anti-bot, no network), the orchestrator falls
+When live sources return nothing (anti-bot, no network), the orchestrator falls
 back to bundled fixtures so the full graph -> evidence -> Q&A flow can be
 demonstrated offline. Fixtures are clearly marked as sample data.
 """
@@ -20,12 +23,16 @@ import re
 from typing import Any
 
 from .config import IndiaConfig
+from .documents import DocumentIngester, default_ingester
 from .fixtures import load as load_fixture
 from .graph import SessionGraph
+from .graph_writer import GraphWriter
 from .provenance import Evidence, build_evidence, grade_answer
+from .records import CompanyRef, Source
 from .resolver import TickerCINResolver
 from .retrieval import keywords as question_keywords
 from .retrieval import retrieve
+from .sources import default_sources
 
 #: Sentinel: "use the default LiteParse ingester if LiteParse is installed".
 _DEFAULT = object()
@@ -33,10 +40,6 @@ _DEFAULT = object()
 #: Attachments parsed per session build (most recent first). Each is a
 #: network fetch + parse, so the JIT build stays bounded.
 MAX_DOCUMENTS = 6
-from .documents import DocumentIngester, default_ingester
-from .graph_writer import GraphWriter
-from .records import CompanyRef, Source
-from .sources import default_sources
 
 
 class IndiaOrchestrator:
@@ -82,8 +85,9 @@ class IndiaOrchestrator:
 
         # Exchanges key on trading symbol, not CIN; the CIN stays canonical.
         symbol = self.resolver.reverse_resolve(cin) or ""
+        graph.set_ticker(symbol)
         company = CompanyRef(cin=cin, symbol=symbol or cin, name=company_name)
-        writer = GraphWriter(graph, company_node, self.config, ticker=symbol)
+        writer = GraphWriter(graph, company_node, self.config)
 
         for source in self.sources:
             name = getattr(source, "name", type(source).__name__)

@@ -37,3 +37,27 @@ def test_liteparse_reads_native_text_layer_as_non_ocr_page():
     assert pages[0].page == 1
     assert "Final dividend of Rs 10 per share" in pages[0].text
     assert pages[0].ocr is False
+
+
+def test_liteparse_flags_scanned_page_text_as_ocr():
+    """An image-only page is OCR'd, and the adapter marks it ocr=True (-> INFERRED)."""
+    import io
+    import shutil
+
+    pil = pytest.importorskip("PIL.Image")
+    draw_mod = pytest.importorskip("PIL.ImageDraw")
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract not installed")
+    img = pil.new("RGB", (1700, 400), "white")
+    try:
+        from PIL import ImageFont
+        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 72)
+    except OSError:
+        font = None
+    draw_mod.Draw(img).text((60, 140), "Final dividend of Rs 10 per share", fill="black", font=font)
+    buf = io.BytesIO()
+    img.save(buf, "PDF", resolution=150)
+
+    [page] = LiteParseParser(ocr_backend="tesseract").parse(buf.getvalue())
+    assert page.ocr is True
+    assert "dividend" in page.text.lower()

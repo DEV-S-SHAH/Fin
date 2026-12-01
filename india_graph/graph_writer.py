@@ -62,12 +62,10 @@ def fiscal_year_for(iso_date: str, fye_month: int, fye_day: int) -> int | None:
 class GraphWriter:
     """Maps records onto one company's session graph."""
 
-    def __init__(self, graph: SessionGraph, company_node: str, config: IndiaConfig,
-                 ticker: str = "") -> None:
+    def __init__(self, graph: SessionGraph, company_node: str, config: IndiaConfig) -> None:
         self.graph = graph
         self.company_node = company_node
         self.config = config
-        self.ticker = ticker
 
     def write(self, record: Record) -> str | None:
         """Write one record; returns the node it created (None for updates)."""
@@ -136,7 +134,6 @@ class GraphWriter:
             "period_start": rec.period_start,
             "audited": rec.audited,
             "consolidated": rec.consolidated,
-            "ticker": self.ticker,
             "description": " ".join(
                 p for p in (rec.audited, rec.consolidated, rec.period, "results for period",
                             rec.period_start, "to", rec.period_end) if p
@@ -148,10 +145,13 @@ class GraphWriter:
     def _metric(self, rec: Metric) -> str | None:
         if rec.value is None:
             return None
+        # A dated period (quarter end) gets the company's fiscal year.
+        fy = fiscal_year_for(rec.period, self.config.fye_month, self.config.fye_day)
         nid = self.graph.add_metric(
             metric_name=f"{rec.source} {rec.name}".strip(),
             value=rec.value, scale=rec.unit, unit=rec.unit, period=rec.period,
-            ticker=self.ticker, source=rec.source,
+            fiscal_year=fy if fy is not None else "",
+            source=rec.source,
         )
         description = rec.description or (
             f"{rec.source} {rec.name} {rec.value}"
@@ -177,7 +177,6 @@ class GraphWriter:
             for text in split_page(page.text):
                 nid = self.graph.add_document_chunk(page.page, text, page.ocr,
                                                     source=source, source_url=doc.url)
-                self.graph.graph.nodes[nid]["ticker"] = self.ticker
                 self.graph.has_chunk(doc_node, nid)
                 chunk_nodes.append(nid)
         return chunk_nodes
