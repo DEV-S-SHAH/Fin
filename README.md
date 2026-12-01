@@ -1,24 +1,12 @@
 # FinGraph 
 
-**GraphRAG for SEC filings.** Turns 10-K, 10-Q, and 8-K filings into a queryable property graph with LLM question answering. Pure-Python ingestion (deterministic, no API key), model only used at query time to phrase answers over retrieved graph context.
+**GraphRAG for SEC filings.** Turns 10-K, 10-Q, and 8-K filings into a queryable property graph. Ingestion is pure Python and deterministic (no API key, no network). The default question path is graph-only: a fact resolver answers from the graph in milliseconds without a model, and an LLM writes the prose only when you opt into it with `RAG_ANSWER_MODE`.
 
 ## Demo
 
 https://github.com/user-attachments/assets/562b2311-8066-4879-899b-d8bc6858a6ed
 
 Financial intelligence, connected.
-
-## Presentations
-
-PPTX files download directly. PDFs open in GitHub's built-in viewer for slide-by-slide navigation.
-
-| File | PPTX | PDF (View Online) |
-|------|------|-------------------|
-| Review 1 | [Download](https://raw.githubusercontent.com/DEV-S-SHAH/Fin/main/ppt/Graph%20RAG%20based%20Financial%20Insights%20Review%201.pptx) | [View](https://github.com/DEV-S-SHAH/Fin/blob/main/ppt/Graph%20RAG%20based%20Financial%20Insights%20Review%201.pdf) |
-| Review 2 | [Download](https://raw.githubusercontent.com/DEV-S-SHAH/Fin/main/ppt/Graph%20RAG%20based%20Financial%20Insights%20Review%202.pptx) | [View](https://github.com/DEV-S-SHAH/Fin/blob/main/ppt/Graph%20RAG%20based%20Financial%20Insights%20Review%202.pdf) |
-| Review 3 | [Download](https://raw.githubusercontent.com/DEV-S-SHAH/Fin/main/ppt/Graph%20RAG%20based%20Financial%20Insights%20Review%203.pptx) | [View](https://github.com/DEV-S-SHAH/Fin/blob/main/ppt/Graph%20RAG%20based%20Financial%20Insights%20Review%203.pdf) |
-
-[View all files in /ppt folder](https://github.com/DEV-S-SHAH/Fin/tree/main/ppt)
 
 ## Quick Start
 
@@ -33,17 +21,22 @@ python3.13 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-python setup.py                     # prompts for NVIDIA key, verifies it
-python -m sandbox_engine --reset    # builds graph + runs 5 benchmarks (~11s)
+python setup.py                     # optional: store an NVIDIA key for model answers
+python -m sandbox_engine --reset    # builds graph + runs 5 benchmarks (~45 s)
 
 # FinGraph UI (landing + studio + auth) — the only web UI
 python -m ui.fingraph --port 9100 --no-browser
 # → http://127.0.0.1:9100  (studio at /app)
 ```
 
-On entering the app you are asked for an NVIDIA API key (`nvapi-…`). It is
-sent to the local server's `/api/rag` and, unless you untick "Remember on this
-device", kept in this browser so it is re-applied on every visit.
+`./run_server.sh` does the last step for you (it `cd`s to the repository root, loads
+`.env`, and serves ports 9100 and 9101).
+
+Ingestion and the default graph-only answering need **no API key**. A key is only
+read when you switch to model-written answers (`RAG_ANSWER_MODE=hybrid` or `llm`).
+In the UI it is asked for on first use, sent to the local server's `/api/rag` and,
+unless you untick "Remember on this device", kept in this browser so it is
+re-applied on every visit.
 
 **All five benchmarks should pass:**
 
@@ -61,11 +54,11 @@ device", kept in this browser so it is re-applied on every visit.
 sandbox_engine/data/<company>/<year>/<form>/*.htm  →  30 committed filings (39 MB)
          │
          ▼  python -m sandbox_engine --reset
-         │  pure Python, ~11s, no network
+         │  pure Python, ~45 s, no network
          ▼
    Arrow → Parquet spill → LadybugDB
          │
-         ▼  sandbox_engine/_run/sandbox.lbug
+         ▼  data/sandbox.lbug   ($FINGRAPH_DATA_DIR, default ./data)
          │
          ▼  python -m ui.fingraph --port 9100
     FinGraph UI: landing + studio + auth
@@ -73,7 +66,7 @@ sandbox_engine/data/<company>/<year>/<form>/*.htm  →  30 committed filings (39
 
 ## Database Backup & Restore
 
-The authoritative LadybugDB lives at `sandbox_engine/_run/sandbox.lbug` (or `$FINGRAPH_DATA_DIR/sandbox.lbug`). It is **never deleted by `--reset`** — only staging, reports, and registry are cleared.
+The authoritative LadybugDB lives at `data/sandbox.lbug` (`$FINGRAPH_DATA_DIR/sandbox.lbug`; set `FINGRAPH_DATA_DIR` to keep it on a persistent disk). It is **never deleted by `--reset`** — only staging, reports, and registry are cleared.
 
 ```bash
 # Create a verified backup
@@ -93,13 +86,16 @@ python -m sandbox_engine --backup restore --backup-id <id> --confirm
 ## Tests
 
 ```bash
-# Backend (all offline — no network, no key, no DB build)
-python -m unittest discover -s tests -p "test_*.py"
-python -m unittest discover -s sandbox_engine -p "test_*.py"
+# Whole suite (offline — no network, no key, no DB build)
+python -m pytest tests/ -q
+python -m pytest sandbox_engine/ -q          # parser/entity-resolver unit tests
 
-# India Company Graph (offline — no network, no key)
-PYTHONPATH=. python -m pytest tests/test_india_*.py -q
+# India Company Graph only (offline)
+python -m pytest tests/test_india_*.py -q
 ```
+
+`pytest` is what the pre-commit hook runs; it collects both the unittest classes
+and the plain-function tests.
 
 ## India Company Graph
 
@@ -112,7 +108,8 @@ the session ends (30-min TTL). Nothing persists between sessions.
 
 **Stack:** Python library (scrapers + NetworkX). Open source, no API key
 required. Its standalone React UI and FastAPI server were removed; the
-FinGraph UI above is the only web front end.
+FinGraph UI above is the only supported web front end (a legacy Streamlit
+script remains at `india_graph/ui.py`).
 
 **Flow:**
 1. Create a session
@@ -123,36 +120,42 @@ FinGraph UI above is the only web front end.
    SUPPORTED / QUALIFIED / REFUSED verdict
 5. Session graph is destroyed after 30 min of inactivity or on logout
 
-**Security:** SSRF allow-list permits only `nseindia.com`, `bseindia.com`,
-`mca.gov.in`, `sebi.gov.in`. No US SEC hosts. Graph construction is
-deterministic (scraper → structured records → graph); the model only phrases
-answers over retrieved, provenance-tagged evidence.
+**Security:** the SSRF allow-list covers only `nseindia.com` (plus its
+`nsearchives`/`archives` hosts), `bseindia.com`, `mca.gov.in`, `sebi.gov.in`
+and `google.com` (Google Finance quotes). No US SEC hosts. Graph construction
+is deterministic (scraper → structured records → graph); the model only
+phrases answers over retrieved, provenance-tagged evidence.
 
 ## Repository Layout
 
 ```
 Fin/
+├── sandbox_engine/       # SEC ingestion pipeline + query backend
+│   ├── data/                 # 30 committed filings (39 MB) — ingestion input
+│   └── static/               # vendored JS for the legacy graph explorer
+├── ui/fingraph/          # The web UI (port 9100) — landing, studio, auth
 ├── india_graph/          # India Company Graph library (scrapers + graph)
-│   ├── scrapers/         # NSE, BSE, MCA scrapers (SSRF-guarded)
-│   ├── fixtures/         # Bundled offline sample data (RELIANCE)
-│   ├── config.py         # SSRF allow-list, FYE March 31, TTL, NIFTY 50
-│   ├── resolver.py       # Ticker -> CIN resolver (disk cache)
-│   ├── graph.py          # In-memory NetworkX session graph
-│   ├── provenance.py     # build_evidence + grade_answer (5 tags, 3 verdicts)
-│   ├── retrieval.py      # Deterministic keyword evidence retrieval
-│   ├── session.py        # Session dict + TTL sweeper
-│   └── orchestrator.py   # Scrape -> graph -> Q&A pipeline
-├── sandbox_engine/       # Ingestion pipeline + query backend (US SEC)
-│   ├── _run/sandbox.lbug     # Authoritative LadybugDB (build output)
-│   ├── data/                 # SEC filings (committed)
-│   └── tests/                # 112 unit tests
-├── ui/
-│   └── fingraph/             # The web UI (port 9100) — landing, studio, auth
-├── graphrag/                 # Domain-agnostic PDF GraphRAG package
-├── ingestion/                # Generic multi-company ingestion pipeline
-├── backups/                  # Verified DB backups (generated)
+│   ├── scrapers/             # NSE, BSE, MCA scrapers (SSRF-guarded)
+│   ├── fixtures/             # Bundled offline sample data (RELIANCE)
+│   ├── config.py             # SSRF allow-list, FYE March 31, TTL, NIFTY 50
+│   ├── resolver.py           # Ticker -> CIN resolver (disk cache)
+│   ├── directory.py          # NSE/BSE ticker directory
+│   ├── service.py            # Session service behind the UI's India mode
+│   ├── graph.py              # In-memory NetworkX session graph
+│   ├── provenance.py         # build_evidence + grade_answer (5 tags, 3 verdicts)
+│   ├── retrieval.py          # Deterministic keyword evidence retrieval
+│   ├── session.py            # Session dict + TTL sweeper
+│   └── orchestrator.py       # Scrape -> graph -> Q&A pipeline
+├── graphrag/             # Domain-agnostic PDF GraphRAG package
+├── ingestion/            # Generic multi-company ingestion pipeline
+├── benchmarks/           # Load-test, 50-query and answer-quality harnesses
+├── tools/                # Operator scripts (staging drain, SEC fetch/ingest)
+├── tests/                # Test suite (fixtures under tests/fixtures/)
+├── docs/                 # ADRs and agent workflow notes
+├── data/                 # Runtime data: built DB, staging, registry (gitignored)
 ├── requirements.txt
 ├── setup.py
+├── run_server.sh
 └── .env.example
 ```
 

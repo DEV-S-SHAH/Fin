@@ -102,14 +102,11 @@ git checkout -b feature/your-feature-name
 ### 4. Run tests
 ```bash
 # Backend (all offline — no network, no key, no DB build)
-python -m unittest discover -s tests -p "test_*.py"
-python -m unittest discover -s sandbox_engine -p "test_*.py"
+python -m pytest tests/ -q
+python -m pytest sandbox_engine/ -q
 
-# India Company Graph (offline — no network, no key)
-PYTHONPATH=. python -m pytest tests/test_india_*.py -q
-
-# Frontend
-cd web && npm run build
+# India Company Graph only (offline — no network, no key)
+python -m pytest tests/test_india_*.py -q
 ```
 
 ### 5. Commit
