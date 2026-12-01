@@ -1,0 +1,63 @@
+# Dependencies
+node_modules/
+web/node_modules/
+
+# Build outputs
+dist/
+build/
+*.log
+
+# Runtime
+server.log
+cookies.txt
+cookies2.txt
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Vite
+web/.vite/
+web/dist/
+
+# LadybugDB ephemeral files
+*.lbug.wal
+*.lbug.tmp
+backups/
+
+# Fetched SEC filings (Tier-1 cold-start cache)
+data/cache/
+
+# Runtime data directory (FINGRAPH_DATA_DIR default: ./data)
+# Holds the built LadybugDB, concept registry, reports, staging spill and
+# checkpoints. Rebuild it with `python -m sandbox_engine --reset`.
+/data/
+
+# Generated benchmark output (re-run the benchmarks to recreate)
+benchmarks/results/
+
+# Local agent tooling and scratch notes (not part of the app)
+.agents/
+.claude/
+prompt.md
+skills-lock.json
