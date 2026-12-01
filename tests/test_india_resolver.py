@@ -67,3 +67,25 @@ def test_load_seed(tmp_path):
     assert r.resolve("RELIANCE") == "L17110MH1973PLC019786"
     assert r.resolve("TCS") == "L22210MH1995PLC084781"
     assert r.reverse_resolve("L17110MH1973PLC019786") == "RELIANCE"
+
+
+def test_resolve_by_isin_from_cache(tmp_path):
+    cache = tmp_path / "ticker_cin.json"
+    cache.write_text(json.dumps({
+        "loaded_at": datetime.now(timezone.utc).isoformat(),
+        "symbol_to_cin": {},
+        "cin_to_symbol": {},
+        "isin_to_cin": {"ine002a01018": "L17110MH1973PLC019786"},
+    }))
+    r = TickerCINResolver(IndiaConfig(resolver_cache_path=cache))
+    assert r.resolve_isin("INE002A01018") == "L17110MH1973PLC019786"
+    assert r.resolve_isin("INE000000000") is None
+
+
+def test_register_with_isin_survives_a_save(tmp_path):
+    cache = tmp_path / "ticker_cin.json"
+    r = TickerCINResolver(IndiaConfig(resolver_cache_path=cache))
+    r.register("RELIANCE", "L17110MH1973PLC019786", isin="INE002A01018")
+    r.bulk_register([("TCS", "L22210MH1995PLC084781")])  # persists to disk
+    again = TickerCINResolver(IndiaConfig(resolver_cache_path=cache))
+    assert again.resolve_isin("INE002A01018") == "L17110MH1973PLC019786"

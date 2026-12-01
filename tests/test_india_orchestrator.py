@@ -197,3 +197,46 @@ def test_dated_metrics_get_indian_fiscal_year():
     graph = _orch(YAHOO).build_for_cin(CIN, "Reliance Industries Ltd")
     [rev] = graph.find_metrics("Total Revenue")
     assert rev["fiscal_year"] == 2027
+
+
+def test_document_citations_link_to_the_source_pdf_page():
+    ingester = _docs([
+        PageText(page=1, text="Cover page.", ocr=False),
+        PageText(page=2, text="The Board recommended a final dividend of Rs 10 per equity share.", ocr=False),
+    ])
+    orch = _orch(OUTCOME, document_ingester=ingester)
+    graph = orch.build_for_cin(CIN, "Reliance Industries Ltd")
+    result = orch.answer(graph, "What dividend did the board recommend?")
+    [cite] = [c for c in result["citations"] if "dividend" in c["text"]]
+    assert cite["url"] == OUTCOME_URL
+    assert cite["page"] == 2
+    [ev] = [e for e in result["evidence"] if "dividend" in e["text"]]
+    assert ev["url"] == OUTCOME_URL and ev["page"] == 2
+
+
+def test_non_http_source_urls_are_not_offered_as_links():
+    bad = FakeSource("NSE", [
+        Announcement(title="Outcome of Board Meeting", date="2026-10-17",
+                     category="Outcome of Board Meeting", source="NSE",
+                     source_url="javascript:alert(1)"),
+    ])
+    orch = _orch(bad)
+    graph = orch.build_for_cin(CIN, "Reliance Industries Ltd")
+    result = orch.answer(graph, "Outcome of board meeting?")
+    assert all(not c.get("url") for c in result["citations"])
+
+
+def test_missing_liteparse_is_reported_as_a_build_error(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "liteparse", None)  # import liteparse -> ImportError
+    config = IndiaConfig()
+    resolver = TickerCINResolver(config)
+    resolver.register("RELIANCE", CIN)
+    orch = IndiaOrchestrator(config=config, resolver=resolver, sources=[OUTCOME])
+    graph = orch.build_for_cin(CIN, "Reliance Industries Ltd")
+    assert any("LiteParse not installed" in e for e in graph.build_errors)
+
+
+def test_explicitly_disabled_documents_are_not_reported_as_errors():
+    graph = _orch(OUTCOME).build_for_cin(CIN, "Reliance Industries Ltd")
+    assert not any("LiteParse" in e for e in graph.build_errors)

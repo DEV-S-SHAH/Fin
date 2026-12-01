@@ -48,6 +48,8 @@ class SessionGraph:
         self._edge_descriptions: dict[str, list[str]] = {}
         #: Non-fatal errors from sources/documents during the JIT build.
         self.build_errors: list[str] = []
+        #: True once bundled SAMPLE fixture data was loaded into this graph.
+        self.fixture = False
 
     # -- node helpers -------------------------------------------------------
 

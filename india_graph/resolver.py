@@ -32,6 +32,9 @@ class TickerCINResolver:
         self._lock = threading.Lock()
         self._symbol_to_cin: dict[str, str] = {}
         self._cin_to_symbol: dict[str, str] = {}
+        #: ISIN -> CIN, for directory picks whose trading symbol changed or
+        #: isn't cached under the symbol the exchange list shows today.
+        self._isin_to_cin: dict[str, str] = {}
         self._loaded_at: datetime | None = None
         self._load()
 
@@ -46,11 +49,13 @@ class TickerCINResolver:
             payload = json.loads(self.cache_path.read_text())
             self._symbol_to_cin = {k.upper(): v for k, v in payload.get("symbol_to_cin", {}).items()}
             self._cin_to_symbol = {k.upper(): v for k, v in payload.get("cin_to_symbol", {}).items()}
+            self._isin_to_cin = {k.upper(): v.upper() for k, v in payload.get("isin_to_cin", {}).items()}
             ts = payload.get("loaded_at")
             self._loaded_at = datetime.fromisoformat(ts) if ts else None
         except (json.JSONDecodeError, OSError, ValueError):
             self._symbol_to_cin = {}
             self._cin_to_symbol = {}
+            self._isin_to_cin = {}
             self._loaded_at = None
 
     def _save(self) -> None:
@@ -61,6 +66,7 @@ class TickerCINResolver:
             "loaded_at": datetime.now(timezone.utc).isoformat(),
             "symbol_to_cin": self._symbol_to_cin,
             "cin_to_symbol": self._cin_to_symbol,
+            "isin_to_cin": self._isin_to_cin,
         }
         tmp.write_text(json.dumps(payload, indent=2))
         tmp.replace(self.cache_path)
@@ -83,6 +89,16 @@ class TickerCINResolver:
             if self._stale():
                 self._load()
             return self._symbol_to_cin.get(symbol)
+
+    def resolve_isin(self, isin: str) -> str | None:
+        """Return the MCA CIN recorded for *isin*, or None (never guessed)."""
+        isin = isin.upper().strip()
+        if not isin:
+            return None
+        with self._lock:
+            if self._stale():
+                self._load()
+            return self._isin_to_cin.get(isin)
 
     def reverse_resolve(self, cin: str) -> str | None:
         """Return the trading symbol for an MCA *cin*, or None if unresolved.
@@ -128,15 +144,22 @@ class TickerCINResolver:
             (sym, cin) for sym, cin in payload.get("symbol_to_cin", {}).items()
         ]
         resolver.bulk_register(mappings)
+        isins = payload.get("isin_to_cin", {})
+        if isins:
+            with resolver._lock:
+                resolver._isin_to_cin.update({k.upper(): v.upper() for k, v in isins.items()})
+                resolver._save()
         return resolver
 
-    def register(self, symbol: str, cin: str) -> None:
+    def register(self, symbol: str, cin: str, isin: str | None = None) -> None:
         """Record a symbol->CIN mapping (called during setup build or MCA crawl)."""
         symbol = symbol.upper().strip()
         cin = cin.strip().upper()
         with self._lock:
             self._symbol_to_cin[symbol] = cin
             self._cin_to_symbol[cin] = symbol
+            if isin and isin.strip():
+                self._isin_to_cin[isin.strip().upper()] = cin
             self._loaded_at = datetime.now(timezone.utc)
 
     def bulk_register(self, mappings: list[tuple[str, str]]) -> None:

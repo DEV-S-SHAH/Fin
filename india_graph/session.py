@@ -79,6 +79,15 @@ class SessionManager:
             sess["graph"] = SessionGraph(cin=cin, company_name=company_name)
             return True
 
+    def set_graph(self, session_id: str, graph: SessionGraph) -> bool:
+        """Replace the session's graph. False if the session is missing/expired."""
+        with self._lock:
+            sess = self._sessions.get(session_id)
+            if sess is None or self._expired(sess):
+                return False
+            sess["graph"] = graph
+            return True
+
     def record_question(self, session_id: str) -> None:
         """Increment the question count for a session (call on each Q&A)."""
         with self._lock:

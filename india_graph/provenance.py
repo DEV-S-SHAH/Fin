@@ -135,6 +135,8 @@ class Source:
     ticker: str = ""
     cin: str = ""
     source: str = ""  # "NSE", "BSE", "MCA"
+    url: str = ""     # the published document/page this fact was read from (http/https only)
+    page: int | None = None  # 1-based page within *url*, for document chunks
 
     def cite(self) -> str:
         parts: list[str] = []
@@ -251,6 +253,24 @@ def provenance_for_node(node: dict[str, Any]) -> str:
 
 # -- Source resolution from in-memory graph --------------------------------
 
+def _link(node: dict[str, Any]) -> str:
+    """The node's ``source_url`` if it is a plain http(s) link, else ''.
+
+    Scraped URLs are shown to users as clickable links, so anything that is
+    not http(s) (``javascript:``, ``data:``, relative paths) is dropped.
+    """
+    url = str(node.get("source_url") or "").strip()
+    return url if url.lower().startswith(("https://", "http://")) else ""
+
+
+def _page(node: dict[str, Any]) -> int | None:
+    try:
+        page = int(node.get("page"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return page if page > 0 else None
+
+
 def _source_for_node(node: dict[str, Any]) -> Source | None:
     """Build a Source from a graph node's attributes."""
     ntype = node.get("type", "")
@@ -277,6 +297,7 @@ def _source_for_node(node: dict[str, Any]) -> Source | None:
             ticker=node.get("ticker", ""),
             cin=node.get("cin", ""),
             source=node.get("source", ""),
+            url=_link(node),
         )
     if ntype == "FinancialMetric":
         return Source(
@@ -295,6 +316,8 @@ def _source_for_node(node: dict[str, Any]) -> Source | None:
             cin=node.get("cin", ""),
             ticker=node.get("ticker", ""),
             source=node.get("source", ""),
+            url=_link(node),
+            page=_page(node),
         )
     if ntype == "BoardMeeting":
         return Source(
@@ -304,6 +327,7 @@ def _source_for_node(node: dict[str, Any]) -> Source | None:
             cin=node.get("cin", ""),
             ticker=node.get("ticker", ""),
             source=node.get("source", ""),
+            url=_link(node),
         )
     if ntype == "Announcement":
         return Source(
@@ -313,6 +337,7 @@ def _source_for_node(node: dict[str, Any]) -> Source | None:
             cin=node.get("cin", ""),
             ticker=node.get("ticker", ""),
             source=node.get("source", ""),
+            url=_link(node),
         )
     return None
 

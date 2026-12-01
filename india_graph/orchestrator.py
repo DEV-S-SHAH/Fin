@@ -64,6 +64,9 @@ class IndiaOrchestrator:
             default_ingester(self.config) if document_ingester is _DEFAULT
             else document_ingester  # type: ignore[assignment]
         )
+        #: True when documents were wanted but LiteParse isn't installed, so
+        #: the build can say why no document pages appear.
+        self.documents_unavailable = document_ingester is _DEFAULT and self.documents is None
         self.max_documents = max_documents
 
     # -- public API ---------------------------------------------------------
@@ -112,6 +115,11 @@ class IndiaOrchestrator:
 
     def _ingest_documents(self, graph: SessionGraph, writer: GraphWriter) -> None:
         """Parse the most recent announcement / board-meeting attachments."""
+        if self.documents_unavailable and self.max_documents > 0:
+            graph.build_errors.append(
+                "documents: LiteParse not installed, exchange PDFs skipped "
+                "(pip install liteparse)"
+            )
         if self.documents is None or self.max_documents <= 0:
             return
         parents = [
@@ -154,6 +162,7 @@ class IndiaOrchestrator:
         payload = load_fixture(cin)
         if payload is None:
             return
+        graph.fixture = True
 
         # Company master
         master = payload.get("mca_company", {})
@@ -234,6 +243,8 @@ class IndiaOrchestrator:
                     "tag": ev.tag,
                     "text": ev.text,
                     "source": ev.source.cite(),
+                    "url": ev.source.url,
+                    "page": ev.source.page,
                 })
         else:
             answer_parts.append(
@@ -256,6 +267,8 @@ class IndiaOrchestrator:
                     "provenance": ev.provenance,
                     "source": ev.source.cite(),
                     "kind": ev.kind,
+                    "url": ev.source.url,
+                    "page": ev.source.page,
                 }
                 for ev in full_evidence
             ],
