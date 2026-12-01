@@ -1,0 +1,386 @@
+/* theme.css — the landing-page design layer. Loads last on purpose: it restyles the shared components above.
+ *
+ * Load order (every page keeps it): tokens → base → components → shell → graph → history → chat → company → theme.
+ * Loaded by: studio, company, answer, graph, compare, provenance.
+ * See ./README.md before moving rules between files.
+ */
+
+/* ══════════════════════════════════════════════════════════════════════════
+   4. Landing design layer
+   --------------------------------------------------------------------------
+   Every app page (studio, answer, graph, provenance, compare, company) takes
+   its look from the landing page: black, hairline borders, pill controls, one
+   orange-red accent, mono eyebrow labels. Kept last so it settles conflicts
+   with the earlier layers instead of fighting them rule by rule.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+body { background: var(--bg); }
+
+.topbar {
+  background: rgba(3, 3, 3, 0.82);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand__name { font-weight: 650; letter-spacing: -0.01em; font-size: 15px; }
+
+.brand__env { display: none !important; }
+
+/* debug schema chip */
+
+/* buttons: pills, as on the landing page */
+
+.btn {
+  border-radius: var(--r-full);
+  background: rgba(13, 13, 14, 0.6);
+  border-color: var(--border);
+  font-weight: 550;
+  letter-spacing: 0.01em;
+}
+
+.btn:hover:not(:disabled) {
+  background: rgba(20, 20, 22, 0.85);
+  border-color: rgba(255, 60, 0, 0.45);
+  translate: none;
+}
+
+.btn--ghost { background: transparent; border-color: transparent; }
+
+.btn--ghost:hover:not(:disabled) { background: rgba(20, 20, 22, 0.85); border-color: var(--border); }
+
+.btn--primary {
+  color: #F5F5F7;
+  background: linear-gradient(135deg, rgba(255, 60, 0, 0.28), rgba(255, 107, 53, 0.12));
+  background-color: #080808;
+  border-color: rgba(255, 60, 0, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+.btn--primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(255, 60, 0, 0.42), rgba(255, 107, 53, 0.22));
+  background-color: #0D0D0E;
+  border-color: rgba(255, 107, 53, 0.75);
+  box-shadow: 0 0 28px -6px rgba(255, 60, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn[aria-pressed="true"],
+.btn.is-on {
+  background: var(--accent-soft);
+  border-color: var(--border-accent);
+  color: var(--text);
+}
+
+.btn__kbd { background: transparent; border: 1px solid var(--border); }
+
+a.btn,
+a.btn:hover { text-decoration: none; color: var(--text); }
+
+/* inputs */
+
+.input,
+.select,
+.textarea {
+  background: #080808;
+  border-color: var(--border);
+  border-radius: var(--r-md);
+}
+
+.select { border-radius: var(--r-full); }
+
+.input:focus,
+.select:focus,
+.textarea:focus {
+  border-color: rgba(255, 60, 0, 0.55);
+  box-shadow: 0 0 0 3px rgba(255, 60, 0, 0.12);
+}
+
+/* section labels read as the landing page's mono eyebrow */
+
+.field__label,
+.panel__title,
+.qa-label,
+.ask__label {
+  font-family: var(--font-mono);
+  font-weight: 520;
+  letter-spacing: 0.16em;
+  color: var(--text-muted);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   6. API key gate — asked for on entry, remembered on this device.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.keygate {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.keygate[hidden] { display: none; }
+
+.keygate__card {
+  width: min(440px, 100%);
+  padding: 28px;
+  border-radius: var(--r-xl);
+  border: 1px solid var(--border);
+  background: #080808;
+  box-shadow: var(--shadow-3);
+}
+
+.keygate__eyebrow {
+  display: inline-block;
+  margin-bottom: 16px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.keygate__title { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 8px; }
+
+.keygate__text { color: var(--text-muted); font-size: 14px; line-height: 1.55; margin-bottom: 20px; }
+
+.keygate__text a { color: var(--text); text-decoration: underline; text-decoration-color: rgba(255, 60, 0, 0.6); }
+
+.keygate__row { display: flex; gap: 8px; }
+
+.keygate__row .input { flex: 1; border-radius: var(--r-full); padding: 10px 16px; }
+
+.keygate__remember { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--text-muted); font-size: 13px; }
+
+.keygate__remember input { accent-color: var(--accent); }
+
+.keygate__error { margin-top: 12px; color: var(--red); font-size: 13px; min-height: 1em; }
+
+.keygate__foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
+
+.keygate__skip { color: var(--text-faint); font-size: 13px; background: none; border: 0; cursor: pointer; padding: 0; }
+
+.keygate__skip:hover { color: var(--text); }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   7. Landing parity — buttons and floating controls
+   The landing page's buttons are glass pills with a hairline border that
+   turns orange and glows on hover; the primary is an orange-tinted pill with
+   a soft halo. Every control in the studio uses that same pair now, including
+   the ones that float over the graph.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.btn {
+  padding: 0 16px;
+  min-height: 36px;
+  gap: 8px;
+  transition: border-color 420ms var(--ease-out), background-color 420ms var(--ease-out),
+              color 420ms var(--ease-out), box-shadow 420ms var(--ease-out), transform 160ms var(--ease-out);
+}
+
+.btn--sm { min-height: 30px; padding: 0 12px; font-size: 12.5px; }
+
+.btn--icon { width: 36px; padding: 0; }
+
+.btn--sm.btn--icon { width: 30px; }
+
+.btn--ghost {
+  color: var(--text);
+  background: rgba(13, 13, 14, 0.6);
+  border-color: var(--border);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.btn--ghost:hover:not(:disabled),
+.btn:hover:not(:disabled):not(.btn--primary) {
+  border-color: var(--primary);
+  background: rgba(20, 20, 22, 0.85);
+  box-shadow: 0 0 22px -4px rgba(255, 60, 0, 0.45), inset 0 0 0 1px rgba(255, 60, 0, 0.25);
+  color: var(--text);
+}
+
+.btn--primary {
+  box-shadow: 0 0 28px -4px rgba(255, 60, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.btn--primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 0 38px -4px rgba(255, 60, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.btn:active:not(:disabled) { transform: translateY(0); }
+
+.tabs__group--tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+
+.tabs__group--tabs::-webkit-scrollbar { display: none; }
+
+/* the brand goes home, as it does on every other page */
+
+a.brand { color: inherit; text-decoration: none; border-radius: var(--r-full); }
+
+a.brand:hover .brand__name { color: var(--text); }
+
+@media (max-width: 859px) {
+
+  .topbar { padding: 0 12px; padding-top: env(safe-area-inset-top); height: calc(var(--topbar-h) + env(safe-area-inset-top)); }
+  .topbar__actions { gap: 6px; }
+  .topbar__actions .btn { min-height: 38px; }
+  .topbar__actions .btn--icon { width: 38px; }
+  #palette-btn .btn__kbd { display: none; }
+  #hops { min-height: 38px; }
+  .tabs__group--tabs { justify-content: flex-start; min-width: 0; }
+  .tabs__group--actions { margin-left: 4px; width: auto; } }
+
+@media (pointer: coarse) {
+  .cite { min-width: 28px; min-height: 24px; } }
+
+/* A button marked hidden stays hidden: `.btn { display: inline-flex }` would
+   otherwise beat the attribute (the theme toggle has nothing to toggle). */
+
+.btn[hidden],
+.graph-toolbar__btn[hidden],
+.status-chip[hidden] { display: none !important; }
+
+.turn { display: flex; flex-direction: column; gap: 14px; }
+
+.bubble {
+  max-width: 85%;
+  padding: 10px 16px;
+  border-radius: 20px 20px 6px 20px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   11. Answer content — maths, tables, code
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.math { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Georgia, serif; font-size: 1.05em; white-space: nowrap; }
+
+.math--display {
+  display: block;
+  margin: var(--sp-3, 12px) 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  text-align: center;
+  font-size: 1.12em;
+  line-height: 1.5;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.math__text { font-family: inherit; font-style: normal; }
+
+.math sup,
+.math sub { font-size: 0.72em; line-height: 0; }
+
+.frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 0.15em; }
+
+.frac__num,
+.frac__den { padding: 0 0.2em; line-height: 1.25; }
+
+.frac__num { border-bottom: 1px solid currentColor; }
+
+.sqrt { border-top: 1px solid currentColor; padding: 0 0.1em; }
+
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 10px; max-width: 100%; }
+
+.codeblock {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.codeblock code { background: none; padding: 0; }
+
+@media (max-width: 859px) {
+  .math--display { font-size: 1em; padding: 8px 10px; } }
+
+/* citation chips: small red pills that read as footnotes, not buttons */
+
+.cite {
+  padding: 0 6px;
+  margin: 0 1px;
+  min-height: 1.35em;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 60, 0, 0.45);
+  background: rgba(255, 60, 0, 0.1);
+  color: #FF6B35;
+  font-size: 0.7em;
+  line-height: 1.6;
+  vertical-align: 0.15em;
+}
+
+.cite:hover,
+.cite:focus-visible { background: var(--accent); border-color: var(--accent); color: #fff; outline: none; }
+
+.topbar { background: var(--bg); border-bottom: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+.panel,
+.history,
+.chat {
+  border: 1px solid var(--panel-border);
+  border-radius: var(--panel-r);
+  background: var(--panel-bg);
+  overflow: hidden;
+}
+
+/* curved edges on the remaining furniture */
+
+.bubble { border-radius: 20px; }
+
+.input,
+.select { border-radius: 12px; }
+
+@media (max-width: 859px) {
+  .panel,
+.chat { border-radius: 16px; } }
+
+/* topbar: logo + collapse button sit right above the sidebar's controls */
+
+.topbar { padding-left: calc(var(--panel-gap) + 1px + var(--side-pad)); }
+
+.topbar__side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+  width: calc(var(--w-sidebar) - 2px - 2 * var(--side-pad));
+  min-width: 0;
+}
+
+.topbar__side .brand { gap: 10px; }
+
+.topbar__side .brand__mark { display: block; width: 28px; height: 28px; border-radius: 6px; }
+
+.topbar__side .brand__name { line-height: 1; }
+
+.topbar__collapse { flex: 0 0 auto; width: 32px; height: 32px; min-height: 32px; margin-right: -2px; }
+
+/* Wide screens: the logo, name and collapse button sit inside the sidebar
+   card (history.css §17), so the topbar has nothing left to show. Drop it and
+   let the panels run to the top, with the same gap they keep on every side. */
+@media (min-width: 1180px) {
+  .topbar { display: none; }
+  .app { grid-template-rows: minmax(0, 1fr); }
+  .workspace { padding-top: var(--panel-gap); }
+}
+
+/* question: right-aligned bubble, text inside it reads left */
+
+.turn { gap: var(--chat-gap); min-width: 0; }

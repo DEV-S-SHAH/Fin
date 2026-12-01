@@ -349,7 +349,7 @@ class GraphExplorerApp {
     document.addEventListener("keydown", (event) => {
       if (event.key === "/" && event.target.tagName !== "INPUT" && event.target.tagName !== "TEXTAREA" && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
-        input.focus();
+        this.graph.showSearchBox();
         this.openSearch();
       }
     });

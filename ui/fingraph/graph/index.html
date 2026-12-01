@@ -8,7 +8,13 @@
 <title>FinGraph — Knowledge Graph Explorer</title>
 
 <link rel="icon" href="/favicon.png" type="image/png">
-<link rel="stylesheet" href="/static/styles.css">
+<!-- Studio CSS modules, in cascade order (studio/css/README.md). -->
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/components.css">
+<link rel="stylesheet" href="/static/css/shell.css">
+<link rel="stylesheet" href="/static/css/graph.css">
+<link rel="stylesheet" href="/static/css/theme.css">
 
 <script>
   try {
@@ -55,7 +61,7 @@
         <option value="3">3 hops</option>
       </select>
 
-      <button id="theme-btn" class="btn btn--ghost btn--icon" title="Toggle light and dark">
+      <button id="theme-btn" hidden class="btn btn--ghost btn--icon" title="Toggle light and dark">
         <svg id="theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/></svg>
         <span class="sr-only">Toggle light and dark theme</span>
       </button>
@@ -68,6 +74,14 @@
     <!-- Full-width graph -->
     <section class="panel panel--graph graph-panel" id="graph-panel" aria-label="Knowledge graph">
       <svg id="graph-canvas" role="img" aria-label="Force-directed graph of the knowledge graph entities"></svg>
+
+      <div class="graph-toolbar" role="toolbar" aria-label="Graph view controls">
+        <button id="g-zoom-out" class="graph-toolbar__btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="g-zoom-in" class="graph-toolbar__btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+        <button id="g-fit" class="graph-toolbar__btn" type="button" title="Fit the graph to the screen">Fit to screen</button>
+        <button id="g-relayout" class="graph-toolbar__btn" type="button" title="Reset the graph layout">Reset layout</button>
+        <button id="g-labels" class="graph-toolbar__btn" type="button" title="Toggle node labels" aria-pressed="true">Labels</button>
+      </div>
 
       <div id="legend" hidden></div>
       <p class="graph-hint" id="graph-hint">Drag a node to move it · click to focus · scroll to zoom · drag the background to pan</p>
@@ -106,19 +120,24 @@
       <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls">
         <div class="side-panel-head">
           <div class="side-panel-title">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
-            <span>Graph Filters & Search</span>
+            <img class="side-panel-logo" src="/static/fingraph-logo.png" alt="" width="22" height="22">
+            <span class="side-panel-brand">FinGraph</span>
           </div>
-          <button class="btn btn--ghost btn--icon side-panel-minimize" id="side-panel-collapse-btn" title="Close filters (Esc)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
-          </button>
+          <div class="side-panel-head__actions">
+            <button class="btn btn--ghost btn--icon side-panel-minimize" id="side-panel-search-btn" type="button"
+              title="Search entities (/)" aria-label="Search entities" aria-controls="side-panel-search" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
+            </button>
+            <button class="btn btn--ghost btn--icon side-panel-minimize" id="side-panel-collapse-btn" type="button" title="Close panel (Esc)" aria-label="Close panel">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16" /><path d="m9 10 2 2-2 2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
         </div>
 
         <div class="side-panel-body">
           <!-- Search & Focus Section inside Filters Panel -->
-          <div class="side-panel-section side-panel-search" id="side-panel-search">
-            <div class="side-panel-section-title">Search Entities</div>
-            <div class="search search--compact side-search-wrap">
+          <div class="side-panel-section side-panel-search" id="side-panel-search" hidden>
+                        <div class="search search--compact side-search-wrap">
               <svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
               <input id="entity-search" class="input" type="search" placeholder="Search entities… (press / to focus)" autocomplete="off"
                 aria-label="Find an entity in the graph" role="combobox" aria-expanded="false"
@@ -229,8 +248,8 @@
           <!-- Actions -->
           <div class="side-panel-section">
             <div class="side-panel-actions">
-              <button class="btn btn--ghost btn--sm" id="side-fit-btn">Fit to View</button>
-              <button class="btn btn--ghost btn--sm" id="side-relayout-btn">Re-Layout</button>
+              <button class="btn btn--ghost btn--sm" id="side-fit-btn">Fit to Screen</button>
+              <button class="btn btn--ghost btn--sm" id="side-relayout-btn">Reset Layout</button>
               <button class="btn btn--ghost btn--sm" id="side-reset-btn">Reset</button>
             </div>
           </div>
@@ -238,9 +257,8 @@
       </aside>
 
       <!-- Persistent Re-open Filters Button (shown when side panel is closed) -->
-      <button class="graph-filter-fab" id="graph-filter-fab" type="button" title="Open graph filters & controls">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
-        <span>Filters</span>
+      <button class="graph-filter-fab" id="graph-filter-fab" type="button" title="Open graph panel" aria-label="Open graph panel">
+        <img class="graph-filter-fab__logo" src="/static/fingraph-logo.png" alt="" width="22" height="22">
       </button>
     </section>
   </main>
@@ -252,5 +270,6 @@
 <script src="/vendor/d3.v7.min.js"></script>
 <script src="/vendor/gsap.min.js"></script>
 <script type="module" src="/graph/app.js"></script>
+<script type="module" src="/static/keygate.js"></script>
 </body>
 </html>

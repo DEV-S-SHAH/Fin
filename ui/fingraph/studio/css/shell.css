@@ -1,0 +1,206 @@
+/* shell.css — the app frame: .app grid, workspace columns, splitters, mobile nav.
+ *
+ * Load order (every page keeps it): tokens → base → components → shell → graph → history → chat → company → theme.
+ * Loaded by: studio, company, answer, graph, compare, provenance.
+ * See ./README.md before moving rules between files.
+ */
+
+/* ── 3. components ───────────────────────────────────────────────────────── */
+
+/* --- app shell ------------------------------------------------------------ */
+
+.app {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+}
+
+/* --- panels & workspace --------------------------------------------------- */
+
+/* history | chat | splitter | graph */
+
+.workspace {
+  display: grid;
+  grid-template-columns: var(--w-history) var(--w-qa) 1px minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+}
+
+.app.is-history-collapsed .workspace { grid-template-columns: var(--w-qa) 1px minmax(0, 1fr); }
+
+.splitter {
+  position: relative;
+  cursor: col-resize;
+  background: var(--border);
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.splitter::after {
+  content: "";
+  position: absolute;
+  inset: 0 -7px;
+  cursor: col-resize;
+}
+
+/* The grab handle. Without a visible target a 1px divider reads as part of the
+   panel edge rather than something to drag, which is why the answer panel
+   looked immovable. Faintly present at rest rather than hover-only: a handle
+   that only appears under the cursor is a handle nobody finds. */
+
+.splitter::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 34px;
+  margin: -17px 0 0 -1.5px;
+  border-radius: var(--r-full);
+  background: var(--border-strong);
+  opacity: 0.45;
+  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.splitter:hover::before,
+.splitter:focus-visible::before,
+.splitter.is-dragging::before { opacity: 1; }
+
+.splitter:hover,
+.splitter.is-dragging { background: var(--accent); }
+
+.splitter:hover::before,
+.splitter.is-dragging::before { background: var(--on-accent); }
+
+.splitter:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-ring); }
+
+/* --- mobile nav ----------------------------------------------------------- */
+
+.mobile-nav { display: none; }
+
+@media (min-width: 860px) {
+
+/* ==========================================================================
+   Responsive
+   --------------------------------------------------------------------------
+   Three breakpoints, each a different shape rather than the same layout squashed:
+
+   ≥860px   two columns, one drag handle
+   <860px   one panel at a time, chosen from a bottom nav
+   ========================================================================== */
+
+ /* --- ≥860px: graph beside the answer --------------------------------------- */
+  .mobile-nav { display: none; }
+}
+
+@media (max-width: 859px) {
+
+/* --- <860px: one panel at a time ------------------------------------------ */
+  .app { grid-template-rows: auto minmax(0, 1fr) var(--mobile-nav-h); }
+
+  .workspace,
+.app.is-history-collapsed .workspace { grid-template-columns: minmax(0, 1fr); position: relative; }
+  .workspace > .splitter { display: none; }
+
+  /* Which panel is on screen is a state, not a guess from the viewport, so the
+     same two panels work as tabs. Ask is the question and its answer; Graph is
+     the canvas on its own, with the full width of a phone given over to it. The
+     entity search is part of the graph, so it comes along with it. */
+  .app[data-view="ask"] .panel--graph,
+.app[data-view="graph"] .panel--qa { display: none; }
+  .app[data-view="ask"] .panel--qa,
+.app[data-view="graph"] .panel--graph { display: flex; }
+
+  .mobile-nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border-top: 1px solid var(--border);
+    background: var(--surface-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .mobile-nav button {
+    display: grid;
+    place-items: center;
+    gap: 2px;
+    color: var(--text-faint);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .mobile-nav button svg { width: 18px; height: 18px; }
+  .mobile-nav button[aria-selected="true"] { color: var(--primary); }
+
+  .mobile-nav { grid-template-columns: repeat(2, 1fr); }
+  .mobile-nav button { min-height: var(--mobile-nav-h); }
+}
+
+@media (max-width: 1179px) {
+
+/* ══════════════════════════════════════════════════════════════════════════
+   12. Responsive shell — history | chat | graph
+   ≥1180px  three columns
+   860–1179 chat | graph, history slides over
+   <860px   one panel at a time (Chat / Graph tabs), history slides over
+   ══════════════════════════════════════════════════════════════════════════ */
+  .workspace,
+.app.is-history-collapsed .workspace { grid-template-columns: var(--w-qa) 1px minmax(0, 1fr); position: relative; }
+  /* dim what's behind the open drawer; a tap on it closes the drawer */
+  .app:not(.is-history-collapsed) .workspace::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 39;
+    background: rgba(0, 0, 0, 0.5);
+  }
+}
+
+@media (max-width: 859px) {
+  .workspace,
+.app.is-history-collapsed .workspace { grid-template-columns: minmax(0, 1fr); }
+  .mobile-nav { grid-template-columns: repeat(2, 1fr); }
+}
+
+.app { background: var(--bg); }
+
+/* history | chat | splitter (doubles as the gap) | graph */
+
+.workspace {
+  grid-template-columns: var(--w-history) var(--w-qa) var(--panel-gap) minmax(0, 1fr);
+  padding: 0 var(--panel-gap) var(--panel-gap);
+  background: var(--bg);
+}
+
+/* collapsed on wide screens: the sidebar shrinks to a logo-only rail */
+.app.is-history-collapsed .workspace { grid-template-columns: calc(var(--w-rail) + var(--panel-gap)) var(--w-qa) var(--panel-gap) minmax(0, 1fr); }
+
+/* the splitter is the gap itself; only its handle shows */
+
+.splitter,
+.splitter:hover,
+.splitter.is-dragging { background: transparent; }
+
+.splitter::before { width: 4px; height: 40px; margin: -20px 0 0 -2px; opacity: 0; }
+
+.splitter:hover::before,
+.splitter:focus-visible::before,
+.splitter.is-dragging::before { opacity: 1; background: var(--accent); }
+
+.splitter:focus-visible { box-shadow: none; }
+
+@media (max-width: 1179px) {
+  .workspace,
+.app.is-history-collapsed .workspace { grid-template-columns: var(--w-qa) var(--panel-gap) minmax(0, 1fr); }
+}
+
+@media (max-width: 859px) {
+  .workspace,
+.app.is-history-collapsed .workspace { grid-template-columns: minmax(0, 1fr); padding: 0 6px 6px; }
+}
+
+/* Drawer widths (<1180px) only, where the topbar holds the logo and the
+   button that opens the drawer. Wider, both live inside the sidebar card. */
+
+.app.is-history-collapsed .topbar__side { width: auto; justify-content: flex-start; gap: 12px; }
+
+.app.is-history-collapsed .topbar__collapse { margin-right: 0; }

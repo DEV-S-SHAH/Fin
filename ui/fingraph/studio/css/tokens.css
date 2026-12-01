@@ -1,0 +1,223 @@
+/* tokens.css — design tokens: colours, spacing, radii, type, panel sizes, light/dark themes.
+ *
+ * Load order (every page keeps it): tokens → base → components → shell → graph → history → chat → company → theme.
+ * Loaded by: studio, company, answer, graph, compare, provenance.
+ * See ./README.md before moving rules between files.
+ */
+
+/* ==========================================================================
+   FinGraph GraphRAG Studio — design system
+   --------------------------------------------------------------------------
+   Three layers, in order, so a later layer never has to fight an earlier one:
+
+     1. tokens      colour, type, space, radius, elevation, motion
+     2. primitives  reset, typography, the handful of base elements
+     3. components  the app shell and everything in it
+
+   Layout is a CSS grid of two panels with one drag handle. The grid owns the
+   widths; the panels are `min-width: 0` and never size themselves, which is
+   what lets a long metric name shrink its column instead of widening the page.
+   Entity search is not a panel of its own: it is a single text box floating
+   over the graph, so the canvas keeps the space. Below 860px the two panels
+   become one at a time, chosen from the bottom nav.
+   ========================================================================== */
+
+ /* ── 1. tokens ───────────────────────────────────────────────────────────── */
+
+ :root {
+  /* Legacy aliases — kept for rules that still name them. */
+  --panel:     #080808;
+  --panel-2:   #141416;
+  --line:      rgba(255, 255, 255, 0.08);
+  --muted:     #9CA3AF;
+  --accent-2:  #34d399;
+  --warn:      #FFB020;
+  --bad:       #f87171;
+  --radius:    8px;       /* Border radius */
+
+  /* Type */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Inter", "Geist", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  --text-xs: 0.6875rem;   /* 11px — chips, badges, meta */
+  --text-sm: 0.8125rem;   /* 13px — secondary UI */
+  --text-md: 0.875rem;    /* 14px — body UI */
+  --text-base: clamp(0.9375rem, 0.9rem + 0.15vw, 1rem);
+  --text-lg: clamp(1.05rem, 1rem + 0.25vw, 1.175rem);
+  --text-xl: clamp(1.25rem, 1.15rem + 0.4vw, 1.5rem);
+  --text-2xl: clamp(1.5rem, 1.4rem + 0.5vw, 2rem);
+
+  /* Space: 4px base */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.25rem;
+  --sp-6: 1.5rem;
+  --sp-8: 2rem;
+  --sp-10: 2.5rem;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;    /* Updated to match --radius */
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --r-full: 999px;
+
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-slow: 380ms;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --topbar-h: 48px;
+  --mobile-nav-h: 58px;
+  --w-left: 300px;   /* Left panel width (persisted) */
+  --w-history: 260px; /* Chat history column */
+  --w-qa: 600px;      /* Chat column; app.js overrides it from the saved width (DEFAULT in #wireSplitters must match) */
+  --w-right: 460px;  /* Right panel width (persisted) */
+
+  color-scheme: dark;
+}
+
+ /* Theme — the landing page's design language, shared by every app page:
+   black surfaces, hairline borders, one electric orange-red accent. There is a
+   single theme; [data-theme="light"] maps to the same values so a stored
+   preference from an older build cannot fork the look. */
+
+ :root,
+[data-theme="dark"],
+[data-theme="light"] {
+  color-scheme: dark;
+
+  --bg: #030303;
+  --bg-grad: #030303;
+  --surface-1: #080808;    /* panels */
+  --surface-2: #0D0D0E;    /* raised: headers, cards, list rows */
+  --surface-3: #141416;    /* raised on hover / inputs */
+  --surface-glass: rgba(8, 8, 8, 0.88);
+
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-focus: #FF3C00;
+  --border-accent: rgba(255, 60, 0, 0.35);
+
+  --text: #F5F5F7;
+  --text-muted: #9CA3AF;
+  --text-faint: #6B7280;
+
+  --accent: #FF3C00;
+  --accent-strong: #FF551C;
+  --accent-soft: rgba(255, 60, 0, 0.10);
+  --accent-ring: rgba(255, 60, 0, 0.32);
+  --on-accent: #ffffff;
+
+  --primary: #FF3C00;
+  --primary-2: #FF551C;
+  --primary-3: #FF6B35;
+  --secondary-dark: #2A0A00;
+
+  --cyan: #34d399;
+  --green: #34d399;
+  --amber: #FFB020;
+  --red: #f87171;
+  --violet: #FF6B35;
+
+  --green-soft: rgba(52, 211, 153, 0.10);
+  --amber-soft: rgba(255, 176, 32, 0.10);
+  --red-soft: rgba(248, 113, 113, 0.10);
+  --primary-soft: rgba(255, 60, 0, 0.10);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow-2: 0 16px 44px -16px rgba(0, 0, 0, 0.85);
+  --shadow-3: 0 20px 50px -18px rgba(0, 0, 0, 0.9);
+  --glow-primary: none;
+  --glow-accent: none;
+  --graph-bg: #030303;
+  --graph-grid: transparent;
+  --label-stroke: #030303;
+
+  /* Graph: Obsidian-style — flat grey dots, hairline links, no glow. */
+  --graph-node: #8A8A8E;
+  --graph-node-hot: #F5F5F7;
+  --graph-edge: rgba(255, 255, 255, 0.16);
+  --graph-node-glow: none;
+  --graph-node-glow-accent: none;
+  --graph-node-inner: transparent;
+  --graph-node-border-dim: transparent;
+  --graph-edge-glow-dim: transparent;
+  --graph-edge-glow-hot: rgba(255, 60, 0, 0.35);
+
+  --graph-entrance: node-entrance 0.55s var(--ease-out) both;
+  --graph-spring: spring-snap 0.5s var(--ease-out) both;
+  --graph-pulse: none;
+}
+
+ @media (prefers-contrast: more) {
+  :root { --border: #4a5060; --text-muted: #c3cad6; }
+  [data-theme="light"] { --border: #9CA3AF; --text-muted: #3c4350; }
+}
+
+ @media (max-width: 859px) {
+
+/* ══════════════════════════════════════════════════════════════════════════
+   8. Phones
+   One panel at a time (graph or ask, from the bottom nav). Everything a thumb
+   touches is at least 40px; floating graph controls tuck into the corners and
+   the filter panel becomes a bottom sheet instead of a sidebar.
+   ══════════════════════════════════════════════════════════════════════════ */
+  :root { --topbar-h: 52px; }
+}
+
+ /* ══════════════════════════════════════════════════════════════════════════
+   14. Panel system — floating, rounded panels
+   History, chat and graph sit as separate rounded cards on the page, with a
+   small gap between them, like a desktop chat app. Last in the file on
+   purpose: it settles the shell's shape over the layers above.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+ :root {
+  --panel-gap: 8px;
+  --panel-r: 18px;
+  --panel-bg: #0b0b0c;
+  --panel-border: rgba(255, 255, 255, 0.07);
+}
+
+ /* ══════════════════════════════════════════════════════════════════════════
+   15. Left sidebar alignment
+   --------------------------------------------------------------------------
+   One inset line runs down the sidebar: the logo, New chat, Search chats, the
+   Spaces / Chats headings and the chat titles all start on it, and the
+   collapse button ends where New chat and Search end. --side-inset is the gap
+   between the sidebar card's edge and that line.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+ :root {
+  --w-sidebar: 250px;                                         /* visible card */
+  --w-history: calc(var(--w-sidebar) + var(--panel-gap));     /* grid column, card + gap */
+  --side-pad: 10px;                                           /* card edge → controls */
+  --side-text: 10px;                                          /* control edge → text */
+  --side-control-h: 36px;
+}
+
+ /* ══════════════════════════════════════════════════════════════════════════
+   16. Middle research panel: one content column
+   --------------------------------------------------------------------------
+   The question, the answer, its evidence and sources, and the composer all
+   sit in one column: the same max width, the same side gutter, so their
+   left and right edges line up. Everything inside reads left-aligned; only
+   the question bubble hugs the right edge, as in any chat.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+ :root {
+  --chat-measure: 760px;   /* widest the column gets */
+  --chat-gutter: 24px;     /* panel edge → column, never less */
+  --chat-gap: 16px;        /* question ↔ answer ↔ evidence ↔ sources */
+  --chat-turn-gap: 40px;   /* one turn → the next */
+}
+
+ @media (max-width: 859px) {
+  :root { --chat-gutter: 14px; }
+}

@@ -9,12 +9,15 @@
 import {
   askStream, fetchCompanies, fetchEntities, fetchGraph,
   fetchRoute, fetchStats, saveRagState,
+  toRagState,
 } from "./api.js";
-import { AnswerView } from "./answer.js";
+import { ChatView } from "./chat.js";
+import { ChatHistory } from "./history.js";
+import { rememberKey } from "./keygate.js";
 import { GraphView } from "./graph.js";
 import { ReportsPanel } from "./reports.js";
 import { RunDetailsPanel } from "./runDetails.js";
-import { ExecutionCard } from "./executionCard.js";
+import { ThinkingView } from "./thinking.js";
 
 import { set, setCollection, state, subscribe } from "./store.js";
 import {
@@ -22,8 +25,8 @@ import {
   savePref, toast, typeColor, stampLogos,
 } from "./util.js";
 
-/* ── ExecutionCard: premium centered execution card ─────────────────────────── */
-/* Imported from ./executionCard.js */
+/* ── Thinking panel: live pipeline steps above each answer ────────────────── */
+/* Imported from ./thinking.js; it keeps the old ExecutionCard interface. */
 
 const processOk = true;
 const processNote = "";
@@ -62,12 +65,25 @@ class App {
       inspector: $("graph-inspector"),
       sidePanel: $("graph-side-panel"),
     });
-    this.answer = new AnswerView({
+    this.answer = new ChatView($("chat-scroll"), {
       onCite: (id) => this.focusCitation(id),
+      onPick: (question) => {
+        // Never overwrite a draft for a question that would be refused anyway.
+        if (state.busy) { toast("wait for the current answer, then ask again", "bad"); return; }
+        $("qa-input").value = question;
+        this.ask();
+      },
     });
+    this.history = new ChatHistory($("history-list"), {
+      onOpen: (chat) => this.#openChat(chat),
+      onDelete: () => this.#resetChat(),
+      onNewChat: () => this.#resetChat(),
+      onReveal: () => this.#setHistoryCollapsed(false),
+    });
+    this.history.attachChatBar($("chat-bar"));
     this.reports = new ReportsPanel();
     this.runDetails = new RunDetailsPanel();
-    this.executionCard = null; // Centered execution card (created on first ask)
+    this.executionCard = null; // the current turn's thinking panel (created per ask)
     this.abort = null;
     this.timer = null;
     this.entityTerm = "";
@@ -178,8 +194,8 @@ class App {
     const label = where ? `${model} · ${where}` : "no model available";
 
     const chip = $("model-chip-inline");
-    chip.textContent = where ? `${shortModel(model)} · ${where}` : "answering disabled";
-    chip.className = `chip chip--dot ${where ? "" : "chip--bad"}`;
+    chip.textContent = where ? `${shortModel(model)} · ${where}` : "no model · filings only";
+    chip.className = where ? "" : "is-bad";
     chip.title = state_?.rag_reason || "";
 
     set({ rag: state_ });
@@ -188,10 +204,15 @@ class App {
      * phrase answers with, or a key that was refused. A reader with a working
      * key never sees it. */
     const blocked = backend === "none" || state_?.rag_stored_key_rejected;
-    $("ask-btn").disabled = blocked;
+    /* Asking stays on without a model. Exact figures (the fact resolver), any
+     * listed company's own description (quoted from its filing), concepts and
+     * the company list need no model; a question that does need one says so.
+     * Disabling the button here used to turn the whole studio off the moment
+     * a stored key was refused. */
+    $("ask-btn").disabled = false;
     $("qa-input").placeholder = blocked
-      ? "Answering is off until a model is available — see the note below."
-      : "e.g. What was Apple's total net sales in fiscal 2025, and how much came from the Americas segment?";
+      ? "No model key — figures, company profiles and concepts still work"
+      : "Ask about a company's filings — e.g. Apple's net sales in fiscal 2025";
     $("keypanel").hidden = !blocked;
     if (!blocked) return;
 
@@ -212,8 +233,10 @@ class App {
   async #postRag(body) {
     try {
       this.applyRagState(await saveRagState(body));
+      return true;
     } catch (error) {
       $("key-note").textContent = error.message;
+      return false;
     }
   }
 
@@ -420,6 +443,8 @@ class App {
       toast("a question is already running", "bad");
       return;
     }
+    $("qa-input").value = "";
+    this.#autosize();
 
     let route = "KNOWN";
     let ticker = null;
@@ -433,12 +458,13 @@ class App {
      * "Asking.", the elapsed timer still climbing, the spinner still turning.
      * The one `finally` below is now the only way out, and it runs on every
      * ending -- answered, refused, errored, cancelled, or blown up in setup. */
+    this.failedQuestion = null;
+    this.finished = false;
+    this.heldFollowups = null;
     set({ busy: true, question, streaming: "" });
     try {
       savePref("lastQuestion", question);
-      this.showTab("answer");
       this.#setAskLabel(true);
-      $("ask-btn").disabled = true;
       this.#startTimer();
 
       /* Bounded, because this probe is what the flag waits on. It is one local
@@ -463,11 +489,9 @@ class App {
       this.currentTicker = ticker;
 
       this.answer.pending(question);
-      
-      /* Show centered execution card with live SSE sync */
-      if (!this.executionCard) {
-        this.executionCard = new ExecutionCard();
-      }
+
+      /* The working line lives in the chat, under the answer it is writing. */
+      this.executionCard = new ThinkingView(this.answer.workingSlot());
       this.executionCard.show(question, route, ticker, () => {
         // Card auto-hides, answer UI is already rendered
       });
@@ -486,11 +510,13 @@ class App {
         return;
       }
       if (error.name === "AbortError") {
+        if (this.reveal) this.reveal.cancelled = true;
         this.answer.error("cancelled");
         this.executionCard?.handleError();
         this.executionCard?.hide();
       } else {
         this.answer.error(`Query failed: ${error.message}`);
+        this.#recordFailure(`Query failed: ${error.message}`);
         toast(`query failed: ${error.message}`, "bad");
         announce("Query failed");
         this.executionCard?.handleError();
@@ -505,7 +531,7 @@ class App {
       this.processOk = true;
       this.processNote = "";
       this.#setAskLabel(false);
-      $("ask-btn").disabled = state.rag?.rag_backend === "none";
+      $("ask-btn").disabled = false;
     }
 
     if (route === "COLD_START" && ticker) {
@@ -515,8 +541,55 @@ class App {
 
   async #askStreaming(question) {
     this.abort = new AbortController();
+    const reveal = this.#newReveal();
     await askStream(question, (event) => this.#onStreamEvent(event), { signal: this.abort.signal });
+    reveal.ended = true;
+    // The stream can end before the answer has finished appearing on screen;
+    // the request is not over until it has (and the final render has run).
+    await reveal.settled;
     this.abort = null;
+  }
+
+  /* ── paced answer stream ─────────────────────────────────────────────────
+   * Tokens are buffered and put on screen a few words per frame, starting only
+   * once the thinking panel has played and folded -- so the reply appears after
+   * the reasoning, the way chat assistants show it. A burst of tokens is
+   * released faster, so a long answer never takes long to appear. */
+
+  #newReveal() {
+    if (this.reveal) this.reveal.cancelled = true;
+    this.reveal = { buffer: "", started: false, ended: false, cancelled: false,
+      idle: Promise.resolve(), settled: Promise.resolve() };
+    return this.reveal;
+  }
+
+  #queueToken(token) {
+    const r = this.reveal || this.#newReveal();
+    r.buffer += token;
+    if (r.started) return;
+    r.started = true;
+    const gate = this.executionCard?.handleTokenEvent?.() || Promise.resolve();
+    r.idle = Promise.resolve(gate).then(() => this.#pump(r));
+  }
+
+  #pump(r) {
+    return new Promise((resolve) => {
+      const frame = () => {
+        if (r.cancelled || r !== this.reveal) return resolve();
+        if (r.buffer) {
+          const words = r.buffer.split(/(?<=\s)/);
+          const take = Math.max(2, Math.ceil(words.length / 24));
+          const chunk = words.slice(0, take).join("");
+          r.buffer = r.buffer.slice(chunk.length);
+          set({ streaming: state.streaming + chunk });
+          this.answer.appendStream(state.streaming);
+        } else if (r.ended) {
+          return resolve();
+        }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
   }
 
   #onStreamEvent(event) {
@@ -539,27 +612,50 @@ class App {
       this.executionCard?.handleStatusEvent(data);
       return;
     }
+    if (type === "followups") {
+      // Sent after `done`, so the answer never waits on them. They may arrive
+      // before the paced reveal has rendered that answer; then they are held.
+      this.#applyFollowups(data.followups || []);
+      return;
+    }
+    if (type === "detail") {
+      // What a stage found (what routing matched, what the graph returned,
+      // which model is writing): lines under that step in the transcript.
+      this.executionCard?.handleDetail?.(data);
+      return;
+    }
+    if (type === "reasoning") {
+      // The model's thinking, sent before its answer: it types into the panel.
+      this.executionCard?.handleReasoning?.(data.text, data.model);
+      return;
+    }
     if (type === "token") {
-      // The known route's answer arrives as words the moment the model returns
-      // it, so the first token means synthesis is over.
-      if (state.streaming === "") {
-        // First token - synthesis started
-        this.executionCard?.handleTokenEvent();
-      }
-      set({ streaming: state.streaming + (data.token ?? "") });
-      this.answer.appendStream(state.streaming);
+      this.#queueToken(data.token ?? "");
       return;
     }
     if (type === "error") {
+      if (this.reveal) this.reveal.cancelled = true;
       this.answer.error(data.error || "the server reported an error");
+      this.#recordFailure(data.error || "the server reported an error");
       this.executionCard?.handleError();
       this.executionCard?.hide();
       return;
     }
     if (type !== "done") return;
 
+    // Render the final answer only after the paced stream has caught up.
+    const r = this.reveal || this.#newReveal();
+    r.ended = true;
+    r.settled = r.idle.then(() => {
+      if (r.cancelled) return;
+      this.#onDone(data);
+    });
+  }
+
+  #onDone(data) {
     if (data.status === "error") {
       this.answer.error(data.error || "the server reported an error");
+      this.#recordFailure(data.error || "the server reported an error");
       this.executionCard?.handleError();
       this.executionCard?.hide();
       return;
@@ -587,9 +683,25 @@ class App {
     });
   }
 
+  #applyFollowups(list) {
+    if (!this.finished) { this.heldFollowups = list; return; }
+    const result = state.answer;
+    if (!result || !list.length) return;
+    result.followups = list;
+    this.answer.showFollowups(result);
+    this.history.persist();
+  }
+
   #finish(result) {
     set({ answer: result, streaming: "" });
     this.answer.render(result);
+    this.history.record(result.question, result);
+    this.finished = true;
+    if (this.heldFollowups) {
+      const held = this.heldFollowups;
+      this.heldFollowups = null;
+      this.#applyFollowups(held);
+    }
 
     if (result.rag) this.applyRagState(result.rag);
     if (result.rag_backend) set({ rag: { ...(state.rag || {}), rag_backend: result.rag_backend } });
@@ -636,9 +748,12 @@ class App {
     
     // Determine route stages
     const isColdStart = result.route === 'COLD_START';
-    const routeStages = isColdStart 
+    // A direct answer never touches the graph, so it has no traversal step.
+    const routeStages = isColdStart
       ? ['routing', 'fetching', 'extraction', 'stitching', 'traversal', 'synthesis']
-      : ['routing', 'traversal', 'synthesis'];
+      : result.route === 'GENERAL'
+        ? ['routing', 'synthesis']
+        : ['routing', 'traversal', 'synthesis'];
     
     for (const stage of routeStages) {
       const latency = stageLatencies[stage] || 0;
@@ -816,8 +931,6 @@ class App {
   }
 
   #startTimer() {
-    const chip = $("wait-timer");
-    chip.hidden = false;
     this.timerStarted = Date.now();
     this.phaseMessage = "Composing";
     clearInterval(this.timer);
@@ -825,9 +938,7 @@ class App {
     this.#tickTimer();
   }
 
-  #tickTimer() {
-    $("wait-timer").textContent = "Composing";
-  }
+  #tickTimer() {}
 
   /** A status line from the server replaces the generic label, so the reader
    *  sees which stage is slow instead of guessing. The elapsed count survives:
@@ -840,11 +951,20 @@ class App {
 
   #stopTimer() {
     clearInterval(this.timer);
-    $("wait-timer").hidden = true;
   }
 
   #setAskLabel(busy) {
-    $("ask-label").textContent = busy ? "Asking…" : "Ask";
+    const btn = $("ask-btn");
+    btn.classList.toggle("is-busy", busy);
+    btn.title = busy ? "Stop" : "Send (Enter)";
+    btn.setAttribute("aria-label", busy ? "Stop" : "Send");
+  }
+
+  /** Grow the question box with its text, up to a cap, like a chat composer. */
+  #autosize() {
+    const box = $("qa-input");
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, 180)}px`;
   }
 
 
@@ -873,18 +993,7 @@ class App {
   }
 
   #renderSamples(questions) {
-    const host = clear($("samples"));
-    for (const question of questions) {
-      host.append(el("button", {
-        class: "sample",
-        type: "button",
-        text: question,
-        onclick: () => {
-          $("qa-input").value = question;
-          this.ask();
-        },
-      }));
-    }
+    this.answer.setSuggestions(questions);
   }
 
   /* ── chrome wiring ───────────────────────────────────────────────────── */
@@ -894,6 +1003,9 @@ class App {
 
     const qaWidth = loadPref("qaWidth", null);
     if (qaWidth) root.style.setProperty("--w-qa", `${qaWidth}px`);
+    // Below the three-column width the chat list is a drawer, closed on load;
+    // on a wide screen it comes back the way the reader left it.
+    if (this.#historyIsDrawer() || loadPref("historyCollapsed", false)) this.#setHistoryCollapsed(true);
     // Composer height is now fixed; the answer area scrolls instead.
     // No need to restore --h-composer preference.
 
@@ -901,7 +1013,7 @@ class App {
     $("g-labels")?.setAttribute("aria-pressed", state.showLabels ? "true" : "false");
     $("g-legend-toggle")?.setAttribute("aria-pressed", state.legendOpen ? "true" : "false");
     if ($("legend")) $("legend").hidden = true;
-    $("qa-input").value = state.lastQuestion || "";
+    $("qa-input").value = "";
     /* "explore" was a view made of the entity panel beside the graph. That panel
      * is gone, so a stored preference naming it would restore a view that has no
      * panels to show and land the reader on an empty workspace. */
@@ -1018,33 +1130,53 @@ class App {
     });
 
     /* asking */
+    /* The send button doubles as stop while an answer is running. */
     $("composer").addEventListener("submit", (event) => {
       event.preventDefault();
-      this.ask();
-    });
-    $("qa-input").addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        this.ask();
-      }
-    });
-    $("samples-btn").addEventListener("click", (event) => {
-      const on = event.currentTarget.getAttribute("aria-pressed") !== "true";
-      event.currentTarget.setAttribute("aria-pressed", on ? "true" : "false");
-      $("samples").hidden = !on;
-    });
-    $("copy-answer").addEventListener("click", async () => {
-      const text = state.answer?.text || state.streaming;
-      if (!text) {
-        toast("nothing to copy yet", "bad");
+      if (state.busy) {
+        this.abort?.abort();
         return;
       }
-      try {
-        await navigator.clipboard.writeText(text);
-        toast("answer copied to the clipboard", "ok");
-      } catch {
-        toast("the browser blocked clipboard access", "bad");
+      this.ask();
+    });
+    /* Enter sends, Shift+Enter is a new line -- the chat convention. */
+    $("qa-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!state.busy) this.ask();
       }
+    });
+    $("qa-input").addEventListener("input", () => this.#autosize());
+    $("new-chat").addEventListener("click", () => {
+      this.history.startNew();
+      this.#resetChat();
+      $("qa-input").focus();
+    });
+    /* Three buttons drive the sidebar: its own close button, the logo rail it
+     * shrinks to, and (drawer widths only) the topbar button. */
+    document.querySelectorAll("[data-history-toggle]").forEach((btn) => btn.addEventListener("click", () => {
+      const collapsed = !$("app").classList.contains("is-history-collapsed");
+      this.#setHistoryCollapsed(collapsed);
+      if (!this.#historyIsDrawer()) savePref("historyCollapsed", collapsed);
+    }));
+    /* A tap on the dimmed backdrop (the workspace itself, behind the open
+     * drawer) or Escape closes the drawer. */
+    $("workspace").addEventListener("pointerdown", (event) => {
+      if (event.target === $("workspace") && this.#historyIsDrawer()) this.#setHistoryCollapsed(true);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && this.#historyIsDrawer() && !$("app").classList.contains("is-history-collapsed")) {
+        this.#setHistoryCollapsed(true);
+      }
+    });
+    /* Crossing the breakpoint: a drawer left open must not cover the chat, and
+     * widening again restores the column the reader chose. */
+    let wasDrawer = this.#historyIsDrawer();
+    window.addEventListener("resize", () => {
+      const drawer = this.#historyIsDrawer();
+      if (drawer === wasDrawer) return;
+      wasDrawer = drawer;
+      this.#setHistoryCollapsed(drawer ? true : loadPref("historyCollapsed", false));
     });
 
     /* model key panel */
@@ -1054,16 +1186,18 @@ class App {
         $("key-note").textContent = "Paste a key first.";
         return;
       }
-      this.#postRag({ key, backend: "nvidia" });
+      this.#postRag({ key, backend: "nvidia" }).then((ok) => { if (ok) rememberKey(key); });
     });
+    /* the entry key gate (keygate.js) reports a newly saved key */
+    window.addEventListener("fingraph:rag", (event) => this.applyRagState(toRagState(event.detail)));
     $("key-input").addEventListener("keydown", (event) => {
       if (event.key === "Enter") $("key-save").click();
     });
-    $("key-forget").addEventListener("click", () => this.#postRag({ key: "", backend: "auto" }));
+    $("key-forget").addEventListener("click", () => {
+      rememberKey("");
+      this.#postRag({ key: "", backend: "auto" });
+    });
     $("use-local").addEventListener("click", () => this.#postRag({ backend: "ollama" }));
-
-    /* theme */
-    $("theme-btn").addEventListener("click", () => this.toggleTheme());
 
     /* tabs */
     for (const tab of document.querySelectorAll(".tab[data-tab]")) {
@@ -1088,14 +1222,14 @@ class App {
       button.addEventListener("click", () => this.setView(button.dataset.view));
     }
 
-    $("palette-btn").addEventListener("click", () => this.palette.open());
+    $("palette-btn")?.addEventListener("click", () => this.palette.open());
 
     /* Global shortcut: "/" focuses the entity search (when not typing in an input) */
     document.addEventListener("keydown", (event) => {
       if (event.key === "/" && event.target.tagName !== "INPUT" && event.target.tagName !== "TEXTAREA" && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
         this.setView("graph");
-        input.focus();
+        this.graph.showSearchBox();
         this.openSearch();
       }
     });
@@ -1117,16 +1251,12 @@ class App {
       : `<path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/>`;
   }
 
+  /** Open sources / provenance / trace on the latest answer ("answer" just
+   *  scrolls the chat into view). Kept for the command palette. */
   showTab(name) {
     set({ tab: name });
-    for (const tab of document.querySelectorAll(".tab[data-tab]")) {
-      const on = tab.dataset.tab === name;
-      tab.setAttribute("aria-selected", on ? "true" : "false");
-    }
-    for (const panel of document.querySelectorAll(".tabpanel")) {
-      panel.hidden = panel.id !== `tab-${name}`;
-    }
-    $("tabpanels").scrollTop = 0;
+    if (window.matchMedia("(max-width: 859px)").matches) this.setView("ask");
+    if (name !== "answer") this.answer.openDetail(name);
   }
 
   setView(view) {
@@ -1136,6 +1266,65 @@ class App {
     for (const button of $("mobile-nav").querySelectorAll("button")) {
       button.setAttribute("aria-selected", button.dataset.view === view ? "true" : "false");
     }
+    // A graph laid out while its tab was hidden had no size to fit to; fit it
+    // once it is on screen, or the nodes sit off the edge of a phone.
+    if (view === "graph") requestAnimationFrame(() => requestAnimationFrame(() => this.graph.fit()));
+  }
+
+  /* ── chat history ────────────────────────────────────────────────────── */
+
+  /** Clear the thread and the graph's answer highlight. */
+  #resetChat() {
+    if (state.busy) this.abort?.abort();
+    if (this.reveal) this.reveal.cancelled = true;
+    this.answer.empty();
+    setCollection("cited", new Set());
+    this.graph.clearAnswerHighlight();
+    this.#showCitationBadge();
+  }
+
+  /** Keep a question whose answer failed, once per question, so the chat list
+   *  still shows it. */
+  #recordFailure(message) {
+    if (!state.question || this.failedQuestion === state.question) return;
+    this.failedQuestion = state.question;
+    this.history.record(state.question, { error: message });
+  }
+
+  /** Replay a saved chat through the same renderer, then light up the graph
+   *  for its latest answer. */
+  #openChat(chat) {
+    this.#resetChat();
+    let last = null;
+    for (const { question, result } of chat.turns) {
+      this.answer.pending(question);
+      if (result?.error) {
+        this.answer.error(result.error);
+        continue;
+      }
+      this.answer.render({ ...result, question });
+      last = result;
+    }
+    if (last) {
+      set({ answer: last });
+      const cited = (last.used_tags || []).map((tag) => last.tag_map?.[tag]).filter(Boolean);
+      setCollection("cited", new Set(cited));
+      this.graph.highlightAnswer(last);
+      this.#showCitationBadge();
+    }
+    if (this.#historyIsDrawer()) this.#setHistoryCollapsed(true);
+    if (window.matchMedia("(max-width: 859px)").matches) this.setView("ask");
+  }
+
+  /** Below 1180px the chat list is a slide-over drawer, not a column. */
+  #historyIsDrawer() {
+    return window.matchMedia("(max-width: 1179px)").matches;
+  }
+
+  #setHistoryCollapsed(collapsed) {
+    $("app").classList.toggle("is-history-collapsed", collapsed);
+    document.querySelectorAll("[data-history-toggle]").forEach((btn) => btn.setAttribute("aria-expanded", collapsed ? "false" : "true"));
+    requestAnimationFrame(() => this.graph.fit());
   }
 
   /* ── splitters ───────────────────────────────────────────────────────── */
@@ -1185,7 +1374,10 @@ class App {
   #fitPanel(wanted, fair = false) {
     if ($("split-right").offsetParent === null) return null;
 
-    const budget = Math.max(0, window.innerWidth - this.#graphFloor() - this.#splitGutter());
+    const history = $("history");
+    const historyWidth = history && history.offsetParent !== null && getComputedStyle(history).position !== "absolute"
+      ? history.getBoundingClientRect().width : 0;
+    const budget = Math.max(0, window.innerWidth - historyWidth - this.#graphFloor() - this.#splitGutter());
     const cap = 960;
     const prefMin = 320;
     let mine = Math.max(0, Math.min(cap, Math.round(wanted)));
@@ -1220,7 +1412,7 @@ class App {
   #wireSplitters() {
     /* The same number the stylesheet starts from, so a double-click, a Home key
      * and a cleared preference all land in the same place. */
-    const DEFAULT = 520;
+    const DEFAULT = 600;
     const apply = (width) => this.setPanelWidth("right", width);
 
     const element = $("split-right");
@@ -1245,8 +1437,8 @@ class App {
 
     element.addEventListener("pointermove", (event) => {
       if (!element.hasPointerCapture(event.pointerId)) return;
-      // The panel is to the right of the handle, so dragging left widens it.
-      apply(startWidth + (startX - event.clientX));
+      // The chat is to the left of the handle, so dragging right widens it.
+      apply(startWidth + (event.clientX - startX));
     });
 
     const end = (event) => {
@@ -1264,8 +1456,8 @@ class App {
       const step = event.shiftKey ? 64 : 16;
       const current = pane().getBoundingClientRect().width;
       let next = null;
-      if (event.key === "ArrowLeft") next = current + step;
-      else if (event.key === "ArrowRight") next = current - step;
+      if (event.key === "ArrowRight") next = current + step;
+      else if (event.key === "ArrowLeft") next = current - step;
       else if (event.key === "Home" || event.key === "Enter" || event.key === " ") next = DEFAULT;
       if (next === null) return;
       event.preventDefault();
@@ -1370,19 +1562,18 @@ class Palette {
       { label: "Show the whole graph", group: "graph", run: () => app.showWholeGraph() },
       { label: "Fit the graph to the view", group: "graph", keys: "F", run: () => app.graph.fit() },
       { label: "Re-run the graph layout", group: "graph", keys: "R", run: () => app.graph.relayout() },
-      { label: app.graph.showLabels ? "Hide node labels" : "Show node labels", group: "graph", keys: "L", run: () => $("g-labels").click() },
+      { label: app.graph.showLabels ? "Hide node labels" : "Show node labels", group: "graph", keys: "L", run: () => { const on = !state.showLabels; set({ showLabels: on }); savePref("labels", on); app.graph.setLabels(on); } },
       { label: state.legendOpen ? "Hide the legend" : "Show the legend", group: "graph", run: () => $("g-legend-toggle").click() },
-      { label: "Open the canned reports", group: "view", keys: "", run: () => app.reports.open() },
+      { label: "Open the financial summary", group: "view", keys: "", run: () => app.reports.open() },
       { label: "Widen the answer panel", group: "view", keys: "⇧←", run: () => app.resizePanel(80) },
       { label: "Narrow the answer panel", group: "view", keys: "⇧→", run: () => app.resizePanel(-80) },
       { label: "Reset the answer panel width", group: "view", keys: "", run: () => { app.setPanelWidth("right", 520); app.graph.fit(); } },
-      { label: "Search the graph for an entity", group: "graph", keys: "/", run: () => { app.setView("graph"); app.graph.openSidePanel(); $("entity-search")?.focus(); $("entity-search")?.select(); } },
-      { label: "Copy the last answer", group: "answer", run: () => $("copy-answer").click() },
+      { label: "Search the graph for an entity", group: "graph", keys: "/", run: () => { app.setView("graph"); app.graph.showSearchBox(); } },
+      { label: "Copy the last answer", group: "answer", run: () => navigator.clipboard?.writeText(app.answer.latestText()).then(() => toast("copied", "ok"), () => toast("the browser blocked clipboard access", "bad")) },
       { label: "Show the answer", group: "answer", keys: "1", run: () => app.showTab("answer") },
       { label: "Show the cited sources", group: "answer", keys: "2", run: () => app.showTab("sources") },
       { label: "Show the retrieval trace", group: "answer", keys: "3", run: () => app.showTab("trace") },
       { label: "Show the provenance ledger", group: "answer", keys: "4", run: () => app.showTab("provenance") },
-      { label: "Toggle light and dark", group: "view", run: () => app.toggleTheme() },
       { label: "Focus the question box", group: "ask", keys: "⌘↵", run: () => $("qa-input").focus() },
     ];
 

@@ -1,0 +1,767 @@
+/* history.css — the Studio's left sidebar: chat history, search, spaces and the ⋯ menu.
+ *
+ * Load order (every page keeps it): tokens → base → components → shell → graph → history → chat → company → theme.
+ * Loaded by: studio.
+ * See ./README.md before moving rules between files.
+ */
+
+/* Collapsed: a hidden drawer below 1180px, a logo-only rail above (§17). */
+@media (max-width: 1179px) {
+  .app.is-history-collapsed .history { display: none; }
+}
+
+/* --- chat history (far left) --------------------------------------------- */
+
+.history {
+  background: var(--surface-1);
+  border-right: 1px solid var(--border);
+}
+
+.history__head { padding: 12px 10px 6px; }
+
+.history__new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 200ms, background 200ms;
+}
+
+.history__new:hover { border-color: rgba(255, 60, 0, 0.55); }
+
+.history__new svg { width: 16px; height: 16px; flex: 0 0 auto; }
+
+.history__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 8px 12px;
+}
+
+.history__group {
+  margin: 14px 8px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-faint);
+}
+
+.history__empty { margin: 16px 8px; font-size: 13px; color: var(--text-faint); line-height: 1.5; }
+
+.history__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+}
+
+.history__item:hover,
+.history__item.is-active { background: var(--surface-2); }
+
+.history__item.is-active .history__open { color: var(--text); }
+
+.history__open {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.history__foot { padding: 8px 14px 12px; font-size: 11px; color: var(--text-faint); border-top: 1px solid var(--border); }
+
+/* --- search, spaces and chat rows (left panel) ----------------------------- */
+
+.history__head { display: flex; flex-direction: column; gap: 8px; }
+
+.hsearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  transition: border-color var(--dur) var(--ease);
+}
+
+.hsearch:hover { border-color: var(--border-strong); }
+
+.hsearch:focus-within { border-color: var(--border-strong); background: var(--surface-2); }
+
+.hsearch__icon { flex: 0 0 auto; width: 15px; height: 15px; margin: 0 8px 0 11px; color: var(--text-faint); }
+
+.hsearch:focus-within .hsearch__icon { color: var(--text-muted); }
+
+.hsearch__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.hsearch__input::placeholder { color: var(--text-faint); }
+
+.hsearch__input::-webkit-search-cancel-button { display: none; }
+
+.hsearch__kbd {
+  flex: 0 0 auto;
+  margin-right: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.hsearch:focus-within .hsearch__kbd { display: none; }
+
+.hsearch__clear {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.hsearch__clear:hover { color: var(--text); background: var(--surface-3); }
+
+.hsearch__clear svg { width: 14px; height: 14px; }
+
+.hsearch__clear[hidden],
+.hsearch__clear:not([hidden]) ~ .hsearch__kbd { display: none; }
+
+/* section headings: "Spaces  +", "Chats" */
+
+.history__section { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 14px 4px 4px 8px; }
+
+.history__section .history__group { margin: 0; text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.08em; }
+
+.history__group--results { margin-top: 10px; }
+
+.history__bucket { margin: 10px 10px 2px; font-size: 11px; color: var(--text-faint); }
+
+.history__add {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.history__add:hover { color: var(--text); background: var(--surface-2); }
+
+.history__add svg { width: 15px; height: 15px; }
+
+/* a space row and its chats */
+
+.space-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--dot, var(--text-faint));
+}
+
+.space { position: relative; display: flex; align-items: center; border-radius: 10px; }
+
+.space:hover { background: var(--surface-2); }
+
+.space__toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.space__chev { display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-faint); transform: rotate(90deg); transition: transform var(--dur) var(--ease-out); }
+
+.space.is-collapsed .space__chev { transform: none; }
+
+.space__chev svg { width: 13px; height: 13px; }
+
+.space__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.space__count {
+  flex: 0 0 auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--surface-3, rgba(255, 255, 255, 0.06));
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.space:hover .space__count,
+.space:focus-within .space__count { display: none; }
+
+.space__chats { margin: 0 0 4px 13px; padding-left: 8px; border-left: 1px solid var(--border); }
+
+.space__chats .history__open { padding-top: 6px; padding-bottom: 6px; font-size: 13px; }
+
+.space__hint { margin: 4px 8px 6px; font-size: 12px; color: var(--text-faint); line-height: 1.45; }
+
+.space-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.space-edit__icon { display: grid; place-items: center; color: var(--text-faint); }
+
+.space-edit__icon svg { width: 15px; height: 15px; }
+
+.space-edit__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+/* chat rows: title, and on search hits a snippet and its space */
+
+.history__open { display: flex; flex-direction: column; gap: 2px; }
+
+.history__title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.history__item.is-hit { align-items: flex-start; }
+
+.history__item.is-hit .history__more { margin-top: 6px; }
+
+.history__item.is-hit .history__title { color: var(--text); }
+
+.history__snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
+.history__field {
+  margin-right: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.history__open mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.history__space { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint); }
+
+.history__more {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.history__item:hover .history__more,
+.space:hover .history__more,
+.history__more:focus-visible,
+.history__more[aria-expanded="true"] { opacity: 1; }
+
+.history__more:hover,
+.history__more[aria-expanded="true"] { color: var(--text); background: var(--surface-3, rgba(255, 255, 255, 0.06)); }
+
+.history__more svg { width: 16px; height: 16px; }
+
+.search-empty { display: grid; justify-items: center; gap: 4px; margin: 28px 12px; text-align: center; }
+
+.search-empty__icon { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 4px; border-radius: 10px; background: var(--surface-2); color: var(--text-faint); }
+
+.search-empty__icon svg { width: 18px; height: 18px; }
+
+.search-empty p { margin: 0; font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
+
+.search-empty .search-empty__sub { font-size: 12px; color: var(--text-faint); }
+
+/* the "⋯" menu */
+
+.hmenu {
+  position: fixed;
+  z-index: 200;
+  min-width: 200px;
+  max-width: 260px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.8);
+  animation: hmenu-in 120ms var(--ease-out);
+}
+
+.hmenu[hidden] { display: none; }
+
+.hmenu__label { margin: 4px 8px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
+
+.hmenu__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hmenu__item:hover:not(:disabled),
+.hmenu__item:focus-visible { background: var(--surface-3, rgba(255, 255, 255, 0.06)); outline: none; }
+
+.hmenu__item:disabled { cursor: default; }
+
+.hmenu__item.is-danger { color: var(--red); }
+
+.hmenu__item .space-dot { margin: 0 3px; }
+
+.hmenu__icon { display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-faint); }
+
+.hmenu__item.is-danger .hmenu__icon { color: var(--red); }
+
+.hmenu__icon svg,
+.hmenu__check svg { width: 14px; height: 14px; }
+
+.hmenu__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.hmenu__check { display: grid; place-items: center; color: var(--accent); }
+
+.hmenu__sep { height: 1px; margin: 5px 4px; background: var(--border); }
+
+@media (prefers-reduced-motion: reduce) { .hmenu { animation: none; } }
+
+@media (max-width: 859px) {
+  .history {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(300px, 85vw);
+    z-index: 30;
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
+  } }
+
+@media (max-width: 1179px) {
+  .history {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(300px, 85vw);
+    z-index: 40;
+    box-shadow: 0 0 48px rgba(0, 0, 0, 0.55);
+    animation: history-in 200ms var(--ease-out, ease);
+  } }
+
+@media (max-width: 859px) {
+  .history__open { padding: 11px 10px; }
+  .history__more { width: 36px; height: 36px; } }
+
+@media (hover: none) {
+
+/* Touch screens have no hover: show what hover would have revealed. */
+  .history__more { opacity: 1; }
+  .history__item:hover { background: transparent; }
+  .history__item.is-active { background: var(--surface-2); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .history { animation: none; } }
+
+.history { margin-right: var(--panel-gap); border-right: 1px solid var(--panel-border); }
+
+.history__foot { border-top: 0; }
+
+.history__item { border-radius: 12px; }
+
+.history__new { border-radius: 14px; }
+
+@media (max-width: 1179px) {
+  .history { inset: 0 auto var(--panel-gap) var(--panel-gap); margin-right: 0; } }
+
+/* head: New chat and Search chats are one size */
+
+.history__head { gap: 8px; padding: 12px var(--side-pad) 4px; }
+
+.history__new,
+.hsearch {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--side-control-h);
+  border-radius: 12px;
+}
+
+.history__new { gap: 8px; padding: 0 var(--side-text) 0 calc(var(--side-text) - 1px); }
+
+/* -1px: the border */
+
+.hsearch__icon { width: 16px; height: 16px; margin: 0 8px 0 calc(var(--side-text) - 1px); }
+
+/* list: headings, rows and buckets share one left edge */
+
+.history__list { padding: 4px var(--side-pad) 12px; }
+
+.history__section {
+  min-height: 24px;
+  margin: 18px 0 4px;
+  padding-left: var(--side-text);
+}
+
+.history__section:first-child { margin-top: 12px; }
+
+.history__section .history__group { margin: 0; line-height: 24px; }
+
+.history__group--results { margin: 12px 0 4px; padding-left: var(--side-text); }
+
+.history__bucket { margin: 10px 0 2px; padding-left: var(--side-text); }
+
+.history__empty { margin: 8px 0 4px; padding: 0 var(--side-text); }
+
+.history__open { padding-left: var(--side-text); padding-right: var(--side-text); }
+
+.space__toggle { padding-left: var(--side-text); }
+
+.space__hint { margin-left: var(--side-text); margin-right: var(--side-text); }
+
+.history__foot { padding: 8px calc(var(--side-pad) + var(--side-text)) 12px; }
+
+@media (max-width: 1179px) {
+
+/* drawer (<1180px) uses the same card width */
+  .history { width: min(var(--w-sidebar), 85vw); } }
+
+/* Spaces: a folder in the space's colour, names in the UI font at full weight. */
+
+.space-icon { display: grid; place-items: center; width: 16px; height: 16px; flex: 0 0 auto; color: var(--dot, var(--text-muted)); }
+
+.space-icon svg { width: 15px; height: 15px; }
+
+.space__toggle .space__name { font-size: 13.5px; font-weight: 560; letter-spacing: -0.005em; color: var(--text); }
+
+.history__section .history__group { font-size: 11px; font-weight: 650; color: var(--text-muted); }
+
+.chatbar__space .space-icon { color: var(--dot); width: 14px; height: 14px; }
+
+.chatbar__space .space-icon svg { width: 13px; height: 13px; }
+
+/* "New space…" inside the ⋯ menu */
+
+.hmenu__form { display: grid; gap: 6px; padding: 2px; min-width: 220px; }
+
+.hmenu__form .space-edit { margin: 0; }
+
+.hmenu__create {
+  justify-self: end; padding: 5px 12px; border: 0; border-radius: 999px;
+  background: var(--accent); color: #fff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+
+.hmenu__create:disabled { opacity: 0.45; cursor: default; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   17. Sidebar frame: brand row, logo rail, search at the bottom
+   --------------------------------------------------------------------------
+   Spacing plan — one 4px grid, three fixed measures:
+     --side-pad   10px  card edge → controls (New chat, search, rows, buttons)
+     --side-text  10px  control edge → its first icon or letter
+   so the logo, the + of New chat, the folder of each space, the section
+   headings, chat titles and the search icon all start on ONE vertical line
+   (card edge + 20px), and the collapse button, the Spaces + button and the
+   right edges of New chat / search all end on one line (card edge − 10px).
+
+   Heights:  brand row 44px (same as the chat panel's header, so the two
+   dividers run straight across) · controls 36px · list rows ~32px.
+   Rhythm:   10px between stacked controls · 20px before each section
+   heading · 6px from a heading to its first row.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+:root { --w-rail: 56px; }
+
+/* brand row */
+
+.history__brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 6px var(--side-pad) 6px calc(var(--side-pad) + var(--side-text));
+  border-bottom: 1px solid var(--border);
+}
+
+.history__brand .brand { gap: 10px; min-width: 0; color: inherit; text-decoration: none; }
+
+.history__brand .brand__mark { display: block; width: 24px; height: 24px; border-radius: 6px; }
+
+.history__brand .brand__name { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; line-height: 1; }
+
+.history__collapse,
+.history__rail {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.history__collapse { width: 28px; height: 28px; border-radius: 8px; }
+
+.history__collapse svg { width: 17px; height: 17px; }
+
+.history__collapse:hover { color: var(--text); background: var(--surface-2); }
+
+.history__collapse:focus-visible,
+.history__rail:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-ring); }
+
+/* New chat sits 10px under the divider */
+
+.history__head { padding: 10px var(--side-pad) 0; }
+
+/* list rhythm */
+
+.history__list { padding: 0 var(--side-pad) 12px; }
+
+.history__section { margin: 20px 0 6px; }
+
+.history__section:first-child { margin-top: 16px; }
+
+/* bottom: search, then the storage note, under a divider */
+
+.history__bottom {
+  display: grid;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 10px var(--side-pad) 10px;
+  border-top: 1px solid var(--border);
+}
+
+.history__bottom .history__foot { margin: 0; padding: 0 var(--side-text); line-height: 1.3; }
+
+/* the rail: only shown while collapsed on wide screens */
+
+.history__rail { display: none; }
+
+.history__rail-logo { display: block; width: 26px; height: 26px; border-radius: 6px; }
+
+@media (min-width: 1180px) {
+  .app.is-history-collapsed .history { width: var(--w-rail); }
+
+  .app.is-history-collapsed .history > :not(.history__rail):not(.history__railnav) { display: none; }
+
+  .app.is-history-collapsed .history__rail {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    margin: 2px auto 0;
+    border-radius: 10px;
+  }
+
+  .app.is-history-collapsed .history__rail:hover { background: var(--surface-2); }
+
+  .app.is-history-collapsed .history__railnav {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    min-height: 0;
+    padding: 8px 0 12px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+}
+
+/* the rail's icons: New chat, a divider, then a folder per space */
+
+.history__railnav { display: none; }
+
+.rail-btn {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.rail-btn svg { width: 17px; height: 17px; }
+
+.rail-btn:hover { background: var(--surface-2); color: var(--text); }
+
+.rail-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-ring); }
+
+.rail-btn--space,
+.rail-btn--space:hover { color: var(--dot, var(--text-muted)); }
+
+.rail-btn--space.is-active { background: var(--surface-2); }
+
+.rail-sep { flex: 0 0 auto; width: 20px; height: 1px; margin: 4px 0; background: var(--border); }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   18. Sidebar type scale — one set of sizes for the whole left panel
+   --------------------------------------------------------------------------
+     row text (New chat, spaces, chats, search)   13.5px / 20px
+     section headings ("Spaces", "Chats")          12px  600  muted, sentence case
+     date buckets ("Today", "Older")               11.5px 500 faint
+     hints, empty states                           12.5px      faint
+     footnote                                      11.5px      faint
+   The ⋯ button floats over the row's right edge, so titles use the full
+   width and only make room for it on hover.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.history {
+  --row-fs: 13.5px;
+  --row-lh: 20px;
+}
+
+.history__new,
+.hsearch__input,
+.history__open,
+.space__chats .history__open,
+.space__toggle,
+.space__toggle .space__name,
+.space-edit__input {
+  font-size: var(--row-fs);
+  line-height: var(--row-lh);
+  letter-spacing: -0.005em;
+}
+
+.history__new { font-weight: 500; }
+
+/* chat titles: regular weight, muted until hovered or open */
+.history__open { font-weight: 400; color: var(--text-muted); }
+
+.history__item:hover .history__open,
+.history__item.is-active .history__open { color: var(--text); }
+
+.history__item.is-active .history__open { font-weight: 500; }
+
+/* space names: one step heavier than chat titles, not bold */
+.space__toggle .space__name { font-weight: 500; color: var(--text); }
+
+.space__count { font-size: 11px; line-height: 18px; }
+
+/* headings */
+.history__section .history__group,
+.history__group--results {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-muted);
+}
+
+.history__bucket { font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--text-faint); margin-top: 12px; }
+
+.history__empty,
+.space__hint { font-size: 12.5px; line-height: 1.45; color: var(--text-faint); }
+
+.history__foot,
+.history__bottom .history__foot { font-size: 11.5px; color: var(--text-faint); }
+
+/* the ⋯ button overlays the row instead of reserving its width */
+.history__item > .history__more,
+.space > .history__more {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  margin: 0;
+  transform: translateY(-50%);
+}
+
+.space__toggle { padding-right: 10px; }
+
+.history__item:hover .history__open,
+.history__item:focus-within .history__open,
+.history__item:has(.history__more[aria-expanded="true"]) .history__open { padding-right: 34px; }
+
+.space:hover .space__toggle,
+.space:focus-within .space__toggle { padding-right: 34px; }
+
+/* search hits keep ⋯ at the top of their taller rows */
+.history__item.is-hit > .history__more { top: 6px; transform: none; }

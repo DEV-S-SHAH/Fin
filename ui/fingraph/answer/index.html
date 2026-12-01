@@ -8,7 +8,14 @@
 <title>FinGraph — GraphRAG Answer</title>
 
 <link rel="icon" href="/favicon.png" type="image/png">
-<link rel="stylesheet" href="/static/styles.css">
+<!-- Studio CSS modules, in cascade order (studio/css/README.md). -->
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/components.css">
+<link rel="stylesheet" href="/static/css/shell.css">
+<link rel="stylesheet" href="/static/css/graph.css">
+<link rel="stylesheet" href="/static/css/chat.css">
+<link rel="stylesheet" href="/static/css/theme.css">
 <link rel="stylesheet" href="/static/runDetails.css">
 
 <script>
@@ -62,7 +69,7 @@
         <span class="sr-only">Canned reports</span>
       </button>
 
-      <button id="theme-btn" class="btn btn--ghost btn--icon" title="Toggle light and dark">
+      <button id="theme-btn" hidden class="btn btn--ghost btn--icon" title="Toggle light and dark">
         <svg id="theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/></svg>
         <span class="sr-only">Toggle light and dark theme</span>
       </button>
@@ -324,5 +331,6 @@
 <script src="/vendor/d3.v7.min.js"></script>
 <script src="/vendor/gsap.min.js"></script>
 <script type="module" src="/answer/app.js"></script>
+<script type="module" src="/static/keygate.js"></script>
 </body>
 </html>
