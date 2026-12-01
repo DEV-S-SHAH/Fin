@@ -3,10 +3,12 @@
 NSE (nseindia.com) is protected by aggressive Akamai anti-bot measures and
 frequently returns 403 Access Denied from cloud/IP ranges. This scraper:
 
-1. Tries the live NSE JSON endpoints first (with rotated UA, jitter, cookies).
-2. Falls back to yfinance (RELIANCE.NS) for live price data when NSE is blocked.
-3. Never fabricates data — if both sources fail, returns an error and the
-   orchestrator falls back to clearly-labeled offline fixtures.
+1. Calls the live NSE JSON endpoints the nseindia.com frontend uses
+   (announcements, board meetings, financial results, quote) with rotated UA,
+   jitter and session cookies.
+2. Never fabricates data — a blocked endpoint returns an error. Yahoo Finance
+   is a separate EXTERNAL source (india_graph.sources.YahooFinanceSource), not
+   a silent fallback here, so provenance stays honest.
 
 Provenance integrity comes first: blocked sources return errors, never guessed
 numbers.
@@ -15,21 +17,47 @@ numbers.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 from .base import BaseScraper, ScrapedRecord, ScrapeResult
 
+_NSE_DATE_FORMATS = (
+    "%d-%b-%Y %H:%M:%S", "%d-%b-%Y %H:%M", "%d-%b-%Y",
+    "%Y-%m-%d %H:%M:%S", "%Y-%m-%d",
+)
+
+
+def iso_date(value: Any) -> str:
+    """NSE dates ("17-Oct-2026 19:05:12") as ISO "2026-10-17"; unknown kept raw."""
+    text = str(value or "").strip()
+    for fmt in _NSE_DATE_FORMATS:
+        try:
+            # Only the calendar date is kept, so no timezone is involved.
+            return datetime.strptime(text, fmt).date().isoformat()  # noqa: DTZ007
+        except ValueError:
+            continue
+    return text
+
 
 class NSEScraper(BaseScraper):
-    """Scraper for NSE India (nseindia.com) with yfinance price fallback."""
+    """Scraper for NSE India (nseindia.com)."""
 
     source_name = "NSE"
     allowed_hosts = ("www.nseindia.com", "nseindia.com")
 
     # Endpoints used by the NSE website frontend.
     HOMEPAGE = "https://www.nseindia.com"
+    # corporates-pit is the insider-trading (PIT) feed, not announcements.
     CORPORATE_ANNOUNCEMENTS = (
-        "https://www.nseindia.com/api/corporates-pit?index=equities&symbol={symbol}"
+        "https://www.nseindia.com/api/corporate-announcements?index=equities&symbol={symbol}"
+    )
+    BOARD_MEETINGS = (
+        "https://www.nseindia.com/api/corporate-board-meetings?index=equities&symbol={symbol}"
+    )
+    FINANCIAL_RESULTS = (
+        "https://www.nseindia.com/api/corporates-financial-results"
+        "?index=equities&symbol={symbol}&period={period}"
     )
     COMPANY_INFO = "https://www.nseindia.com/api/company-info?symbol={symbol}"
     QUOTE_EQUITY = "https://www.nseindia.com/api/quote-equity?symbol={symbol}"
@@ -37,97 +65,15 @@ class NSEScraper(BaseScraper):
     def __init__(self, config=None):
         super().__init__(config)
         self._cookies: dict[str, str] = {}
-        # yfinance ticker symbol for this company's exchange suffix (.NS)
-        self._yf_symbol: str | None = None
-
-    # -- yfinance fallback ---------------------------------------------------
-
-    def _yf_financials(self, symbol: str) -> ScrapedRecord | None:
-        """Fetch latest price + revenue from yfinance when NSE is blocked.
-
-        yfinance is an external (non-exchange) source, so records are tagged
-        with source "Yahoo Finance" rather than "NSE" so provenance stays
-        honest.
-
-        Indian companies report quarterly (not monthly), so "last month"
-        revenue is not a standard disclosed figure. We return the latest
-        quarterly revenue from yfinance's quarterly financials, falling back
-        to the annual totalRevenue from .info.
-        """
-        try:
-            import yfinance as yf  # type: ignore
-        except ImportError:
-            return None
-
-        yf_symbol = f"{symbol}.NS"
-        try:
-            ticker = yf.Ticker(yf_symbol)
-            info = ticker.info or {}
-            if not isinstance(info, dict):
-                info = {}
-
-            last_price = info.get("regularMarketPrice")
-            if last_price is None:
-                fast = ticker.fast_info or {}
-                last_price = fast.get("last_price") or fast.get("regular_market_price")
-
-            # Revenue: prefer latest quarter, fall back to annual totalRevenue.
-            revenue = None
-            revenue_period = ""
-            try:
-                qf = ticker.quarterly_financials
-                if qf is not None and not qf.empty:
-                    rev_row = None
-                    for label in qf.index:
-                        lbl = str(label).lower()
-                        if "total revenue" in lbl or "operating revenue" in lbl:
-                            rev_row = label
-                            break
-                    if rev_row is not None:
-                        latest_col = qf.columns[0]
-                        revenue = qf.loc[rev_row, latest_col]
-                        revenue_period = str(latest_col.date())[:10]
-            except Exception:  # noqa: BLE001 — quarterly financials may be unavailable
-                revenue = None
-
-            if revenue is None:
-                revenue = info.get("totalRevenue")
-                revenue_period = "latest fiscal year"
-
-            if last_price is None and revenue is None:
-                return None
-
-            return ScrapedRecord(
-                record_type="financial",
-                source="Yahoo Finance",
-                source_id=yf_symbol,
-                data={
-                    "symbol": symbol,
-                    "last_price": last_price,
-                    "change": info.get("regularMarketChange"),
-                    "p_change": info.get("regularMarketChangePercent"),
-                    "previous_close": info.get("previousClose"),
-                    "vwap": None,
-                    "lower_circuit": None,
-                    "upper_circuit": None,
-                    "total_traded_volume": None,
-                    "market_cap": info.get("marketCap"),
-                    "company_name": info.get("shortName") or symbol,
-                    "sector": info.get("sector", ""),
-                    "industry": info.get("industry", ""),
-                    "listing_date": info.get("firstTradeDateEpochUtc", ""),
-                    "face_value": "",
-                    "revenue": revenue,
-                    "revenue_period": revenue_period,
-                },
-            )
-        except Exception:  # noqa: BLE001 — yfinance may fail for many reasons
-            return None
+        self._session_ready = False
 
     # -- HTTP ---------------------------------------------------------------
 
     def _ensure_session(self, symbol: str) -> None:
         """Load the NSE homepage once to obtain session cookies."""
+        if self._session_ready:
+            return
+        self._session_ready = True
         try:
             resp = self._get(self.HOMEPAGE, timeout=10.0)
             self._cookies = dict(resp.cookies)
@@ -155,59 +101,54 @@ class NSEScraper(BaseScraper):
             source=self.source_name,
         )
 
-    def fetch_announcements(self, cin: str, limit: int = 50) -> ScrapeResult:
-        """Recent corporate announcements for the company.
-
-        NSE's API is keyed by symbol, not CIN. The caller must have already
-        resolved symbol -> CIN via the resolver.
-        """
-        symbol = cin
-        self._ensure_session(symbol)
-        url = self.CORPORATE_ANNOUNCEMENTS.format(symbol=symbol)
+    def _fetch_list(self, url: str, label: str, record_type: str, limit: int) -> ScrapeResult:
+        """GET an NSE JSON list endpoint and normalize each item."""
+        self._ensure_session("")
         try:
             resp = self._get(url, timeout=10.0)
         except Exception as exc:  # noqa: BLE001 — graceful request failure
-            return ScrapeResult(
-                ok=False,
-                error=f"NSE announcements request failed: {exc}",
-                source=self.source_name,
-            )
+            return ScrapeResult(ok=False, error=f"NSE {label} request failed: {exc}",
+                                source=self.source_name)
         if resp.status_code != 200:
             # NSE blocked (403 Akamai, etc.) — return error, not fabricated data.
             return ScrapeResult(
                 ok=False,
-                error=f"NSE announcements HTTP {resp.status_code} (NSE may be blocking this network)",
-                source=self.source_name,
-                http_status=resp.status_code,
+                error=f"NSE {label} HTTP {resp.status_code} (NSE may be blocking this network)",
+                source=self.source_name, http_status=resp.status_code,
             )
         try:
             payload = resp.json()
         except (ValueError, json.JSONDecodeError):
-            return ScrapeResult(
-                ok=False,
-                error="NSE announcements response was not JSON",
-                source=self.source_name,
-                http_status=resp.status_code,
-            )
-        records: list[ScrapedRecord] = []
-        data = payload.get("data", []) if isinstance(payload, dict) else []
-        for item in data[:limit]:
-            rec = self.normalize(item, "announcement")
-            if rec:
-                records.append(rec)
-        return ScrapeResult(
-            ok=True,
-            records=records,
-            source=self.source_name,
-            http_status=resp.status_code,
-        )
+            return ScrapeResult(ok=False, error=f"NSE {label} response was not JSON",
+                                source=self.source_name, http_status=resp.status_code)
+        items = payload.get("data", []) if isinstance(payload, dict) else payload
+        records = [
+            rec for item in (items if isinstance(items, list) else [])[:limit]
+            if (rec := self.normalize(item, record_type)) is not None
+        ]
+        return ScrapeResult(ok=True, records=records, source=self.source_name,
+                            http_status=resp.status_code)
+
+    def fetch_announcements(self, cin: str, limit: int = 50) -> ScrapeResult:
+        """Recent corporate announcements. *cin* is the NSE symbol (legacy name)."""
+        return self._fetch_list(self.CORPORATE_ANNOUNCEMENTS.format(symbol=cin),
+                                "announcements", "announcement", limit)
+
+    def fetch_board_meetings(self, symbol: str, limit: int = 20) -> ScrapeResult:
+        """Board meeting intimations (date, purpose, attachment)."""
+        return self._fetch_list(self.BOARD_MEETINGS.format(symbol=symbol),
+                                "board meetings", "board_meeting", limit)
+
+    def fetch_result_filings(self, symbol: str, period: str = "Quarterly",
+                             limit: int = 8) -> ScrapeResult:
+        """Financial-results filings (period, audited/consolidated, XBRL link)."""
+        return self._fetch_list(self.FINANCIAL_RESULTS.format(symbol=symbol, period=period),
+                                "financial results", "result_filing", limit)
 
     def fetch_financials(self, cin: str, limit: int = 8) -> ScrapeResult:
-        """Financial results for the company (latest price).
+        """Latest quote (price, market cap) from NSE quote-equity.
 
-        Tries live NSE quote-equity first. If NSE is blocked (403, non-JSON),
-        falls back to yfinance for live price data. Returns an error (not
-        fabricated data) if both sources fail.
+        Returns an error (not fabricated data) when NSE is blocked.
         """
         symbol = cin
 
@@ -215,12 +156,19 @@ class NSEScraper(BaseScraper):
         self._ensure_session(symbol)
         url = self.QUOTE_EQUITY.format(symbol=symbol)
         resp = None
+        nse_error: str | None
         try:
             resp = self._get(url, timeout=10.0)
         except Exception as exc:  # noqa: BLE001 — graceful request failure
             nse_error = f"NSE financials request failed: {exc}"
         else:
             nse_error = None
+            if resp.status_code != 200:
+                return ScrapeResult(
+                    ok=False,
+                    error=f"NSE quote HTTP {resp.status_code} (NSE may be blocking this network)",
+                    source=self.source_name, http_status=resp.status_code,
+                )
             try:
                 payload = resp.json()
             except (ValueError, json.JSONDecodeError):
@@ -238,21 +186,9 @@ class NSEScraper(BaseScraper):
                     )
                 nse_error = nse_error or "NSE financials payload contained no usable data"
 
-        # --- Fall back to yfinance ---
-        yf_rec = self._yf_financials(symbol)
-        if yf_rec is not None:
-            return ScrapeResult(
-                ok=True,
-                records=[yf_rec],
-                source=self.source_name,
-                error=nse_error,  # carry the NSE error as context
-                http_status=getattr(resp, "status_code", None),
-            )
-
-        # --- Both failed ---
         return ScrapeResult(
             ok=False,
-            error=nse_error or "NSE financials request failed and yfinance fallback unavailable",
+            error=nse_error or "NSE quote request failed",
             source=self.source_name,
             http_status=getattr(resp, "status_code", None),
         )
@@ -265,12 +201,42 @@ class NSEScraper(BaseScraper):
             return ScrapedRecord(
                 record_type="announcement",
                 source=self.source_name,
-                source_id=str(raw.get("announcementId", raw.get("id", ""))),
+                source_id=str(raw.get("seq_id") or raw.get("announcementId") or raw.get("id", "")),
                 data={
-                    "title": raw.get("subject", ""),
-                    "date": raw.get("announcementDate", raw.get("date", "")),
-                    "category": raw.get("category", ""),
+                    "title": raw.get("attchmntText") or raw.get("subject", ""),
+                    "date": iso_date(raw.get("an_dt") or raw.get("announcementDate")
+                                     or raw.get("date", "")),
+                    "category": raw.get("desc") or raw.get("category", ""),
+                    "attachment": raw.get("attchmntFile") or raw.get("attachment", ""),
+                    "symbol": raw.get("symbol", ""),
+                },
+            )
+        if record_type == "board_meeting":
+            return ScrapedRecord(
+                record_type="board_meeting",
+                source=self.source_name,
+                source_id=f"{raw.get('bm_symbol', '')}:{raw.get('bm_date', '')}",
+                data={
+                    "meeting_date": iso_date(raw.get("bm_date", "")),
+                    "purpose": raw.get("bm_purpose", ""),
+                    "description": raw.get("bm_desc", ""),
                     "attachment": raw.get("attachment", ""),
+                    "symbol": raw.get("bm_symbol", ""),
+                },
+            )
+        if record_type == "result_filing":
+            return ScrapedRecord(
+                record_type="result_filing",
+                source=self.source_name,
+                source_id=str(raw.get("seqNumber") or f"{raw.get('symbol')}:{raw.get('toDate')}"),
+                data={
+                    "period": raw.get("period", ""),
+                    "period_start": iso_date(raw.get("fromDate", "")),
+                    "period_end": iso_date(raw.get("toDate", "")),
+                    "audited": raw.get("audited", ""),
+                    "consolidated": raw.get("consolidated", ""),
+                    "filing_date": iso_date(raw.get("filingDate", "")),
+                    "xbrl": raw.get("xbrl", ""),
                     "symbol": raw.get("symbol", ""),
                 },
             )

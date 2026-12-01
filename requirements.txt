@@ -43,7 +43,14 @@ streamlit>=1.40.0
 # FastAPI backend for the TypeScript frontend.
 fastapi>=0.115.0
 
-# India Company Graph: optional live price fallback when NSE is blocked
-# (yfinance / Yahoo Finance is unofficial but reliable for end-of-day prices).
+# India Company Graph: Yahoo Finance source (quote + quarterly income
+# statement, always EXTERNAL provenance). Optional: skipped if not installed.
 # Install separately:  pip install yfinance
 # yfinance>=0.2.40
+
+# India Company Graph: exchange documents (board-meeting outcomes, results,
+# annual reports) are parsed locally with LlamaIndex LiteParse. Optional: without
+# it, documents are skipped. For OCR of scanned pages with LiteParse's own model:
+#   lit models pull ocria-nano      (else Tesseract; FINGRAPH_OCR_BACKEND overrides)
+# liteparse>=2.21
+

@@ -5,6 +5,7 @@ from india_graph.provenance import (
     EXTERNAL,
     GAP,
     INFERRED,
+    QUALIFIED,
     REFUSED,
     STATED,
     SUPPORTED,
@@ -88,3 +89,34 @@ def test_provenance_verdict_refused_on_gap():
         text="Revenue was 100 [E1]. Profit was unknown [E2].",
     )
     assert provenance_verdict(graded) == REFUSED
+
+
+def test_aggregator_sources_are_external_exchanges_are_stated():
+    """Yahoo/Google Finance are outside the exchange corpus -> EXTERNAL (INDIA_DESIGN Round 3)."""
+    nodes = [
+        {"id": "m1", "type": "FinancialMetric", "metric_name": "revenue", "source": "Yahoo Finance", "cin": "C1"},
+        {"id": "m2", "type": "FinancialMetric", "metric_name": "last price", "source": "Google Finance", "cin": "C1"},
+        {"id": "m3", "type": "FinancialMetric", "metric_name": "last price", "source": "NSE", "cin": "C1"},
+        {"id": "a1", "type": "Announcement", "title": "Outcome", "source": "BSE", "cin": "C1"},
+    ]
+    ev = {e.source.node_id: e for e in build_evidence(nodes, [])}
+    assert ev["m1"].provenance == EXTERNAL
+    assert ev["m2"].provenance == EXTERNAL
+    assert ev["m3"].provenance == STATED
+    assert ev["a1"].provenance == STATED
+    # Announcements carry their issuer so misattribution checks can see them.
+    assert ev["a1"].source.cin == "C1"
+
+
+def test_unknown_named_source_fails_closed_to_external():
+    nodes = [{"id": "m1", "type": "FinancialMetric", "metric_name": "x", "source": "SomeBlog", "cin": "C1"}]
+    assert build_evidence(nodes, [])[0].provenance == EXTERNAL
+
+
+def test_answer_citing_yahoo_figure_is_qualified_not_supported():
+    nodes = [{"id": "m1", "type": "FinancialMetric", "metric_name": "Yahoo Finance revenue",
+              "source": "Yahoo Finance", "cin": "C1"}]
+    edges = [{"source": "c", "target": "m1", "description": "revenue 2500000"}]
+    evidence = build_evidence(nodes, edges, {"E1": "m1"})
+    graded = grade_answer("Revenue was 2500000 [E1]", evidence)
+    assert graded.verdict == QUALIFIED

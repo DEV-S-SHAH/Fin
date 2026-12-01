@@ -16,47 +16,59 @@ demonstrated offline. Fixtures are clearly marked as sample data.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .config import IndiaConfig
 from .fixtures import load as load_fixture
 from .graph import SessionGraph
-from .provenance import build_evidence, grade_answer
+from .provenance import Evidence, build_evidence, grade_answer
 from .resolver import TickerCINResolver
+from .retrieval import keywords as question_keywords
 from .retrieval import retrieve
-from .scrapers.bse import BSEScraper
-from .scrapers.google_finance import GoogleFinanceScraper
-from .scrapers.mca import MCAScraper
-from .scrapers.nse import NSEScraper
 
+#: Sentinel: "use the default LiteParse ingester if LiteParse is installed".
+_DEFAULT = object()
 
-def _record_ok(result) -> bool:
-    return getattr(result, "ok", False) and bool(getattr(result, "records", []))
+#: Attachments parsed per session build (most recent first). Each is a
+#: network fetch + parse, so the JIT build stays bounded.
+MAX_DOCUMENTS = 6
+from .documents import DocumentIngester, default_ingester
+from .graph_writer import GraphWriter
+from .records import CompanyRef, Source
+from .sources import default_sources
 
 
 class IndiaOrchestrator:
-    """Builds a SessionGraph for one company by scraping India sources."""
+    """Builds a SessionGraph for one company from its India sources."""
 
     def __init__(
         self,
         config: IndiaConfig | None = None,
         resolver: TickerCINResolver | None = None,
         use_fixtures: bool = False,
+        sources: list[Source] | None = None,
+        document_ingester: DocumentIngester | None | object = _DEFAULT,
+        max_documents: int = MAX_DOCUMENTS,
     ) -> None:
         self.config = config or IndiaConfig()
         self.resolver = resolver or TickerCINResolver(config)
-        self.nse = NSEScraper(config)
-        self.bse = BSEScraper(config)
-        self.mca = MCAScraper(config)
-        self.google = GoogleFinanceScraper(config)
         self.use_fixtures = use_fixtures
+        self.sources: list[Source] = (
+            sources if sources is not None else default_sources(self.config)
+        )
+        self.documents: DocumentIngester | None = (
+            default_ingester(self.config) if document_ingester is _DEFAULT
+            else document_ingester  # type: ignore[assignment]
+        )
+        self.max_documents = max_documents
 
     # -- public API ---------------------------------------------------------
 
     def build_for_cin(self, cin: str, company_name: str = "") -> SessionGraph:
-        """Scrape all sources for *cin* and build the session graph.
+        """Fetch every source for *cin* and build the session graph.
 
-        When *use_fixtures* is True, live scraping is skipped entirely and
+        When *use_fixtures* is True, live sources are skipped entirely and
         only bundled sample fixtures are loaded — useful for offline demos
         and for keeping the graph deterministic.
         """
@@ -64,216 +76,63 @@ class IndiaOrchestrator:
         company_node = graph.add_company(cin=cin, name=company_name, source="MCA")
 
         if self.use_fixtures:
-            # Fixtures only — skip all live scraping (NSE, BSE, MCA).
             self._load_fixtures(graph, cin, company_name)
             self._tag_graph(graph)
             return graph
 
-        # --- MCA: company master (STATED) ---
-        mca_result = self.mca.fetch_company(cin)
-        if _record_ok(mca_result):
-            rec = mca_result.records[0]
-            data = rec.data
-            if data.get("company_name") and not company_name:
-                company_name = data["company_name"]
-                graph.company_name = company_name
-            graph.graph.nodes[company_node].update({
-                "sector": data.get("sector", ""),
-                "industry": data.get("industry", ""),
-                "roc": data.get("roc", ""),
-                "date_of_incorporation": data.get("date_of_incorporation", ""),
-                "paid_up_capital": data.get("paid_up_capital", ""),
-                "authorized_capital": data.get("authorized_capital", ""),
-                "registered_office_address": data.get("registered_office_address", ""),
-                "email": data.get("email", ""),
-            })
+        # Exchanges key on trading symbol, not CIN; the CIN stays canonical.
+        symbol = self.resolver.reverse_resolve(cin) or ""
+        company = CompanyRef(cin=cin, symbol=symbol or cin, name=company_name)
+        writer = GraphWriter(graph, company_node, self.config, ticker=symbol)
 
-        # Resolve cin -> symbol for the exchange scrapers (they key on symbol).
-        symbol = self.resolver.reverse_resolve(cin)
+        for source in self.sources:
+            name = getattr(source, "name", type(source).__name__)
+            try:
+                result = source.fetch(company)
+            except Exception as exc:  # noqa: BLE001 — one bad source must not sink the build
+                graph.build_errors.append(f"{name}: {exc}")
+                continue
+            graph.build_errors.extend(f"{name}: {e}" for e in result.errors)
+            for record in result.records:
+                writer.write(record)
 
-        # --- NSE: announcements + financials (STATED) ---
-        nse_ann = self.nse.fetch_announcements(symbol or cin)
-        if _record_ok(nse_ann):
-            for rec in nse_ann.records:
-                title = rec.data.get("title", "")
-                if not title:
-                    continue  # skip announcements with no subject
-                rec.data["cin"] = cin
-                ann_node = graph.add_announcement(
-                    title=title,
-                    date=rec.data.get("date", ""),
-                    category=rec.data.get("category", ""),
-                    source_url=rec.data.get("attachment", ""),
-                    source="NSE",
-                )
-                graph.has_announcement(company_node, ann_node)
-
-        nse_fin = self.nse.fetch_financials(symbol or cin)
-        if _record_ok(nse_fin):
-            for rec in nse_fin.records:
-                rec.data["cin"] = cin
-                data = rec.data
-                # Use the record's actual source (NSE or Yahoo Finance fallback)
-                # so provenance stays honest — Yahoo Finance data is EXTERNAL,
-                # not NSE STATED.
-                src = rec.source or "NSE"
-
-                # --- Last price metric ---
-                if data.get("last_price") is not None:
-                    metric_node = graph.add_metric(
-                        metric_name=f"{src} {data.get('company_name', 'quote')} last price",
-                        value=data.get("last_price"),
-                        scale="INR",
-                        unit="INR",
-                        period="latest",
-                        cin=cin,
-                        ticker=symbol or "",
-                        source=src,
-                    )
-                    graph.reports_metric(
-                        company_node,
-                        metric_node,
-                        value=data.get("last_price"),
-                        description=(
-                            f"{src} last price {data.get('last_price')} for "
-                            f"{data.get('company_name', symbol or cin)}"
-                        ),
-                    )
-
-                # --- Revenue metric (quarterly, since Indian cos report quarterly) ---
-                revenue = data.get("revenue")
-                if revenue is not None:
-                    period = data.get("revenue_period") or "latest"
-                    metric_node = graph.add_metric(
-                        metric_name=f"{src} {data.get('company_name', 'company')} revenue",
-                        value=revenue,
-                        scale="INR",
-                        unit="INR",
-                        period=period,
-                        cin=cin,
-                        ticker=symbol or "",
-                        source=src,
-                    )
-                    graph.reports_metric(
-                        company_node,
-                        metric_node,
-                        value=revenue,
-                        description=(
-                            f"{src} revenue {revenue} for {data.get('company_name', symbol or cin)} "
-                            f"({period})"
-                        ),
-                    )
-
-        # --- BSE: announcements + financials (STATED) ---
-        bse_ann = self.bse.fetch_announcements(symbol or cin)
-        if _record_ok(bse_ann):
-            for rec in bse_ann.records:
-                title = rec.data.get("title", "")
-                if not title:
-                    continue  # skip announcements with no heading
-                rec.data["cin"] = cin
-                ann_node = graph.add_announcement(
-                    title=title,
-                    date=rec.data.get("date", ""),
-                    category=rec.data.get("category", ""),
-                    source_url=rec.data.get("attachment", ""),
-                    source="BSE",
-                )
-                graph.has_announcement(company_node, ann_node)
-
-        bse_fin = self.bse.fetch_financials(symbol or cin)
-        if _record_ok(bse_fin):
-            for rec in bse_fin.records:
-                rec.data["cin"] = cin
-                data = rec.data
-                value = data.get("revenue") or data.get("profit_after_tax")
-                if value is None:
-                    continue  # skip valueless financials
-                metric_node = graph.add_metric(
-                    metric_name=f"BSE {data.get('company_name', 'financials')}",
-                    value=value,
-                    scale="INR",
-                    unit="INR",
-                    period=data.get("period", ""),
-                    fiscal_year=data.get("fiscal_year", ""),
-                    cin=cin,
-                    ticker=symbol or "",
-                )
-                graph.reports_metric(
-                    company_node,
-                    metric_node,
-                    value=value,
-                    description=(
-                        f"BSE {data.get('period', '')} revenue "
-                        f"{data.get('revenue')} PAT {data.get('profit_after_tax')}"
-                    ),
-                )
-
-        # --- Google Finance: price + revenue (EXTERNAL provenance) ---
-        # Fallback when NSE is blocked and BSE has no financials.
-        gf_result = self.google.fetch_financials(symbol or cin)
-        if _record_ok(gf_result):
-            for rec in gf_result.records:
-                rec.data["cin"] = cin
-                data = rec.data
-                src = rec.source or "Google Finance"
-
-                # Last price metric
-                if data.get("last_price") is not None:
-                    metric_node = graph.add_metric(
-                        metric_name=f"{src} {data.get('company_name', 'quote')} last price",
-                        value=data.get("last_price"),
-                        scale="INR",
-                        unit="INR",
-                        period="latest",
-                        cin=cin,
-                        ticker=symbol or "",
-                        source=src,
-                    )
-                    graph.reports_metric(
-                        company_node,
-                        metric_node,
-                        value=data.get("last_price"),
-                        description=(
-                            f"{src} last price {data.get('last_price')} for "
-                            f"{data.get('company_name', symbol or cin)}"
-                        ),
-                    )
-
-                # Revenue metric
-                revenue = data.get("revenue")
-                if revenue is not None:
-                    period = data.get("revenue_period") or "latest"
-                    metric_node = graph.add_metric(
-                        metric_name=f"{src} {data.get('company_name', 'company')} revenue",
-                        value=revenue,
-                        scale="INR",
-                        unit="INR",
-                        period=period,
-                        cin=cin,
-                        ticker=symbol or "",
-                        source=src,
-                    )
-                    graph.reports_metric(
-                        company_node,
-                        metric_node,
-                        value=revenue,
-                        description=(
-                            f"{src} revenue {revenue} for {data.get('company_name', symbol or cin)} "
-                            f"({period})"
-                        ),
-                    )
+        self._ingest_documents(graph, writer)
 
         # --- Offline fallback: bundled fixtures (sample data only) ---
-        # Load fixtures when live scraping returned no announcements or metrics
-        # (graph holds only the Company node).
-        ann_count = len(graph.find_announcements())
-        metric_count = len(graph.find_metrics())
-        if ann_count == 0 and metric_count == 0:
+        # Only when live sources produced no citable facts at all.
+        if not self._has_facts(graph):
             self._load_fixtures(graph, cin, company_name)
 
         self._tag_graph(graph)
         return graph
+
+    def _ingest_documents(self, graph: SessionGraph, writer: GraphWriter) -> None:
+        """Parse the most recent announcement / board-meeting attachments."""
+        if self.documents is None or self.max_documents <= 0:
+            return
+        parents = [
+            n for n in graph.as_nodes()
+            if n.get("type") in ("Announcement", "BoardMeeting") and n.get("source_url")
+        ]
+        parents.sort(key=lambda n: str(n.get("date") or n.get("meeting_date") or ""), reverse=True)
+        seen: set[str] = set()
+        for node in parents:
+            url = node["source_url"]
+            if url in seen:
+                continue
+            if len(seen) >= self.max_documents:
+                break
+            seen.add(url)
+            result = self.documents.ingest(url)
+            if not result.ok or result.document is None:
+                graph.build_errors.append(f"document: {result.error}")
+                continue
+            writer.write_document(node["id"], result.document)
+
+    @staticmethod
+    def _has_facts(graph: SessionGraph) -> bool:
+        """True if the graph holds anything citable beyond the Company node."""
+        return any(n.get("type") != "Company" for n in graph.as_nodes())
 
     def _tag_graph(self, graph: SessionGraph) -> None:
         """Tag all nodes for evidence building."""
@@ -358,14 +217,15 @@ class IndiaOrchestrator:
         # Company node (announcements or financial metrics). If not, there
         # is genuinely no data to answer with — report GAP clearly instead
         # of just echoing the company name.
-        ann_count = len(graph.find_announcements())
-        metric_count = len(graph.find_metrics())
-        has_facts = ann_count > 0 or metric_count > 0
+        has_facts = self._has_facts(graph)
 
         if evidence and has_facts:
-            answer_parts.append(f"Here's what I found for {cin_label(graph)}:")
+            # No periods in the intro: "Pvt. Ltd." would otherwise split off an
+            # uncited sentence, which the grader scores as GAP.
+            answer_parts.append(f"Here's what I found for {cin_label(graph).replace('.', '')}:")
+            kws = question_keywords(question)
             for ev in evidence:
-                answer_parts.append(f"• [{ev.tag}] {ev.text}  ⟵ {ev.source.cite()}")
+                answer_parts.append(render_evidence_line(ev, kws))
                 citations.append({
                     "tag": ev.tag,
                     "text": ev.text,
@@ -397,6 +257,31 @@ class IndiaOrchestrator:
             ],
             "violations": graded.violations(),
         }
+
+
+#: Same sentence boundary the grader uses (provenance.grade_answer).
+_SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
+
+
+def render_evidence_line(ev: Evidence, keywords: list[str] | None = None) -> str:
+    """One answer bullet in which *every* sentence carries the evidence's tag.
+
+    The grader scores sentence by sentence. A multi-sentence evidence text
+    with one tag would leave uncited sentences (graded GAP), and several
+    bullets run together as one sentence would let a STATED citation mask an
+    EXTERNAL one. Ending each piece with its own ``[tag].`` keeps the graded
+    provenance equal to the evidence's provenance.
+    """
+    pieces = [p.strip() for p in _SENTENCE_END.split(ev.text or "") if p.strip()]
+    if ev.kind == "document_page" and len(pieces) > 3:
+        # A page is long: quote only the sentences the question is about.
+        hits = [p for p in pieces if any(k in p.lower() for k in (keywords or []))]
+        pieces = hits[:3] or pieces[:2]
+    if not pieces:
+        pieces = [ev.source.label or ev.tag]
+    body = " ".join(f"{p} [{ev.tag}]." for p in pieces[:-1])
+    last = f"{pieces[-1]} [{ev.tag}] ⟵ {ev.source.cite()}."
+    return f"• {body} {last}".replace("•  ", "• ")
 
 
 def cin_label(graph: SessionGraph) -> str:

@@ -15,6 +15,10 @@ from pathlib import Path
 SSRF_ALLOWED_HOSTS = {
     "www.nseindia.com",
     "nseindia.com",
+    # NSE serves announcement / board-meeting / results attachments (PDF, XBRL)
+    # from its archive hosts. BSE attachments live on www.bseindia.com.
+    "nsearchives.nseindia.com",
+    "archives.nseindia.com",
     "www.bseindia.com",
     "bseindia.com",
     "www.mca.gov.in",

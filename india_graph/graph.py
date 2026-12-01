@@ -9,11 +9,18 @@ Nodes:
   Filing     (filing_id, form_type, filing_date, period_end, fiscal_year, fiscal_period, source_url, source)
   FinancialMetric (metric_id, metric_name, value, scale, unit, period, fiscal_year, fiscal_period)
   Announcement (announcement_id, title, date, category, source_url, source)
+  BoardMeeting (meeting_date, purpose, description, source_url, source)
+  Document     (source_url, parser, source)
+  DocumentChunk (page, text, ocr, source, source_url)
+
+Every node carries the session ``cin`` and a ``search_text`` for retrieval.
 
 Edges:
   Company -[:SUBMITTED]-> Filing
   Filing -[:REPORTS_METRIC]-> FinancialMetric
   Company -[:HAS_ANNOUNCEMENT]-> Announcement
+  Company -[:HAS_BOARD_MEETING]-> BoardMeeting
+  Announcement|BoardMeeting -[:HAS_DOCUMENT]-> Document -[:HAS_CHUNK]-> DocumentChunk
 """
 
 from __future__ import annotations
@@ -37,6 +44,8 @@ class SessionGraph:
         self._tag_to_node: dict[str, str] = {}
         #: Edge descriptions for figures that live on relationships.
         self._edge_descriptions: dict[str, list[str]] = {}
+        #: Non-fatal errors from sources/documents during the JIT build.
+        self.build_errors: list[str] = []
 
     # -- node helpers -------------------------------------------------------
 
@@ -44,9 +53,30 @@ class SessionGraph:
         self._node_counter += 1
         return f"{prefix}_{self._node_counter}"
 
+    #: Node fields whose text retrieval scores, folded into ``search_text``.
+    _SEARCH_FIELDS = (
+        "name", "label", "title", "metric_name", "category", "form_type",
+        "purpose", "description", "period", "source", "ticker", "text",
+    )
+
+    def _add(self, node_id: str, **attrs: Any) -> None:
+        """Add a node stamped with the session CIN and its own search text.
+
+        Every node in a session graph belongs to the session's company
+        (company isolation), so the CIN is stamped here rather than trusted
+        from callers. ``search_text`` is what retrieval scores, so new node
+        types are searchable without retrieval knowing their field names.
+        """
+        attrs["cin"] = self.cin
+        if not attrs.get("search_text"):
+            attrs["search_text"] = " ".join(
+                str(attrs[f]) for f in self._SEARCH_FIELDS if attrs.get(f)
+            )
+        self.graph.add_node(node_id, **attrs)
+
     def add_company(self, cin: str, name: str, **metadata: Any) -> str:
         node_id = self._next_id("Company")
-        self.graph.add_node(
+        self._add(
             node_id,
             type="Company",
             id=node_id,
@@ -62,13 +92,13 @@ class SessionGraph:
         form_type: str,
         filing_date: str,
         period_end: str = "",
-        fiscal_year: str = "",
+        fiscal_year: int | str = "",
         fiscal_period: str = "",
         source_url: str = "",
         source: str = "",
     ) -> str:
         node_id = self._next_id("Filing")
-        self.graph.add_node(
+        self._add(
             node_id,
             type="Filing",
             id=node_id,
@@ -90,14 +120,14 @@ class SessionGraph:
         scale: str = "",
         unit: str = "",
         period: str = "",
-        fiscal_year: str = "",
+        fiscal_year: int | str = "",
         fiscal_period: str = "",
         cin: str = "",
         ticker: str = "",
         source: str = "",
     ) -> str:
         node_id = self._next_id("Metric")
-        self.graph.add_node(
+        self._add(
             node_id,
             type="FinancialMetric",
             id=node_id,
@@ -124,7 +154,7 @@ class SessionGraph:
         source: str = "",
     ) -> str:
         node_id = self._next_id("Announcement")
-        self.graph.add_node(
+        self._add(
             node_id,
             type="Announcement",
             id=node_id,
@@ -134,6 +164,50 @@ class SessionGraph:
             source_url=source_url,
             source=source,
             label=title,
+        )
+        return node_id
+
+    def add_board_meeting(
+        self,
+        meeting_date: str,
+        purpose: str,
+        description: str = "",
+        source_url: str = "",
+        source: str = "",
+    ) -> str:
+        node_id = self._next_id("BoardMeeting")
+        self._add(
+            node_id,
+            type="BoardMeeting",
+            id=node_id,
+            meeting_date=meeting_date,
+            purpose=purpose,
+            description=description,
+            category="Board Meeting",
+            source_url=source_url,
+            source=source,
+            label=f"Board meeting {meeting_date}: {purpose}".strip(),
+        )
+        return node_id
+
+    def add_document(self, url: str, parser: str, source: str = "", title: str = "") -> str:
+        node_id = self._next_id("Document")
+        self._add(
+            node_id, type="Document", id=node_id, source_url=url, parser=parser,
+            source=source, label=f"Document: {title}" if title else "Document",
+            search_text=" ",  # documents are found through their chunks
+        )
+        return node_id
+
+    def add_document_chunk(self, page: int, text: str, ocr: bool, source: str = "",
+                           source_url: str = "") -> str:
+        node_id = self._next_id("Chunk")
+        self._add(
+            node_id, type="DocumentChunk", id=node_id, page=page, text=text, ocr=ocr,
+            source=source, source_url=source_url, label=f"page {page}",
+            # Scored on its own words only: inheriting the parent's title would
+            # pull every page of a document into any question about it.
+            search_text=text,
         )
         return node_id
 
@@ -166,6 +240,15 @@ class SessionGraph:
 
     def has_announcement(self, company_node: str, announcement_node: str) -> None:
         self.graph.add_edge(company_node, announcement_node, rel="HAS_ANNOUNCEMENT")
+
+    def has_board_meeting(self, company_node: str, meeting_node: str) -> None:
+        self.graph.add_edge(company_node, meeting_node, rel="HAS_BOARD_MEETING")
+
+    def has_document(self, parent_node: str, document_node: str) -> None:
+        self.graph.add_edge(parent_node, document_node, rel="HAS_DOCUMENT")
+
+    def has_chunk(self, document_node: str, chunk_node: str) -> None:
+        self.graph.add_edge(document_node, chunk_node, rel="HAS_CHUNK")
 
     # -- traversal ----------------------------------------------------------
 
@@ -205,6 +288,14 @@ class SessionGraph:
             {**data, "id": nid}
             for nid, data in self.graph.nodes(data=True)
             if data.get("type") == "Announcement"
+        ]
+
+    def find_board_meetings(self) -> list[dict[str, Any]]:
+        """Return all board meeting nodes."""
+        return [
+            {**data, "id": nid}
+            for nid, data in self.graph.nodes(data=True)
+            if data.get("type") == "BoardMeeting"
         ]
 
     def as_nodes(self) -> list[dict[str, Any]]:

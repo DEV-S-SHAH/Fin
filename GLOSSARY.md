@@ -47,3 +47,31 @@ _Avoid*: financial year close, accounting year end
 **NIFTY 50**:
 The initial launch scope — the 50 most liquid NSE-listed companies.
 _Avoid*: Nifty, NSE 50, top 50
+
+**Source**:
+One origin of company facts (NSE, BSE, MCA, Yahoo Finance, Google Finance) behind a single `fetch(company) -> records` interface. Sources yield typed records and never touch the session graph.
+_Avoid_: scraper (the HTTP helper a source may use), feed, provider
+
+**Aggregator source**:
+A source that republishes market data rather than disclosing it (Yahoo Finance, Google Finance). Its facts are always EXTERNAL.
+_Avoid_: secondary exchange, fallback NSE
+
+**Board meeting**:
+An exchange intimation that a company's board will meet on a date for a stated purpose (e.g., financial results, dividend). Distinct from the announcement of its outcome.
+_Avoid_: AGM, board outcome
+
+**Result filing**:
+An exchange filing of financial results for one period (quarterly, half-yearly, annual), carrying its period dates, audit and consolidation status. Its fiscal year comes from the company's fiscal year end.
+_Avoid_: earnings, report
+
+**Exchange document**:
+A PDF attached to an announcement or board meeting (outcome letters, results, annual reports), fetched only from allow-listed exchange archive hosts.
+_Avoid_: attachment blob, file
+
+**Document chunk**:
+A citable span of one page of an exchange document, keeping its page number and whether its text came from OCR.
+_Avoid_: passage, snippet, embedding
+
+**OCR page**:
+A page whose text was transcribed by an OCR model (LiteParse's ocria-nano or Tesseract) instead of read from the PDF's text layer. Its chunks are INFERRED, never STATED.
+_Avoid_: scanned text, image text

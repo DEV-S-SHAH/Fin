@@ -214,6 +214,41 @@ def provenance_verdict(graded: GradedAnswer) -> str:
     return SUPPORTED
 
 
+# -- Provenance by source ---------------------------------------------------
+
+#: Primary India disclosure sources: the exchange/registry's own words.
+_PRIMARY_SOURCES = frozenset({"NSE", "BSE", "MCA", "SEBI"})
+
+#: Market-data aggregators: outside the disclosure corpus (INDIA_DESIGN Round 3).
+_EXTERNAL_SOURCES = frozenset({"Yahoo Finance", "Google Finance"})
+
+
+def provenance_for_source(source: str) -> str:
+    """Provenance tag for facts from *source*. Assigned by code, never the model.
+
+    Exchanges/registries are STATED; aggregators are EXTERNAL. An empty source
+    is legacy STATED (nodes built before sources were stamped). Any other named
+    source fails closed to EXTERNAL so a new feed can never pass as STATED.
+    """
+    name = (source or "").replace("(fixture)", "").strip()
+    if not name or name in _PRIMARY_SOURCES:
+        return STATED
+    return EXTERNAL
+
+
+def provenance_for_node(node: dict[str, Any]) -> str:
+    """Provenance tag for one graph node.
+
+    Document text recovered by OCR is a model's transcription of the filing,
+    not the filing's own text layer, so it is INFERRED: an answer leaning on
+    it grades QUALIFIED. Otherwise the node's source decides.
+    """
+    tag = provenance_for_source(str(node.get("source", "")))
+    if node.get("type") == "DocumentChunk" and node.get("ocr") and tag == STATED:
+        return INFERRED
+    return tag
+
+
 # -- Source resolution from in-memory graph --------------------------------
 
 def _source_for_node(node: dict[str, Any]) -> Source | None:
@@ -252,11 +287,31 @@ def _source_for_node(node: dict[str, Any]) -> Source | None:
             section="FinancialMetric",
             source=node.get("source", ""),
         )
+    if ntype == "DocumentChunk":
+        return Source(
+            node_id=node.get("id", ""),
+            label=node.get("label", ""),
+            section=f"document page {node.get('page', '')}" + (" (OCR)" if node.get("ocr") else ""),
+            cin=node.get("cin", ""),
+            ticker=node.get("ticker", ""),
+            source=node.get("source", ""),
+        )
+    if ntype == "BoardMeeting":
+        return Source(
+            node_id=node.get("id", ""),
+            label=node.get("label", ""),
+            section="Board Meeting",
+            cin=node.get("cin", ""),
+            ticker=node.get("ticker", ""),
+            source=node.get("source", ""),
+        )
     if ntype == "Announcement":
         return Source(
             node_id=node.get("id", ""),
             label=node.get("title", ""),
             section="Announcement",
+            cin=node.get("cin", ""),
+            ticker=node.get("ticker", ""),
             source=node.get("source", ""),
         )
     return None
@@ -269,7 +324,8 @@ def build_evidence(
 ) -> list[Evidence]:
     """Turn retrieved graph nodes into Evidence with Sources.
 
-    Provenance is assigned here (STATED by default), never by the model.
+    Provenance is assigned here from each node's source (see
+    :func:`provenance_for_source`), never by the model.
     Edge descriptions (figures on REPORTS_METRIC edges) are folded into the
     target node's text so a figure is never shown without its context.
     """
@@ -292,11 +348,14 @@ def build_evidence(
         if node.get("description"):
             bits.append(node["description"])
         bits.extend(facts_for_id.get(nid, []))
-        text = node.get("name") or node.get("title") or node.get("metric_name", "")
+        text = (node.get("name") or node.get("title") or node.get("metric_name")
+                or node.get("text") or node.get("label", ""))
         if bits:
             joined = "; ".join(bits)
             text = f"{text} — {joined}" if text else joined
-        out.append(Evidence(tag=tag, text=text, source=source, provenance=STATED))
+        kind = "document_page" if node.get("type") == "DocumentChunk" else ""
+        out.append(Evidence(tag=tag, text=text, source=source,
+                            provenance=provenance_for_node(node), kind=kind))
     return out
 
 

@@ -130,3 +130,21 @@ Tests (`tests/`):
 ---
 
 **Next step:** Start the backend (`uvicorn india_graph.api.main:app --reload --port 8000`) and frontend (`cd frontend && npm run dev`), then test the full flow end-to-end.
+
+---
+
+## 8. Phase 2: Board Meetings, Results, Yahoo Finance, Exchange Documents (2026-12)
+
+| Decision | Value |
+|---|---|
+| Source seam | Each origin is a Source (`india_graph/sources.py`) yielding typed records (`records.py`); `GraphWriter` (`graph_writer.py`) is the only record→graph mapping |
+| New NSE data | `corporate-announcements` (replaces the insider-trading `corporates-pit` feed), `corporate-board-meetings`, `corporates-financial-results` |
+| Yahoo Finance | Own source (no longer a hidden NSE fallback): quote + quarterly income statement, always EXTERNAL |
+| Provenance by source | One table in `provenance.py`: NSE/BSE/MCA/SEBI = STATED, Yahoo/Google Finance = EXTERNAL, unknown named source fails closed to EXTERNAL |
+| Fiscal year | Result filings get INT fiscal year from the configured FYE (default March 31: quarter ending 2026-09-30 → FY2027) |
+| Documents | Most recent 6 announcement/board-meeting attachments per build → `DocumentIngester` (https, allow-list, no redirects, 25 MB cap, `%PDF` check) → page-cited `DocumentChunk` nodes |
+| Parser | LiteParse (`pip install liteparse`), local. OCR via LiteParse's `ocria-nano` once pulled (`lit models pull ocria-nano`), else Tesseract; `FINGRAPH_OCR_BACKEND` forces one. Without LiteParse, documents are skipped. |
+| OCR provenance | Text-layer pages = source tag (STATED); OCR pages = INFERRED → answers citing them grade QUALIFIED |
+| SSRF | Added `nsearchives.nseindia.com`, `archives.nseindia.com` (NSE attachment hosts) |
+| Not yet | XBRL figure extraction from result filings; BSE board meetings (BSE JSON API blocked) |
+

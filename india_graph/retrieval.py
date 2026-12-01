@@ -36,6 +36,7 @@ _INTENT_HINTS = {
     "profit": ("metric_name", ("profit", "pat", "profit_after_tax")),
     "eps": ("metric_name", ("eps",)),
     "board": ("category", ("board",)),
+    "meeting": ("category", ("board", "agm", "meeting")),
     "dividend": ("category", ("dividend",)),
     "announcement": ("category", ()),
     "filing": ("form_type", ()),
@@ -43,7 +44,7 @@ _INTENT_HINTS = {
 }
 
 
-def _keywords(question: str) -> list[str]:
+def keywords(question: str) -> list[str]:
     """Return lowercased content keywords from *question*."""
     words = re.findall(r"[A-Za-z0-9]+", question.lower())
     return [w for w in words if w not in _STOP and len(w) > 2]
@@ -53,6 +54,7 @@ def _score_node(node: dict[str, Any], keywords: list[str]) -> int:
     """Relevance score of a graph node for the question keywords."""
     score = 0
     text_fields = [
+        str(node.get("search_text", "")),
         str(node.get("name", "")),
         str(node.get("label", "")),
         str(node.get("title", "")),
@@ -84,21 +86,23 @@ def retrieve(
 ) -> list[Evidence]:
     """Return the top-*top_k* Evidence nodes most relevant to *question*.
 
-    Nodes are scored by keyword overlap with their labels/titles/metric
-    names. When the question is generic (no keywords match), all nodes are
-    returned in graph order up to *top_k* so the user still gets a picture
-    of what's available.
+    Nodes are scored by keyword overlap with their own ``search_text`` (set
+    by SessionGraph when the node is added) plus their labels/titles; only
+    matching nodes are returned. When nothing matches, the first *top_k*
+    nodes are returned so the user still gets a picture of what's available.
     """
-    keywords = _keywords(question)
+    kws = keywords(question)
     nodes = graph.as_nodes()
     edges = graph.as_edges()
     tag_map = graph.tag_map()
 
-    scored = [( _score_node(n, keywords), i, n) for i, n in enumerate(nodes)]
+    scored = [( _score_node(n, kws), i, n) for i, n in enumerate(nodes)]
     scored.sort(key=lambda t: (-t[0], t[1]))
 
-    if keywords and scored and scored[0][0] > 0:
-        selected = [n for _, _, n in scored[:top_k]]
+    if kws and scored and scored[0][0] > 0:
+        # Only nodes that actually match: an unrelated node in the answer
+        # would add a citation the question never asked for.
+        selected = [n for s, _, n in scored[:top_k] if s > 0]
     else:
         selected = nodes[:top_k]
 
