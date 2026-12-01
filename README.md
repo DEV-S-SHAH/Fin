@@ -22,7 +22,7 @@ PPTX files download directly. PDFs open in GitHub's built-in viewer for slide-by
 
 ## Quick Start
 
-**Requires:** Python 3.13, Node.js 20+ (for React workspace). No Docker, no database server.
+**Requires:** Python 3.13. No Node.js, no Docker, no database server.
 
 ```bash
 git clone https://github.com/DEV-S-SHAH/Fin.git
@@ -36,14 +36,14 @@ pip install -r requirements.txt
 python setup.py                     # prompts for NVIDIA key, verifies it
 python -m sandbox_engine --reset    # builds graph + runs 5 benchmarks (~11s)
 
-# Terminal 1: FinGraph UI (landing + studio + auth)
+# FinGraph UI (landing + studio + auth) — the only web UI
 python -m ui.fingraph --port 9100 --no-browser
-# → http://127.0.0.1:9100
-
-# Terminal 2 (optional): React GraphRAG Workspace
-cd web && npm install && npm run dev
-# → http://localhost:5173 (proxies API to port 9100)
+# → http://127.0.0.1:9100  (studio at /app)
 ```
+
+On entering the app you are asked for an NVIDIA API key (`nvapi-…`). It is
+sent to the local server's `/api/rag` and, unless you untick "Remember on this
+device", kept in this browser so it is re-applied on every visit.
 
 **All five benchmarks should pass:**
 
@@ -99,9 +99,6 @@ python -m unittest discover -s sandbox_engine -p "test_*.py"
 
 # India Company Graph (offline — no network, no key)
 PYTHONPATH=. python -m pytest tests/test_india_*.py -q
-
-# Frontend
-cd web && npm run build
 ```
 
 ## India Company Graph
@@ -113,19 +110,12 @@ MCA company-master data into a just-in-time, per-session in-memory graph
 (STATED / DERIVED / INFERRED / EXTERNAL / GAP), then destroys the graph when
 the session ends (30-min TTL). Nothing persists between sessions.
 
-**Stack:** Python backend (FastAPI + scrapers + NetworkX) + TypeScript frontend
-(React + Vite + Tailwind). Open source, no API key required.
-
-```bash
-# Backend (localhost:8000)
-uvicorn india_graph.api.main:app --reload --port 8000
-
-# Frontend (localhost:5173, proxies /api to :8000)
-cd frontend && npm install && npm run dev
-```
+**Stack:** Python library (scrapers + NetworkX). Open source, no API key
+required. Its standalone React UI and FastAPI server were removed; the
+FinGraph UI above is the only web front end.
 
 **Flow:**
-1. Open `http://localhost:5173`, create a session
+1. Create a session
 2. Bind a company (NSE/BSE ticker → MCA CIN via the resolver cache)
 3. First question builds the graph just-in-time from NSE/BSE/MCA (offline
    sample fixtures are bundled for RELIANCE so the flow works with no network)
@@ -142,10 +132,9 @@ answers over retrieved, provenance-tagged evidence.
 
 ```
 Fin/
-├── india_graph/          # India Company Graph backend (FastAPI + scrapers)
+├── india_graph/          # India Company Graph library (scrapers + graph)
 │   ├── scrapers/         # NSE, BSE, MCA scrapers (SSRF-guarded)
 │   ├── fixtures/         # Bundled offline sample data (RELIANCE)
-│   ├── api/              # FastAPI routes (/session, /bind, /ask, /graph)
 │   ├── config.py         # SSRF allow-list, FYE March 31, TTL, NIFTY 50
 │   ├── resolver.py       # Ticker -> CIN resolver (disk cache)
 │   ├── graph.py          # In-memory NetworkX session graph
@@ -153,18 +142,14 @@ Fin/
 │   ├── retrieval.py      # Deterministic keyword evidence retrieval
 │   ├── session.py        # Session dict + TTL sweeper
 │   └── orchestrator.py   # Scrape -> graph -> Q&A pipeline
-├── frontend/             # React + Vite + Tailwind UI (port 5173)
 ├── sandbox_engine/       # Ingestion pipeline + query backend (US SEC)
 │   ├── _run/sandbox.lbug     # Authoritative LadybugDB (build output)
 │   ├── data/                 # SEC filings (committed)
 │   └── tests/                # 112 unit tests
 ├── ui/
-│   ├── fingraph/             # PRIMARY UI (port 9100) — landing, studio, auth
-│   ├── legacy_graphrag/      # Legacy three-pane explorer (port 9000)
-│   └── graphrag_web/         # PDF GraphRAG viewer (port 8765)
+│   └── fingraph/             # The web UI (port 9100) — landing, studio, auth
 ├── graphrag/                 # Domain-agnostic PDF GraphRAG package
 ├── ingestion/                # Generic multi-company ingestion pipeline
-├── web/                      # React + TypeScript GraphRAG Workspace
 ├── backups/                  # Verified DB backups (generated)
 ├── requirements.txt
 ├── setup.py

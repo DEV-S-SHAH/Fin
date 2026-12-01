@@ -40,6 +40,14 @@ _Avoid_: multi-tenant graph, cross-company graph, global graph
 The evidence quality label assigned by retrieval code (STATED, DERIVED, INFERRED, EXTERNAL, GAP), never by the model.
 _Avoid_: confidence score, citation grade, quality flag
 
+**Direct answer**:
+An answer to a question that needs no graph analysis (a greeting, the company catalogue, or a finance concept with no issuer, period or figure in it), served on the `GENERAL` route without reading any filing. Every sentence is tagged EXTERNAL, so it reduces to QUALIFIED (ADR-0003).
+_Avoid_: chit-chat mode, LLM fallback, general route answer
+
+**Graph analysis**:
+Answering from an issuer's own filings in the knowledge graph: the KNOWN route (fact resolver or model over retrieved evidence) or the COLD_START route. Required whenever a question names an issuer, a period or a filed figure.
+_Avoid_: RAG, search, lookup
+
 **Fiscal year end**:
 The last day of a company's financial year. Default March 31 for Indian companies; per-company override allowed.
 _Avoid*: financial year close, accounting year end
