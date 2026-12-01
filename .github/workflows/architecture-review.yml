@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           probe_err=$(mktemp)
-          out=$(timeout 180 opencode run --standalone --agent plan \
+          out=$(timeout 180 opencode run --agent plan \
             --model "$ARCH_REVIEW_MODEL" \
             "Reply with exactly: READY" </dev/null 2>"$probe_err" || true)
           # Tolerate "READY.", "ready" and stray whitespace, but not an echoed prompt.
@@ -107,7 +107,7 @@ jobs:
 
           # The agent prints the report as its final message; stdout is the report.
           status=0
-          timeout 2100 opencode run --standalone --agent plan --auto \
+          timeout 2100 opencode run --agent plan --auto \
             --model "$ARCH_REVIEW_MODEL" "$prompt" >"$REPORT" 2>"$LOG" </dev/null \
             || status=$?
           if [ "$status" -ne 0 ]; then
