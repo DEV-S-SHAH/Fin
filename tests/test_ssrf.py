@@ -251,3 +251,42 @@ class ResolveHostTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class RequestHeaderTests(unittest.TestCase):
+    """The headers a caller passes are the headers the server receives.
+
+    SEC EDGAR rejects urllib's default ``User-Agent: Python-urllib/x`` with
+    403 and requires the declared one, so a default that quietly wins turns
+    every live filing fetch into "HTTP 403 Forbidden".
+    """
+
+    def test_configured_user_agent_replaces_the_urllib_default(self):
+        import http.server
+        import threading
+
+        seen: dict = {}
+
+        class Echo(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.update({k.lower(): v for k, v in self.headers.items()})
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Echo)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+
+        with patch("sandbox_engine.ssrf.validate_url", return_value=(True, None)):
+            from sandbox_engine.ssrf import SSRFProtectedOpener
+
+            opener = SSRFProtectedOpener(headers={"User-Agent": "FinGraph test agent",
+                                                  "Accept-Encoding": "gzip"})
+            body = opener.open(f"http://127.0.0.1:{server.server_address[1]}/", timeout=3).read()
+
+        self.assertEqual(body, b"ok")
+        self.assertEqual(seen["user-agent"], "FinGraph test agent")
+        self.assertEqual(seen["accept-encoding"], "gzip")

@@ -170,8 +170,11 @@ def audit_status_for(form_type: str | None) -> str:
 #: below silently drops three of the four. Item 1A then has no Section, the
 #: Item 1A slice comes back empty, and the risk-factor extractor falls back to
 #: scanning the whole document and files the cover page as risk factors.
+#: Whitespace as the raw markup writes it: a space, or the entity for a
+#: non-breaking space (Amazon's headings are ``Item&#160;1.``).
+_SP = r"(?:\s|&#160;|&#xa0;|&nbsp;)"
 _ITEM_HEADING_RE = re.compile(
-    r"\bITEM\s+(1[0-6](?:\s*[-–—]\s*16)?|[1-9][A-C]?)(?!\d)", re.I
+    rf"\bITEM{_SP}+(1[0-6](?:{_SP}*[-–—]{_SP}*16)?|[1-9][A-C]?)(?!\d)", re.I
 )
 #: A table-of-contents entry written with a dot leader, as older filers do.
 _TOC_LEADER_RE = re.compile(r"^\s*[.\u2026]{2,}")
@@ -205,6 +208,24 @@ def _in_anchor(raw: str, offset: int) -> str | None:
         return None
     href = _HREF_RE.search(raw[anchor + 2:tag_end])
     return href.group(1) if href else ""
+
+
+_ROW_END_WINDOW = 4000  # inline styles make a contents row long
+
+
+def _row_anchor(raw: str, offset: int) -> str | None:
+    """The ``href`` of a link later in the same table row as *offset*, or ``None``.
+
+    Some filers put the item number and its title in separate cells and link
+    only the title (``<td>Item 1.</td><td><a href="#x">Business</a></td>``), so
+    the number is never inside the ``<a>``. The row still says which heading the
+    link belongs to.
+    """
+    row_end = raw.find("</tr>", offset, offset + _ROW_END_WINDOW)
+    if row_end < 0:
+        return None
+    href = _HREF_RE.search(raw[offset:row_end]) if "<a" in raw[offset:row_end] else None
+    return href.group(1) if href else None
 
 
 #: Every element that Workiva stamps with an ``id``, mapped to its offset. The
@@ -320,7 +341,7 @@ def extract_sections(raw: str, form_type: str) -> dict[str, dict[str, Any]]:
         seen.add(item_code)
         tail = raw[match.end():match.end() + 40]
 
-        href = _in_anchor(raw, match.start())
+        href = _in_anchor(raw, match.start()) or _row_anchor(raw, match.end())
         resolved = targets.get(href.lstrip("#"), -1) if href else -1
         # A back-link from the body to the contents resolves too, so require
         # the target to sit *after* the link: the contents page precedes the

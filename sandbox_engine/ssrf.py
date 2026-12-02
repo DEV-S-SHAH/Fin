@@ -264,6 +264,11 @@ class SSRFProtectedOpener:
             https_request = http_request
 
         opener = urllib.request.build_opener(RedirectHandler(self), HeaderHandler(self))
+        # build_opener() preloads "User-agent: Python-urllib/x" and the opener
+        # applies it after our handler, so it would win over the caller's header
+        # (SEC EDGAR answers that agent with 403). Drop the defaults; the
+        # caller's headers are the only ones sent.
+        opener.addheaders = []
         return opener.open(url, timeout=timeout)
 
 
