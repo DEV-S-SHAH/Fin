@@ -52,8 +52,10 @@ class TestFigures(unittest.TestCase):
         # 9,226,000,000 shown as "$9.2 billion"; 3,377,000,000 as "$3.4 billion"
         self.assertTrue(grade(case("value"), {"expected": 9_226_000_000.0}, res("$9.2 billion"))[0])
         self.assertTrue(grade(case("value"), {"expected": 3_377_000_000.0}, res("$3.4 billion"))[0])
-        self.assertTrue(grade(case("value"), {"expected": 17_450_000_000.0}, res("$17.4 billion"))[0] or
-                        grade(case("value"), {"expected": 17_450_000_000.0}, res("$17.5 billion"))[0])
+        # 17,450,000,000 sits exactly on a rounding boundary: either neighbour is right.
+        for shown in ("$17.4 billion", "$17.5 billion"):
+            self.assertTrue(grade(case("value"), {"expected": 17_450_000_000.0}, res(shown))[0], shown)
+        self.assertFalse(grade(case("value"), {"expected": 17_450_000_000.0}, res("$17.6 billion"))[0])
 
     def test_but_the_wrong_digit_still_fails(self):
         self.assertFalse(grade(case("value"), {"expected": 9_226_000_000.0}, res("$9.4 billion"))[0])
