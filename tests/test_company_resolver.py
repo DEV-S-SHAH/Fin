@@ -249,6 +249,27 @@ class TestLowercaseCuedNames(unittest.TestCase):
     def test_a_brand_alias_is_one_company(self):
         self.assertEqual(self._ticker("what does meta do"), "META")
 
+    def test_a_misspelt_cued_name_resolves_to_the_one_close_company(self):
+        """"what does the palintir do" is a company question with a typo, not a
+        glossary question. A cue plus one near-identical name is enough."""
+        cases = {
+            "what does the snowflaek do": "SNOW",
+            "what does snowflak do": "SNOW",
+            "what does rivain do": "RIVN",
+            "what does the tesle do": "TSLA",
+            "tell me about snowflke": "SNOW",
+        }
+        for text, ticker in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(self._ticker(text), ticker)
+
+    def test_a_typo_needs_a_cue_and_a_close_match(self):
+        for text in ("snowflaek is a word", "what does a lender do",
+                     "what does the manager do", "what does a trustee do",
+                     "what does the xyzzyq do"):
+            with self.subTest(text=text):
+                self.assertIsNone(self._ticker(text))
+
 
 class TestRefreshIndex(unittest.TestCase):
     """Daily download: atomic replace, never clobbers a good index."""

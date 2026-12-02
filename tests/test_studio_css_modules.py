@@ -159,3 +159,17 @@ class ServedOverHttpTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStudioScriptsAreServed(unittest.TestCase):
+    """A studio module that imports a script the server will not serve takes
+    the whole module graph down: the page loads and nothing on it works."""
+
+    def test_every_relative_import_is_in_the_asset_allow_list(self):
+        studio = UI / "studio"
+        imported = set()
+        for js in studio.glob("*.js"):
+            imported.update(re.findall(r'from\s+"\./([\w-]+\.js)"', js.read_text(encoding="utf-8")))
+        self.assertTrue(imported)
+        missing = sorted(name for name in imported if name not in ui_server._ASSETS)
+        self.assertEqual(missing, [], f"served by no route: {missing}")

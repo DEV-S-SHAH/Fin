@@ -298,6 +298,28 @@ def _edit_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
+def _typo_distance(a: str, b: str) -> int:
+    """Edit distance where swapping two neighbouring letters costs one ("rivain")."""
+    d = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(len(a) + 1):
+        d[i][0] = i
+    for j in range(len(b) + 1):
+        d[0][j] = j
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            cost = a[i - 1] != b[j - 1]
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+    return d[-1][-1]
+
+
+#: A misspelt name is only matched to an issuer this prominent (SEC's market-cap
+#: order). Typo tolerance on the long tail would turn ordinary words into SPACs.
+_TYPO_MAX_RANK = 2500
+_TYPO_MIN_LENGTH = 5
+
+
 def _is_company_word(word: str) -> bool:
     """"company", or a typo of it ("comapny", "compnay"), or another company noun."""
     w = word.lower()
@@ -586,7 +608,45 @@ class CompanyIndex:
             outcome = self._outcome(records, word)
             if outcome.status == RESOLVED:
                 return outcome
+            if not records:
+                outcome = self._typo_outcome(norm, word)
+                if outcome is not None:
+                    return outcome
         return None
+
+    def _typo_outcome(self, norm: str, word: str) -> Optional[Resolution]:
+        """A cued word one slip away from exactly one prominent issuer's first word.
+
+        "what does the palintir do" is Palantir. Only the cue words above reach
+        this, the first letter must agree, and the near-miss must be a single
+        name (not "lender" for two different "Lender…" issuers) held by a
+        prominent issuer, so a typo can never pick a company by luck.
+        """
+        if len(norm) < _TYPO_MIN_LENGTH or " " in norm:
+            return None
+        limit = 1 if len(norm) < 7 else 2
+        near: dict[str, int] = {}
+        for token in self._first_words():
+            if token[0] != norm[0] or abs(len(token) - len(norm)) > 1:
+                continue
+            if _typo_distance(norm, token) <= limit:
+                near[token] = 0
+        if len(near) != 1:
+            return None
+        (token,) = near
+        records = [r for r in (self._exact.get(token) or self._prefix.get(token) or [])
+                   if self._rank.get(r.cik, len(self._rank)) < _TYPO_MAX_RANK]
+        outcome = self._outcome(records, word)
+        return outcome if outcome.status == RESOLVED else None
+
+    def _first_words(self) -> list[str]:
+        cached = getattr(self, "_first_word_cache", None)
+        if cached is None:
+            cached = sorted({n.split()[0] for n, r in self._norm
+                             if n and self._rank.get(r.cik, len(self._rank)) < _TYPO_MAX_RANK}
+                            | {a for a in BRAND_ALIASES if " " not in a})
+            self._first_word_cache = cached
+        return cached
 
     def _outcome(self, records: list[CompanyRecord], matched: str, limit: int = 10) -> Resolution:
         unique = list({r.cik: r for r in records}.values())

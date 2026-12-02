@@ -235,7 +235,9 @@ def build_profile_payload(
         if state:
             claims.append(f"It is incorporated in {state}.")
         sources.append({"kind": "sec", "label": "SEC EDGAR — company submissions (data.sec.gov)",
-                        "detail": f"CIK {str(record.cik).zfill(10)}"})
+                        "detail": f"CIK {str(record.cik).zfill(10)}",
+                        "url": ("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany"
+                                f"&CIK={str(record.cik).zfill(10)}")})
     elif record.kind != KIND_PRIVATE_UNLISTED:
         notes.append("SEC's own record for this company could not be retrieved right now.")
 
@@ -245,7 +247,8 @@ def build_profile_payload(
             claims.append(f"Yahoo Finance files it under the {sector} sector, in {industry}.")
         elif sector or industry:
             claims.append(f"Yahoo Finance files it under {sector or industry}.")
-        sources.append({"kind": "web", "label": "Yahoo Finance — company profile", "detail": ticker})
+        sources.append({"kind": "web", "label": "Yahoo Finance — company profile", "detail": ticker,
+                        "url": f"https://finance.yahoo.com/quote/{urllib.parse.quote(ticker, safe='')}"})
     elif listed:
         notes.append("Web details (exchange, sector) could not be retrieved right now.")
 

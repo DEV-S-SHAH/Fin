@@ -239,6 +239,7 @@ _ASSETS: dict[str, str] = {
     "history.js": "text/javascript; charset=utf-8",
     "thinking.js": "text/javascript; charset=utf-8",
     "followups.js": "text/javascript; charset=utf-8",
+    "sources.js": "text/javascript; charset=utf-8",
     "samples.js": "text/javascript; charset=utf-8",
     "process.js": "text/javascript; charset=utf-8",
     "reports.js": "text/javascript; charset=utf-8",

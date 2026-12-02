@@ -16,8 +16,9 @@ import { AnswerView } from "./answer.js";
 import { ThinkingView } from "./thinking.js";
 import { el, clear, toast } from "./util.js";
 
+/* The sources live under the answer itself (logo cards), so they are not a
+ * detail panel any more. */
 const DETAILS = [
-  ["sources", "Sources"],
   ["provenance", "Provenance"],
   ["trace", "Trace"],
 ];
@@ -100,7 +101,6 @@ export class ChatView {
         working,
         answerHost,
         actions,
-        panels.sources,
         panels.provenance,
         panels.trace,
       ]),
@@ -161,7 +161,12 @@ export class ChatView {
 
   /** Open one detail panel (sources/provenance/trace) on the latest answer. */
   openDetail(name) {
-    if (this.current) this.#toggle(this.current, name, true);
+    if (!this.current) return;
+    if (name === "sources") {
+      this.current.panels.answer.querySelector(".srcfoot")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
+    this.#toggle(this.current, name, true);
   }
 
   latestText() {

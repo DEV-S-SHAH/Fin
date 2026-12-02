@@ -99,6 +99,14 @@ class TestListedCompanyProfile(unittest.TestCase):
         self.assertIn("sec", blob)
         self.assertIn("yahoo", blob)
 
+    def test_every_source_links_to_the_page_it_came_from(self):
+        """The studio shows each source as a card with that site's logo, which
+        needs the page's address, not just its name."""
+        urls = {src["kind"]: src["url"] for src in self.payload["sources"]}
+        self.assertTrue(urls["sec"].startswith("https://www.sec.gov/"), urls)
+        self.assertIn("CIK=", urls["sec"])
+        self.assertEqual(urls["web"], "https://finance.yahoo.com/quote/SNOW")
+
 
 class TestWebOnly(unittest.TestCase):
     """SEC's own record needs a registered User-Agent; Yahoo's search does not."""

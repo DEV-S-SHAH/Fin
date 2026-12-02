@@ -13,8 +13,26 @@
  *      would be a lie the interface tells on purpose.
  */
 
+import { groupSources } from "./sources.js";
 import { followupList } from "./followups.js";
 import { clear, el, md, prettyType, typeOf } from "./util.js";
+
+/* The logo on a source card: the cited site's own favicon, a FinGraph mark for
+ * its own answers, and a lettered badge when the icon will not load. */
+function sourceLogo(card) {
+  const badge = () => el("span", {
+    class: "srccard__logo srccard__logo--letter", "aria-hidden": "true",
+    text: (card.host || card.title || "?").charAt(0).toUpperCase(),
+  });
+  const src = card.internal ? "/static/fingraph-logo.png" : card.icon;
+  if (!src) return badge();
+  const img = el("img", {
+    class: "srccard__logo", src, alt: "", width: "20", height: "20",
+    loading: "lazy", referrerpolicy: "no-referrer", "aria-hidden": "true",
+  });
+  img.addEventListener("error", () => img.replaceWith(badge()), { once: true });
+  return img;
+}
 
 const VERDICTS = {
   SUPPORTED: {
@@ -262,48 +280,53 @@ export class AnswerView {
     clear(this.panels.answer).append(...fragments);
   }
 
-  /* The sources an answer cites, under it, in the reading path: the quoted
-   * evidence line and where it is filed, linked to SEC EDGAR. Built from
+  /* The sources an answer cites, under it: one card per document, with the
+   * site's own logo, and the quoted evidence behind a disclosure. Built from
    * `res.sources`, which the server derives from the evidence retrieval
    * issued -- never from the model's text. */
   #sourceFooter(res) {
-    const sources = res.sources || [];
-    if (!sources.length) return null;
+    const cards = groupSources(res.sources);
+    if (!cards.length) return null;
     const tagMap = res.tag_map || {};
-    const list = el("ol", { class: "srcfoot__list" });
-    for (const src of sources) {
-      const item = el("li", { class: "srcfoot__item" });
-      if (src.tag) {
-        item.append(el("button", {
-          class: "cite srcfoot__tag",
-          type: "button",
-          text: src.tag,
-          title: "show this fact in the graph",
-          onclick: () => { const id = tagMap[src.tag]; if (id) this.handlers.onCite?.(id); },
-        }));
-      }
-      const body = el("div", { class: "srcfoot__body" });
-      if (src.kind === "filing") {
-        body.append(el("q", { class: "srcfoot__quote", text: src.quote || "" }));
-        const where = el("div", { class: "srcfoot__where" }, [el("span", { text: src.cite || "" })]);
-        if (src.url) {
-          where.append(el("a", {
-            class: "srcfoot__link", href: src.url, target: "_blank", rel: "noopener noreferrer",
-            text: "SEC EDGAR ↗", title: "open the filing on SEC EDGAR",
-          }));
-        }
-        body.append(where);
-      } else {
-        body.append(el("span", { class: "srcfoot__label", text: src.label || "" }));
-        if (src.detail) body.append(el("span", { class: "srcfoot__detail", text: ` — ${src.detail}` }));
-      }
-      item.append(body);
-      list.append(item);
+    const row = el("div", { class: "srcfoot__cards" });
+    for (const card of cards) {
+      const body = [
+        sourceLogo(card),
+        el("span", { class: "srccard__text" }, [
+          el("span", { class: "srccard__title", text: card.title }),
+          card.subtitle ? el("span", { class: "srccard__sub", text: card.subtitle }) : null,
+          card.host ? el("span", { class: "srccard__host", text: card.host }) : null,
+        ]),
+      ];
+      row.append(card.url
+        ? el("a", {
+          class: "srccard", href: card.url, target: "_blank", rel: "noopener noreferrer",
+          title: `Open ${card.title} on ${card.host}`,
+        }, body)
+        : el("div", { class: "srccard srccard--static" }, body));
     }
-    return el("section", { class: "srcfoot", "aria-label": "Sources" }, [
-      el("h4", { class: "srcfoot__title", text: sources.length === 1 ? "Source" : `Sources (${sources.length})` }),
-      list,
+    const section = el("section", { class: "srcfoot", "aria-label": "Sources" }, [
+      el("h4", { class: "srcfoot__title", text: cards.length === 1 ? "Source" : `Sources (${cards.length})` }),
+      row,
     ]);
+    const quotes = cards.flatMap((card) => card.quotes);
+    if (quotes.length) {
+      const list = el("ol", { class: "srcfoot__list" });
+      for (const q of quotes) {
+        list.append(el("li", { class: "srcfoot__item" }, [
+          el("button", {
+            class: "cite srcfoot__tag", type: "button", text: q.tag, title: "show this fact in the graph",
+            onclick: () => { const id = tagMap[q.tag]; if (id) this.handlers.onCite?.(id); },
+          }),
+          el("q", { class: "srcfoot__quote", text: q.text }),
+        ]));
+      }
+      section.append(el("details", { class: "srcfoot__quotes" }, [
+        el("summary", { text: quotes.length === 1 ? "Show the quoted line" : `Show the ${quotes.length} quoted lines` }),
+        list,
+      ]));
+    }
+    return section;
   }
 
   /** Suggestions that arrived after the answer was rendered. */
