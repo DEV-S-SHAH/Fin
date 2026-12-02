@@ -110,7 +110,7 @@ class TestAnswers(unittest.TestCase):
         a = ask("How fast did Microsoft's revenue grow in fiscal 2025?")
         # (281,724 - 245,122) / 245,122 = 14.93%
         self.assertIn("14.9%", a.text)
-        self.assertIn("$245.12 billion", a.text)
+        self.assertIn("$245.122 billion", a.text)
         self.assertEqual(len(a.evidence), 2)
 
     def test_margin_is_a_ratio_of_two_reported_values(self):
@@ -185,6 +185,32 @@ class TestRoundingDoesNotBreakArithmetic(unittest.TestCase):
         graded = SECGradingAdapter().grade(a.text, [EvidenceRef.from_evidence(e) for e in a.evidence], q)
         self.assertEqual(graded.violations(), [], a.text)
         self.assertEqual(graded.verdict, "SUPPORTED")
+
+
+class TestAmazonFcfRoundsConsistently(unittest.TestCase):
+    """139.51 - 131.82 = 7.69, not the exact 7.695 rounded to 7.70: show enough digits."""
+
+    def test_the_arithmetic_as_printed_reproduces(self):
+        data = {"NetCashProvidedByUsedInOperatingActivities": {"tag": "x", "units": {"USD": [
+                    _row("2025-12-31", 139_510_000_000, 2025, "0001018724-26-000004", "2026-02-06", "2025-01-01")]}},
+                "PaymentsToAcquirePropertyPlantAndEquipment": {"tag": "y", "units": {"USD": [
+                    _row("2025-12-31", 131_819_000_000, 2025, "0001018724-26-000004", "2026-02-06", "2025-01-01")]}}}
+        q = "What was Amazon's free cash flow in its latest fiscal year?"
+        a = answer_fact_question(q, cik="0001018724", ticker="AMZN", name="Amazon.com",
+                                 fetch_concept=lambda c, t: data.get(t))
+        graded = SECGradingAdapter().grade(a.text, [EvidenceRef.from_evidence(e) for e in a.evidence], q)
+        self.assertEqual(graded.verdict, "SUPPORTED", a.text)
+        self.assertIn("$7.691 billion", a.text)
+
+
+class TestResearchShare(unittest.TestCase):
+    def test_phrasings(self):
+        for q in ("What share of revenue did Alphabet spend on research and development in fiscal 2024?",
+                  "What was Alphabet's R&D as a percentage of revenue?",
+                  "What was Alphabet's R&D intensity in fiscal 2024?"):
+            with self.subTest(q=q):
+                ask_ = parse_fact_question(q)
+                self.assertEqual((ask_.op, ask_.metrics), ("ratio", ("rnd", "revenue")))
 
 
 class TestFiscalYearEnd(unittest.TestCase):

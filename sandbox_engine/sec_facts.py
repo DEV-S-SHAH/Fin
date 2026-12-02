@@ -115,7 +115,10 @@ _YEAR_END = re.compile(r"fiscal[- ]year[- ]?end|fiscal year (?:ends?|ending)|yea
                        r"(?:which|what) month[^.?]{0,40}fiscal year|when does[^.?]{0,40}fiscal year")
 _FCF = re.compile(r"free cash flow|\bfcf\b")
 _MARGIN = re.compile(r"(gross|operating|net|profit)\s+margin")
-_RND_INTENSITY = re.compile(r"(?:r ?& ?d|research (?:and|&) development)[^.?]{0,40}(?:percent|%|share|intensity|as a)")
+_RND_INTENSITY = re.compile(
+    r"(?:r ?& ?d|research (?:and|&) development)[^.?]{0,40}(?:percent|%|share|intensity|as a)|"
+    r"(?:share|percent\w*|portion|fraction) of (?:its |their |total )?(?:net )?(?:revenue|sales)[^.?]{0,60}"
+    r"(?:r ?& ?d|research (?:and|&) development)")
 _CURRENT_RATIO = re.compile(r"current ratio")
 _DEBT_TO_EQUITY = re.compile(r"debt[- ]to[- ]equity|liabilities[- ]to[- ]equity|leverage ratio")
 _GROWTH = re.compile(r"\bgrow(?:th|n|ing)?\b|\bgrew\b|increase[ds]?\b|decrease[ds]?\b|declin\w+|"
@@ -355,16 +358,17 @@ class FactsAnswer:
     ask: Optional[FactAsk] = None
 
 
-def _money(value: float, unit: str = "USD", per_share: bool = False) -> str:
+def _money(value: float, unit: str = "USD", per_share: bool = False, digits: int = 2) -> str:
     if per_share:
         return f"${value:,.2f}"
     sign = "-" if value < 0 else ""
     v = abs(value)
-    # Two decimals: the grader re-does the arithmetic from the figures as shown,
-    # and 91.3 − 37.3 = 54.0 does not reproduce a correctly rounded 54.1.
+    # The grader re-does arithmetic from the figures as shown, so a sentence that
+    # shows a subtraction prints three decimals (SEC reports in whole millions,
+    # which three decimals of a billion holds exactly): 139.510 − 131.819 = 7.691.
     for scale, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
         if v >= scale:
-            return f"{sign}${v / scale:,.2f} {word}"
+            return f"{sign}${v / scale:,.{digits}f} {word}"
     return f"{sign}${v:,.0f}"
 
 
@@ -481,7 +485,7 @@ def answer_fact_question(
         node_id = f"{ticker}:{metric.key}:{fact.end}"
         external = fact.form == YAHOO_FORM
         text = (f"{name} reported {metric.label} of {_exact(fact.value, metric.per_share)} "
-                f"({_money(fact.value, per_share=metric.per_share)}) for {_fy_label(fact)}"
+                f"({_money(fact.value, per_share=metric.per_share)}; {_money(fact.value, per_share=metric.per_share, digits=3)}) for {_fy_label(fact)}"
                 + (", according to Yahoo Finance (not an SEC filing)." if external else "."))
         source = Source(
             node_id=node_id, label=f"{ticker} 10-K fiscal {fact.fy}", form_type=fact.form,
@@ -514,13 +518,14 @@ def answer_fact_question(
     elif ask.op == "growth":
         change = (a[0].value - prior.value) / abs(prior.value) if prior.value else 0.0
         verb = "grew" if change >= 0 else "fell"
+        m3 = lambda v: _money(v, per_share=p0.per_share, digits=3)  # noqa: E731
         text = (f"{name}'s {p0.label} {verb} {_pct(abs(change))} in {_fy_label(a[0])}: "
-                f"({_money(a[0].value, per_share=p0.per_share)} − {_money(prior.value, per_share=p0.per_share)}) "
-                f"÷ {_money(prior.value, per_share=p0.per_share)} = {_pct(change)}{via} {cite(0, 1)}.")
+                f"({m3(a[0].value)} − {m3(prior.value)}) ÷ {m3(prior.value)} = {_pct(change)}{via} {cite(0, 1)}.")
     elif ask.op == "fcf":
         fcf = a[0].value - a[1].value
         text = (f"{name}'s free cash flow was {_money(fcf)} in {_fy_label(a[0])}: operating cash flow "
-                f"{_money(a[0].value)} − capital expenditures {_money(a[1].value)} = {_money(fcf)}{via} {cite(0, 1)}.")
+                f"{_money(a[0].value, digits=3)} − capital expenditures {_money(a[1].value, digits=3)} "
+                f"= {_money(fcf, digits=3)}{via} {cite(0, 1)}.")
     else:  # margin / ratio: first metric over second
         if not a[1].value:
             return gap(f"{name}'s {metrics[1].label} for fiscal {fy} is zero, so no ratio can be formed.")

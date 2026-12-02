@@ -326,7 +326,7 @@ def _ratio_match(text: str, expected: float) -> bool:
 _REFUSAL = re.compile(
     r"\b(?:gap|not (?:in|covered|state[sd]|reported|available|listed|a registrant|found)|no (?:filing|record|data|"
     r"registrant|figure)|cannot|can't|does not (?:state|cover|file|hold|have)|did not|has not (?:reported|filed)|"
-    r"unable|no sec|not an sec|outside|is not (?:in|part of))\b", re.I)
+    r"unable|no sec|not an sec|outside|is not (?:in|part of)|could not match|couldn't match)\b", re.I)
 
 
 def grade(case: Case, truth: dict[str, Any], res: dict[str, Any]) -> tuple[bool, str]:

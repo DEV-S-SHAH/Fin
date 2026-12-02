@@ -2716,7 +2716,8 @@ def _cold_start_response(ticker: str | None, question: str) -> dict[str, Any]:
 
 
 def _ambiguous_response(
-    question: str, candidates: "tuple[dict[str, Any], ...] | list[dict[str, Any]]" = ()
+    question: str, candidates: "tuple[dict[str, Any], ...] | list[dict[str, Any]]" = (),
+    unmatched: "str | None" = None,
 ) -> dict[str, Any]:
     """Ask for an entity instead of guessing one.
 
@@ -2734,6 +2735,11 @@ def _ambiguous_response(
         msg = f"Several companies match your question: {names}. Which one did you mean?"
     else:
         msg = "Please specify a valid company name or stock ticker (e.g. $JPM, $AAPL) to analyze."
+        if unmatched:
+            # Say which name could not be placed, so the reader knows the question
+            # was understood and that nothing was guessed in its place.
+            msg = (f"I could not match \u201c{unmatched}\u201d to a company in SEC's list of public "
+                   f"companies, and SEC's registrant lookup did not settle it, so no figure is given. {msg}")
     return {
         "candidates": candidates,
         "status": "ambiguous",
@@ -2815,7 +2821,13 @@ def _unresolved_response(question: str, routing: Any) -> dict[str, Any]:
             unregistered = None
         if unregistered is not None:
             return _unregistered_response(question, unregistered)
-    return _ambiguous_response(question, routing.candidates)
+    unmatched = None
+    if not routing.candidates:
+        from .router import _name_spans
+
+        spans = _name_spans(question)
+        unmatched = spans[0] if spans else None
+    return _ambiguous_response(question, routing.candidates, unmatched)
 
 
 # ── Sources ───────────────────────────────────────────────────────────────────
@@ -3535,7 +3547,8 @@ def _profile_response(question: str, ticker: str, timer: Any) -> dict[str, Any]:
     return payload
 
 
-def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[str, Any] | None":
+def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
+                              route: str = "COLD_START") -> "dict[str, Any] | None":
     """A figure question about an issuer outside the graph, answered from SEC XBRL.
 
     Cold start reads only a filing's Item 1, so "What were Amazon's total
@@ -3551,6 +3564,8 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
     from . import market_data
 
     kind = market_data.market_kind(question)
+    if route == "KNOWN" and kind:
+        return None   # an issuer in the graph keeps its own market-data handling
     if not routing.ticker or not (kind or sec_facts.is_fact_question(question)):
         return None
     record = get_default_resolver().index.lookup_ticker(routing.ticker)
@@ -3577,7 +3592,7 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
     graded = SECGradingAdapter().grade(answer.text, refs, question)
     used = sorted({t for t in citation_tags(answer.text) if t in answer.tag_map},
                   key=lambda x: int(x[1:]))
-    ingest = not answer.gap and answer.ask is not None
+    ingest = route == "COLD_START" and not answer.gap and answer.ask is not None
     if ingest:
         # An issuer the user asked about is worth keeping: ingest its history
         # in the background so the next question is answered from the graph.
@@ -3595,13 +3610,13 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
         "context_entities": len(answer.nodes),
         "context_edges": len(answer.edges),
         "flow": "\n".join([
-            "FLOW (cold start — SEC XBRL facts):",
+            f"FLOW ({'cold start' if route == 'COLD_START' else 'graph backed up by SEC'} — SEC XBRL facts):",
             f"  Question: {question}",
             f"  ├─ Issuer: {name} ({ticker}), CIK {record.cik}",
             f"  └─ Answer citing: {', '.join(f'[{t}]' for t in used) or 'none'}",
         ]),
         "graph": {"seeds": [ticker], "nodes": answer.nodes, "edges": answer.edges},
-        "route": "COLD_START",
+        "route": route,
         "ticker": ticker,
         "answered_by": "market-data" if kind else "sec-xbrl",
         "rag_backend": "market-data" if kind else "sec-xbrl",
@@ -4430,6 +4445,14 @@ def ask_rag(
     # grades STATED or DERIVED, so it can only add answers, never weaken one.
     # Anything it declines goes to the model path below, unchanged.
     mode = answer_mode()
+    known_ask = (sec_facts.parse_fact_question(question)
+                 if routing.route == EntityRoute.KNOWN and routing.ticker and mode != "llm" else None)
+    if known_ask is not None and known_ask.fy is None and known_ask.op != "year_end":
+        # "Latest fiscal year": the graph only knows the filings it ingested, and
+        # SEC may hold a newer 10-K. SEC's own figure is never older than the graph's.
+        fresh = _facts_cold_start_payload(question, routing, timer, route="KNOWN")
+        if fresh is not None and not fresh["gap"]:
+            return fresh
     if mode != "llm" and routing.ticker:
         with timer.stage("traversal"):
             resolved = resolve_fact_answer(kg, question, routing.ticker)
@@ -4440,6 +4463,12 @@ def ask_rag(
                    *_evidence_lines(resolved.evidence_refs))
             detail("synthesis", "Composed deterministically from the cited facts")
             return _resolved_payload(resolved, question, routing.ticker, timer)
+        if known_ask is not None and known_ask.op != "year_end":
+            # The graph holds no such figure (an older year, a derived ratio):
+            # SEC's XBRL data for the same issuer does.
+            backup = _facts_cold_start_payload(question, routing, timer, route="KNOWN")
+            if backup is not None and not backup["gap"]:
+                return backup
         if mode == "resolver":
             detail("traversal", "Fact resolver: no exact reported figure answers this, so the "
                                 "most relevant filing evidence is quoted")
