@@ -157,10 +157,6 @@ class ServedOverHttpTests(unittest.TestCase):
                 self.assertEqual(status, 404)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestStudioScriptsAreServed(unittest.TestCase):
     """A studio module that imports a script the server will not serve takes
     the whole module graph down: the page loads and nothing on it works."""
@@ -173,3 +169,7 @@ class TestStudioScriptsAreServed(unittest.TestCase):
         self.assertTrue(imported)
         missing = sorted(name for name in imported if name not in ui_server._ASSETS)
         self.assertEqual(missing, [], f"served by no route: {missing}")
+
+
+if __name__ == "__main__":
+    unittest.main()

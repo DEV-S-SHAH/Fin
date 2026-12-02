@@ -625,12 +625,12 @@ class CompanyIndex:
         if len(norm) < _TYPO_MIN_LENGTH or " " in norm:
             return None
         limit = 1 if len(norm) < 7 else 2
-        near: dict[str, int] = {}
+        near: set[str] = set()
         for token in self._first_words():
             if token[0] != norm[0] or abs(len(token) - len(norm)) > 1:
                 continue
             if _typo_distance(norm, token) <= limit:
-                near[token] = 0
+                near.add(token)
         if len(near) != 1:
             return None
         (token,) = near

@@ -263,6 +263,15 @@ class TestLowercaseCuedNames(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self._ticker(text), ticker)
 
+    def test_palintir_is_palantir(self):
+        index = CompanyIndex.from_sec_payload({
+            "0": {"cik_str": 1321655, "ticker": "PLTR", "title": "Palantir Technologies Inc."},
+        })
+        for text in ("what does the palintir do", "what does palintir do", "tell me about palintir"):
+            with self.subTest(text=text):
+                res = index.find_in_text(text)
+                self.assertEqual((res.status, res.ticker), ("resolved", "PLTR"))
+
     def test_a_typo_needs_a_cue_and_a_close_match(self):
         for text in ("snowflaek is a word", "what does a lender do",
                      "what does the manager do", "what does a trustee do",
