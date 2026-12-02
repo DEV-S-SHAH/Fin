@@ -15,10 +15,12 @@ Usage::
 
 from __future__ import annotations
 
+import datetime
 import json
 import sys
 
 FINGERPRINT = "architecture-review-fingerprint:"
+CANDIDATES_HEADING = "## candidates"
 
 
 def text_messages(lines: list[str]) -> list[str]:
@@ -56,6 +58,25 @@ def trim_to_fingerprint(text: str) -> str:
     return text
 
 
+def normalize_report(text: str) -> str:
+    """Drop a spoken preamble and guarantee the report opens with its heading."""
+    lines = text.splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if line.strip().lower() == CANDIDATES_HEADING
+        ),
+        None,
+    )
+    if start is not None:
+        lines = lines[start:]
+    body = "\n".join(lines).strip()
+    if not body.startswith("# "):
+        body = f"# Architecture review — {datetime.date.today().isoformat()}\n\n{body}"
+    return body
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         sys.exit("usage: extract_report.py <opencode-jsonl>")
@@ -66,7 +87,7 @@ def main() -> int:
         sys.exit(f"cannot read {sys.argv[1]}: {exc}")
 
     candidates = [
-        trim_to_fingerprint(message)
+        normalize_report(trim_to_fingerprint(message))
         for message in text_messages(lines)
         if FINGERPRINT in message
     ]

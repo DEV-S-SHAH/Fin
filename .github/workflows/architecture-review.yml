@@ -137,13 +137,30 @@ jobs:
             exit 1
           fi
 
-          if [ "$(wc -l <"$REPORT")" -lt 20 ]; then
-            echo "::error::The report is too short to be a review."
-            cat "$REPORT"
-            exit 1
-          fi
+          # A line count is a poor proxy for "is this a review": a terse but
+          # valid report fails while a padded non-review passes. Check the
+          # shape the publisher and the reader depend on instead.
+          python3 - "$REPORT" <<'PY'
+          import re
+          import sys
 
-          wc -l "$REPORT"
+          text = open(sys.argv[1], encoding="utf-8").read()
+          problems = []
+          if not re.search(r"^#\s+Architecture review", text, re.M):
+              problems.append("missing '# Architecture review' heading")
+          candidates = re.findall(r"^(?:###\s+)?\d+\.\s+\S", text, re.M)
+          if len(candidates) < 3:
+              problems.append(f"expected at least 3 candidates, found {len(candidates)}")
+          if not re.search(r"^##\s+Top recommendation", text, re.M):
+              problems.append("missing '## Top recommendation'")
+          if "architecture-review-fingerprint:" not in text:
+              problems.append("missing fingerprint line")
+          if problems:
+              print("::error::" + "; ".join(problems))
+              print(text)
+              sys.exit(1)
+          print(f"report ok: {len(candidates)} candidates, {len(text.splitlines())} lines")
+          PY
 
       - name: Publish the findings
         env:
