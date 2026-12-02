@@ -45,16 +45,16 @@ class Chain:
 
 
 CHAINS: tuple[Chain, ...] = (
-    Chain("apple-business", "What does Apple do?", ("risk", "revenue")),
+    Chain("apple-business", "What does Apple do?", ("risk factors", "revenue")),
     Chain("microsoft-business", "What does Microsoft do?", ("competitor", "segment")),
-    Chain("nvidia-business", "What does NVIDIA do?", ("revenue", "risk")),
+    Chain("nvidia-business", "What does NVIDIA do?", ("revenue", "risk factors")),
     Chain("apple-sales", "What were Apple's net sales for fiscal year 2025?", ("operating income", "segment")),
-    Chain("microsoft-fiscal", "When does Microsoft's fiscal year end?", ("revenue", "risk")),
+    Chain("microsoft-fiscal", "When does Microsoft's fiscal year end?", ("revenue", "risk factors")),
     Chain("microsoft-cyber", "What cybersecurity risks does Microsoft describe?", ("competitor", "revenue")),
-    Chain("amazon-business", "What does Amazon do?", ("risk", "competitor")),
+    Chain("amazon-business", "What does Amazon do?", ("risk factors", "competitor")),
     Chain("nvidia-risk", "What are NVIDIA's main risk factors?", ("competitor", "revenue")),
-    Chain("apple-fx", "Is Apple exposed to foreign currency exchange rate risk?", ("risk", "segment")),
-    Chain("tesla-business", "What does Tesla do?", ("risk", "revenue")),
+    Chain("apple-fx", "Is Apple exposed to foreign currency exchange rate risk?", ("risk factors", "segment")),
+    Chain("tesla-business", "What does Tesla do?", ("risk factors", "revenue")),
 )
 
 
