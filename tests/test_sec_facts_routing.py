@@ -49,7 +49,7 @@ class TestColdStartFigure(unittest.TestCase):
             res = self._ask("What were Microsoft's total revenues in its latest fiscal year?")
         self.assertEqual(res["route"], "COLD_START")
         self.assertEqual(res["ticker"], "MSFT")
-        self.assertIn("$281.7 billion", res["text"])
+        self.assertIn("$281.72 billion", res["text"])
         self.assertEqual(res["verdict"], "SUPPORTED")
         self.assertFalse(res["gap"])
         self.assertEqual(res["used_tags"], ["E1"])
@@ -66,6 +66,17 @@ class TestColdStartFigure(unittest.TestCase):
         res = self._ask("What was Microsoft's revenue in fiscal 2031?")
         self.assertEqual(res["verdict"], "REFUSED")
         self.assertTrue(res["gap"])
+
+    def test_a_share_price_is_external_and_a_forecast_is_refused(self):
+        quote = {"price": 351.42, "currency": "USD", "time": 1796235977}
+        with patch("sandbox_engine.market_data.fetch_quote", lambda t: quote), \
+                patch.object(query_ui.background_queue, "enqueue_coldstart_sync",
+                             side_effect=AssertionError("a price must not trigger ingestion")):
+            price = query_ui.ask_rag(_kg(), "What is Tesla's stock price today?")
+            forecast = query_ui.ask_rag(_kg(), "What will Tesla's revenue be in fiscal 2027?")
+        self.assertEqual((price["route"], price["verdict"]), ("COLD_START", "QUALIFIED"))
+        self.assertIn("$351.42", price["text"])
+        self.assertEqual(forecast["verdict"], "REFUSED")
 
     def test_what_does_it_do_still_reads_the_filing(self):
         with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",

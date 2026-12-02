@@ -23,7 +23,22 @@ from sandbox_engine.config import FINGRAPH_DATA_DIR
 from sandbox_engine.query_ui import KnowledgeGraph, ask_rag, route_query, EntityRoute
 from sandbox_engine.stitch import COMPANY_SEED_ALIASES as COMPANY_ALIASES
 from unittest.mock import patch, MagicMock
-from benchmarks.queries_50 import CASES, cases_for_category
+from benchmarks.hard_50 import CASES as _HARD_CASES
+
+
+class _LoadCase:
+    """What the load test needs from a benchmark question."""
+
+    def __init__(self, case) -> None:
+        self.id = case.id
+        self.query = case.question
+        self.expected_ticker = case.ticker
+        self.expected_route = "KNOWN" if case.ticker in ("AAPL", "MSFT", "NVDA") else "COLD_START"
+
+
+#: Answerable questions about one named issuer; refusals and profiles are not load.
+CASES = [_LoadCase(c) for c in _HARD_CASES
+         if c.ticker and c.kind in ("value", "growth", "margin", "ratio", "fcf")]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Workload Classes

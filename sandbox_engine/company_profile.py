@@ -72,7 +72,7 @@ _PROFILE_FORM = re.compile(
 _FILING_ASK = re.compile(
     r"\d|[$%]|\b(?:revenue|sales|income|profit|margin|earnings|eps|ebitda|cash|debt|assets|"
     r"liabilit\w*|equity|expenses?|r&d|dividends?|growth|ratio|segments?|risks?|competitors?|"
-    r"p/e|multiple|valuation|compare|versus|vs)\b",
+    r"p/e|multiple|valuation|compare|versus|vs|price|prices|quote|market cap\w*|forecast|target)\b",
     re.I,
 )
 

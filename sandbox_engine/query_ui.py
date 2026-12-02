@@ -3548,7 +3548,10 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
     """
     from .company_resolver import get_default_resolver
 
-    if not routing.ticker or not sec_facts.is_fact_question(question):
+    from . import market_data
+
+    kind = market_data.market_kind(question)
+    if not routing.ticker or not (kind or sec_facts.is_fact_question(question)):
         return None
     record = get_default_resolver().index.lookup_ticker(routing.ticker)
     if record is None or not record.cik:
@@ -3558,9 +3561,15 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
 
     name = display_name(routing.entity_name or record.name)
     with timer.stage("fetching"):
-        answer = sec_facts.answer_fact_question(
-            question, cik=record.cik, ticker=ticker, name=name,
-            fetch_concept=sec_facts.fetch_concept, fetch_yahoo=sec_facts.fetch_yahoo_series)
+        if kind:
+            # Price, market cap, forecast: not in any filing. Yahoo's quote is
+            # EXTERNAL (QUALIFIED); the rest is refused with the reason.
+            answer = market_data.answer_market_question(
+                question, ticker, name, fetch_quote=market_data.fetch_quote)
+        else:
+            answer = sec_facts.answer_fact_question(
+                question, cik=record.cik, ticker=ticker, name=name,
+                fetch_concept=sec_facts.fetch_concept, fetch_yahoo=sec_facts.fetch_yahoo_series)
     if answer is None:
         return None
 
@@ -3568,7 +3577,8 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
     graded = SECGradingAdapter().grade(answer.text, refs, question)
     used = sorted({t for t in citation_tags(answer.text) if t in answer.tag_map},
                   key=lambda x: int(x[1:]))
-    if not answer.gap:
+    ingest = not answer.gap and answer.ask is not None
+    if ingest:
         # An issuer the user asked about is worth keeping: ingest its history
         # in the background so the next question is answered from the graph.
         background_queue.enqueue_coldstart_sync(ticker)
@@ -3593,8 +3603,8 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
         "graph": {"seeds": [ticker], "nodes": answer.nodes, "edges": answer.edges},
         "route": "COLD_START",
         "ticker": ticker,
-        "answered_by": "sec-xbrl",
-        "rag_backend": "sec-xbrl",
+        "answered_by": "market-data" if kind else "sec-xbrl",
+        "rag_backend": "market-data" if kind else "sec-xbrl",
         "rag_model": "deterministic",
         "gap": graded.gap or answer.gap,
         "verdict": REFUSED if answer.gap else graded.verdict,
@@ -3616,7 +3626,7 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
                                         edge_count=len(answer.edges)),
         "latency_ms": round(elapsed_ms, 2),
         "elapsed_sec": round(elapsed_ms / 1000.0, 3),
-        "background_task_scheduled": not answer.gap,
+        "background_task_scheduled": ingest,
     }
 
 

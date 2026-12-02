@@ -111,6 +111,8 @@ _METRIC_WORDS: tuple[tuple[str, re.Pattern], ...] = tuple(
     )
 )
 
+_YEAR_END = re.compile(r"fiscal[- ]year[- ]?end|fiscal year (?:ends?|ending)|year[- ]end date|"
+                       r"(?:which|what) month[^.?]{0,40}fiscal year|when does[^.?]{0,40}fiscal year")
 _FCF = re.compile(r"free cash flow|\bfcf\b")
 _MARGIN = re.compile(r"(gross|operating|net|profit)\s+margin")
 _RND_INTENSITY = re.compile(r"(?:r ?& ?d|research (?:and|&) development)[^.?]{0,40}(?:percent|%|share|intensity|as a)")
@@ -139,6 +141,8 @@ def parse_fact_question(question: str) -> Optional[FactAsk]:
     m = _FY.search(q)
     fy = next((int(g) for g in (m.groups() if m else ()) if g), None)
 
+    if _YEAR_END.search(q):
+        return FactAsk("year_end", (), None, "fiscal year end")
     if _FCF.search(q):
         return FactAsk("fcf", ("ocf", "capex"), fy, "free cash flow")
     mm = _MARGIN.search(q)
@@ -324,7 +328,16 @@ def _series_for(metric: Metric, cik: str,
     candidates = [c for c in candidates if c]
     if not candidates:
         return _yahoo_facts(metric, ticker, fetch_yahoo) if fetch_yahoo else []
-    return max(candidates, key=lambda c: (c[-1].end, len(c)))
+    # A filer can move a figure from one tag to another between years (Alphabet's
+    # revenue). The most recently reported tag leads, and any year it lacks is
+    # filled from the others, so a year is never "not reported" while some tag
+    # of the same metric carries it.
+    candidates.sort(key=lambda c: (c[-1].end, len(c)), reverse=True)
+    merged: dict[int, AnnualFact] = {}
+    for series in candidates:
+        for fact in series:
+            merged.setdefault(fact.fy, fact)
+    return [merged[fy] for fy in sorted(merged)]
 
 
 # ---------------------------------------------------------------------------
@@ -347,9 +360,11 @@ def _money(value: float, unit: str = "USD", per_share: bool = False) -> str:
         return f"${value:,.2f}"
     sign = "-" if value < 0 else ""
     v = abs(value)
+    # Two decimals: the grader re-does the arithmetic from the figures as shown,
+    # and 91.3 − 37.3 = 54.0 does not reproduce a correctly rounded 54.1.
     for scale, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
         if v >= scale:
-            return f"{sign}${v / scale:,.1f} {word}"
+            return f"{sign}${v / scale:,.2f} {word}"
     return f"{sign}${v:,.0f}"
 
 
@@ -365,6 +380,41 @@ def _fy_label(fact: AnnualFact) -> str:
     return f"fiscal {fact.fy} (year ended {fact.end})"
 
 
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
+           "September", "October", "November", "December")
+
+
+def _year_end_answer(ask: FactAsk, cik: str, ticker: str, name: str,
+                     fetch: Optional[Callable[[str], Optional[dict[str, Any]]]]) -> FactsAnswer:
+    """When the filer's fiscal year ends, as SEC's own record for it states."""
+    if fetch is None:
+        from .company_profile import fetch_sec_submissions as fetch
+    try:
+        sub = fetch(cik) or {}
+    except Exception as exc:
+        log.info("SEC submissions failed for %s: %s", cik, exc)
+        sub = {}
+    mmdd = str(sub.get("fiscalYearEnd") or "")
+    if not re.fullmatch(r"\d{4}", mmdd) or not 1 <= int(mmdd[:2]) <= 12:
+        return FactsAnswer(
+            text=(f"**GAP — SEC's record does not state this.**\n\nSEC's company record for {name} "
+                  f"(CIK {str(cik).zfill(10)}) gave no fiscal year end.\n\nWhere it would be: "
+                  f"data.sec.gov/submissions/CIK{str(cik).zfill(10)}.json, field fiscalYearEnd."),
+            gap=True, ask=ask)
+    month, day = _MONTHS[int(mmdd[:2]) - 1], int(mmdd[2:])
+    ev_text = (f"SEC's record for {name} lists its fiscal year end as {mmdd} "
+               f"({month} {day}).")
+    node_id = f"{ticker}:fiscal_year_end"
+    source = Source(node_id=node_id, label=f"{ticker} SEC company record", form_type="SEC EDGAR submissions",
+                    section="fiscalYearEnd", ticker=ticker, cik=str(cik).zfill(10))
+    evidence = [Evidence(tag="E1", text=ev_text, source=source, provenance=STATED, kind="Fiscal calendar")]
+    text = f"{name}'s fiscal year ends on {month} {day} [E1]."
+    return FactsAnswer(
+        text=text, evidence=evidence, ask=ask, tag_map={"E1": node_id},
+        nodes=[{"id": ticker, "name": name, "type": "Company", "description": ev_text}],
+        edges=[])
+
+
 def answer_fact_question(
     question: str,
     *,
@@ -373,6 +423,7 @@ def answer_fact_question(
     name: str,
     fetch_concept: Callable[[str, str], Optional[dict[str, Any]]] = fetch_concept,
     fetch_yahoo: Optional[Callable[[str, str], list[dict[str, Any]]]] = None,
+    fetch_submissions: Optional[Callable[[str], Optional[dict[str, Any]]]] = None,
 ) -> Optional[FactsAnswer]:
     """A cited answer for a figure question about *ticker*, or ``None``.
 
@@ -383,6 +434,8 @@ def answer_fact_question(
     ask = parse_fact_question(question)
     if ask is None:
         return None
+    if ask.op == "year_end":
+        return _year_end_answer(ask, cik, ticker, name, fetch_submissions)
     metrics = [METRICS[k] for k in ask.metrics]
     with ThreadPoolExecutor(max_workers=len(metrics)) as pool:
         series = list(pool.map(lambda m: _series_for(m, cik, fetch_concept, ticker, fetch_yahoo), metrics))
