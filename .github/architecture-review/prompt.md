@@ -7,7 +7,7 @@ Load the skill now — `@improve-codebase-architecture` — and follow its proce
 1. **No HTML, no browser.** Skip the skill's HTML report and its "open the file" step. Do not try to launch anything.
 2. **Do not write files.** The job is read-only. Your report is your final message; the workflow captures stdout and publishes it. Never edit, create, move or delete a repository file, and do not run git commands that write.
 3. **Scope.** Unless a focus is appended below, choose the hot spots yourself from `git log --oneline -50` (the checkout is shallow but carries 60 commits). If the history has no clear hot spot, widen the net.
-4. **Output.** Your final message must be the report itself: GitHub-flavoured Markdown, ready to paste into an issue body, under ~250 lines. GitHub renders Mermaid inside ```` ```mermaid ```` fences, so use Mermaid for the before/after diagrams and plain tables/lists for everything else.
+4. **Output.** Your final message must be the report itself: GitHub-flavoured Markdown, ready to paste into an issue body, under ~250 lines. GitHub renders Mermaid inside ```` ```mermaid ```` fences, so use Mermaid for the before/after diagrams and plain tables/lists for everything else. Do not restate the findings in a summary or sign-off afterwards — the report is the last thing you write, and it ends with the fingerprint comment.
 5. **Three to five candidates.** Depth over coverage — a shallow module you can name precisely beats a survey.
 
 ## Read before proposing

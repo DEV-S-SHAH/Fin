@@ -60,7 +60,7 @@ jobs:
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # Enough history for the skill's hot-spot pass over `git log`.
           fetch-depth: 60
@@ -95,6 +95,7 @@ jobs:
       - name: Run the review
         env:
           REPORT: ${{ runner.temp }}/architecture-review/report.md
+          RAW: ${{ runner.temp }}/architecture-review/opencode.jsonl
         run: |
           set -euo pipefail
           mkdir -p "$(dirname "$REPORT")"
@@ -105,14 +106,22 @@ jobs:
             prompt="$prompt"$'\n\n---\n\nFocus this run on: '"$ARCH_REVIEW_SCOPE"
           fi
 
-          # The agent prints the report as its final message; stdout is the report.
+          # Read every assistant message, not just the last one: a model that
+          # writes the report and then a summary would otherwise lose the report.
+          # The extractor keeps the last message carrying the fingerprint line.
           status=0
-          timeout 2100 opencode run --agent plan --auto \
-            --model "$ARCH_REVIEW_MODEL" "$prompt" >"$REPORT" 2>"$LOG" </dev/null \
+          timeout 2100 opencode run --agent plan --auto --format json \
+            --model "$ARCH_REVIEW_MODEL" "$prompt" >"$RAW" 2>"$LOG" </dev/null \
             || status=$?
           if [ "$status" -ne 0 ]; then
             echo "::error::The review run failed with exit $status."
             tail -40 "$LOG"
+            exit 1
+          fi
+
+          if ! python3 .github/scripts/extract_report.py "$RAW" >"$REPORT"; then
+            echo "::error::The review produced no report with a fingerprint line."
+            tail -c 4000 "$RAW"
             exit 1
           fi
 
