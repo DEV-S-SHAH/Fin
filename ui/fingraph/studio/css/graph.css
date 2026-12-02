@@ -671,6 +671,13 @@
   font-weight: 600;
   margin-bottom: 2px;
 }
+/* Display and Physics are for tuning the picture, so they fold away by default */
+.side-panel-fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.side-panel-fold > summary::-webkit-details-marker { display: none; }
+.side-panel-fold > summary::after { content: "+"; font-family: var(--font-mono); color: var(--text-muted); }
+.side-panel-fold[open] > summary::after { content: "\2212"; }
+.side-panel-fold[open] > summary { margin-bottom: var(--sp-1); }
+.side-panel-section-title { color: var(--text-muted); }
 .side-panel-checks {
   display: flex;
   flex-direction: column;
@@ -995,7 +1002,7 @@ text.g-node-label {
   background: rgba(20, 20, 22, 0.85);
   border-color: rgba(255, 60, 0, 0.6);
   color: var(--text);
-  box-shadow: 0 0 18px -4px rgba(255, 60, 0, 0.45);
+  box-shadow: none;
 }
 .graph-toolbar__btn[aria-pressed="true"] { color: var(--text); }
 .graph-filter-fab {
@@ -1011,7 +1018,7 @@ text.g-node-label {
   border-color: var(--primary);
   color: var(--text);
   background: rgba(20, 20, 22, 0.9);
-  box-shadow: 0 0 22px -4px rgba(255, 60, 0, 0.45);
+  box-shadow: none;
 }
 .graph-side-panel { border-color: var(--border); border-radius: 20px; }
 .side-panel-title { font-weight: 600; }

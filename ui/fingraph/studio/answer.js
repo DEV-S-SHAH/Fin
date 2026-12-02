@@ -76,7 +76,7 @@ const MIX_COLORS = {
   STATED: "var(--green)",
   DERIVED: "var(--accent)",
   INFERRED: "var(--amber)",
-  EXTERNAL: "var(--accent-2)",
+  EXTERNAL: "var(--violet)",
   GAP: "var(--red)",
 };
 
@@ -271,7 +271,7 @@ export class AnswerView {
     }
 
     if (res.gap) {
-      fragments.push(el("p", { class: "notice" }, [
+      fragments.push(el("p", { class: "notice notice--bad" }, [
         el("span", { html: ICON_INFO }),
         el("span", { text: "The corpus does not support an answer to this question, so the text above is a rendered gap rather than an answer. The Provenance tab shows the rules applied to what the model wrote before the replacement." }),
       ]));
@@ -303,7 +303,7 @@ export class AnswerView {
           class: "srccard", href: card.url, target: "_blank", rel: "noopener noreferrer",
           title: `Open ${card.title} on ${card.host}`,
         }, body)
-        : el("div", { class: "srccard srccard--static" }, body));
+        : el("div", { class: "srccard srccard--static", title: card.title }, body));
     }
     const section = el("section", { class: "srcfoot", "aria-label": "Sources" }, [
       el("h4", { class: "srcfoot__title", text: cards.length === 1 ? "Source" : `Sources (${cards.length})` }),

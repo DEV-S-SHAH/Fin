@@ -55,7 +55,7 @@
   color: var(--text-faint);
 }
 
-.history__empty { margin: 16px 8px; font-size: 13px; color: var(--text-faint); line-height: 1.5; }
+.history__empty { margin: 16px 8px; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
 
 .history__item {
   position: relative;
@@ -85,7 +85,7 @@
   cursor: pointer;
 }
 
-.history__foot { padding: 8px 14px 12px; font-size: 11px; color: var(--text-faint); border-top: 1px solid var(--border); }
+.history__foot { padding: 8px 14px 12px; font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border); }
 
 /* --- search, spaces and chat rows (left panel) ----------------------------- */
 
@@ -134,7 +134,7 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-faint);
   pointer-events: none;
 }
@@ -166,11 +166,11 @@
 
 .history__section { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 14px 4px 4px 8px; }
 
-.history__section .history__group { margin: 0; text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.08em; }
+.history__section .history__group { margin: 0; text-transform: uppercase; font-size: 11px; letter-spacing: 0.08em; }
 
 .history__group--results { margin-top: 10px; }
 
-.history__bucket { margin: 10px 10px 2px; font-size: 11px; color: var(--text-faint); }
+.history__bucket { margin: 10px 10px 2px; font-size: 11px; color: var(--text-muted); }
 
 .history__add {
   display: grid;
@@ -247,7 +247,7 @@
 
 .space__chats .history__open { padding-top: 6px; padding-bottom: 6px; font-size: 13px; }
 
-.space__hint { margin: 4px 8px 6px; font-size: 12px; color: var(--text-faint); line-height: 1.45; }
+.space__hint { margin: 4px 8px 6px; font-size: 12px; color: var(--text-muted); line-height: 1.45; }
 
 .space-edit {
   display: flex;
@@ -301,7 +301,7 @@
 
 .history__field {
   margin-right: 6px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -315,7 +315,7 @@
   color: var(--accent);
 }
 
-.history__space { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint); }
+.history__space { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
 
 .history__more {
   flex: 0 0 auto;
@@ -350,7 +350,7 @@
 
 .search-empty p { margin: 0; font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
 
-.search-empty .search-empty__sub { font-size: 12px; color: var(--text-faint); }
+.search-empty .search-empty__sub { font-size: 12px; color: var(--text-muted); }
 
 /* the "⋯" menu */
 
@@ -371,7 +371,7 @@
 
 .hmenu[hidden] { display: none; }
 
-.hmenu__label { margin: 4px 8px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
+.hmenu__label { margin: 4px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
 
 .hmenu__item {
   display: flex;
@@ -736,13 +736,13 @@
   color: var(--text-muted);
 }
 
-.history__bucket { font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--text-faint); margin-top: 12px; }
+.history__bucket { font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--text-muted); margin-top: 12px; }
 
 .history__empty,
-.space__hint { font-size: 12.5px; line-height: 1.45; color: var(--text-faint); }
+.space__hint { font-size: 12.5px; line-height: 1.45; color: var(--text-muted); }
 
 .history__foot,
-.history__bottom .history__foot { font-size: 11.5px; color: var(--text-faint); }
+.history__bottom .history__foot { font-size: 11.5px; color: var(--text-muted); }
 
 /* the ⋯ button overlays the row instead of reserving its width */
 .history__item > .history__more,

@@ -49,17 +49,17 @@ body { background: var(--bg); }
 
 .btn--primary {
   color: #F5F5F7;
-  background: linear-gradient(135deg, rgba(255, 60, 0, 0.28), rgba(255, 107, 53, 0.12));
+  background: var(--accent-soft);
   background-color: #080808;
   border-color: rgba(255, 60, 0, 0.5);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  box-shadow: none;
 }
 
 .btn--primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, rgba(255, 60, 0, 0.42), rgba(255, 107, 53, 0.22));
+  background: rgba(255, 60, 0, 0.18);
   background-color: #0D0D0E;
   border-color: rgba(255, 107, 53, 0.75);
-  box-shadow: 0 0 28px -6px rgba(255, 60, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  box-shadow: none;
 }
 
 .btn[aria-pressed="true"],
@@ -193,25 +193,22 @@ a.btn:hover { text-decoration: none; color: var(--text); }
   color: var(--text);
   background: rgba(13, 13, 14, 0.6);
   border-color: var(--border);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
 }
 
 .btn--ghost:hover:not(:disabled),
 .btn:hover:not(:disabled):not(.btn--primary) {
-  border-color: var(--primary);
+  border-color: var(--border-accent);
   background: rgba(20, 20, 22, 0.85);
-  box-shadow: 0 0 22px -4px rgba(255, 60, 0, 0.45), inset 0 0 0 1px rgba(255, 60, 0, 0.25);
+  box-shadow: none;
   color: var(--text);
 }
 
 .btn--primary {
-  box-shadow: 0 0 28px -4px rgba(255, 60, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: none;
 }
 
 .btn--primary:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 0 38px -4px rgba(255, 60, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  box-shadow: none;
 }
 
 .btn:active:not(:disabled) { transform: translateY(0); }
@@ -313,20 +310,26 @@ a.brand:hover .brand__name { color: var(--text); }
 /* citation chips: small red pills that read as footnotes, not buttons */
 
 .cite {
+  position: relative;
   padding: 0 6px;
-  margin: 0 1px;
+  margin: 0 3px;
   min-height: 1.35em;
   border-radius: 999px;
   border: 1px solid rgba(255, 60, 0, 0.45);
   background: rgba(255, 60, 0, 0.1);
   color: #FF6B35;
-  font-size: 0.7em;
+  font-size: 0.76em;
   line-height: 1.6;
   vertical-align: 0.15em;
 }
 
+/* a larger hit area than the chip draws, so a tap lands on the right citation */
+.cite::after { content: ""; position: absolute; inset: -7px -4px; }
+
 .cite:hover,
-.cite:focus-visible { background: var(--accent); border-color: var(--accent); color: #fff; outline: none; }
+.cite:focus-visible { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.cite:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 
 .topbar { background: var(--bg); border-bottom: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
 

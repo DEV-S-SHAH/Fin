@@ -190,7 +190,7 @@
 
 .btn__kbd {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-faint);
   background: var(--surface-3);
   border-radius: var(--r-xs);
@@ -396,7 +396,7 @@
   background: var(--surface-2);
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
 }
 
@@ -490,7 +490,7 @@
 
 .search__loading { position: absolute; right: 30px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--primary); animation: spin 1s linear infinite; }
 
-.search__kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 10px; color: var(--text-faint); background: rgba(255, 255, 255, 0.05); padding: 1px 4px; border-radius: var(--r-xs); border: 1px solid var(--border); font-family: inherit; font-weight: 500; pointer-events: none; }
+.search__kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--text-faint); background: rgba(255, 255, 255, 0.05); padding: 1px 4px; border-radius: var(--r-xs); border: 1px solid var(--border); font-family: inherit; font-weight: 500; pointer-events: none; }
 
 mark.hit {
   background: var(--primary-soft);
@@ -607,7 +607,6 @@ mark.hit {
   transition: all var(--dur-fast) var(--ease);
 }
 
-.cite:hover { background: var(--primary); color: var(--on-accent); }
 
 /* streaming caret + spinner, only present while a question is in flight */
 
@@ -748,7 +747,7 @@ mark.hit {
 
 .palette__item svg { width: 15px; height: 15px; flex: 0 0 auto; }
 
-.palette__group { margin-left: auto; font-size: var(--text-xs); color: var(--text-faint); }
+.palette__group { margin-left: auto; font-size: var(--text-xs); color: var(--text-muted); }
 
 .palette__foot {
   display: flex;

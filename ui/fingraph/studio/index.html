@@ -132,7 +132,7 @@
             <svg class="composer__icon-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>
           </button>
         </form>
-        <p class="chat__foot"><span id="model-chip-inline">…</span> · answers are checked against SEC filings</p>
+        <p class="chat__foot"><span id="model-chip-inline">…</span> · every answer shows its verdict and sources</p>
       </div>
     </section>
     <div class="splitter splitter--right" id="split-right" role="separator" aria-orientation="vertical" aria-label="Resize the chat panel" tabindex="0"></div>
@@ -238,8 +238,8 @@
           </div>
 
           <!-- Display Settings -->
-          <div class="side-panel-section">
-            <div class="side-panel-section-title">Display</div>
+          <details class="side-panel-section side-panel-fold">
+            <summary class="side-panel-section-title">Display</summary>
             
             <div class="side-slider-row">
               <span>Node size</span>
@@ -264,11 +264,11 @@
               <input type="checkbox" id="side-arrows-toggle" checked>
               <span class="side-panel-label">Arrows</span>
             </label>
-          </div>
+          </details>
 
           <!-- Physics Controls -->
-          <div class="side-panel-section">
-            <div class="side-panel-section-title">Physics</div>
+          <details class="side-panel-section side-panel-fold">
+            <summary class="side-panel-section-title">Physics</summary>
 
             <div class="side-slider-row">
               <span>Repulsion</span>
@@ -295,7 +295,7 @@
             <input type="range" id="side-phys-collision" min="0.5" max="2.5" step="0.1" value="1.1">
 
             <button class="btn btn--ghost btn--sm" id="side-phys-reset-btn">Reset physics</button>
-          </div>
+          </details>
 
           <!-- Actions -->
           <div class="side-panel-section">
