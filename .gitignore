@@ -67,3 +67,8 @@ benchmarks/results/
 .claude/
 /prompt.md
 skills-lock.json
+
+# Local design tooling (not needed to run the app)
+.impeccable/
+/DESIGN.md
+/PRODUCT.md

@@ -1,6 +1,14 @@
-# FinGraph 
+# FinGraph
 
 **GraphRAG for SEC filings.** Turns 10-K, 10-Q, and 8-K filings into a queryable property graph. Ingestion is pure Python and deterministic (no API key, no network). The default question path is graph-only: a fact resolver answers from the graph in milliseconds without a model, and an LLM writes the prose only when you opt into it with `RAG_ANSWER_MODE`.
+
+## What it answers
+
+- **Figures from the graph** — point lookups, comparative periods and segment fan-out answered deterministically, with no model in the loop.
+- **Company profiles** — "what is Snowflake?" or "is Rivian listed?" answered from the SEC registry and a business summary, without parsing a 10-K.
+- **Any US filer** — a company outside the graph is fetched live; SEC XBRL supplies the stated figure and its accession, and arithmetic over two stated values is shown and tagged `DERIVED`.
+- **Market data** — price and market cap come from Yahoo Finance and are tagged `EXTERNAL` / `QUALIFIED`.
+- **Refusals** — a year the filer never reported, a private company or a metric the corpus lacks is a `GAP` / refusal, never a guess.
 
 ## Demo
 
@@ -46,6 +54,15 @@ re-applied on every visit.
 [PASS] B3 comparative-period separation
 [PASS] B4 segment fan-out from 'Net Sales'
 [PASS] B5 negative control: FY2019 absent
+```
+
+Those five run during `--reset`. The harder question suite runs against a live
+server and scores against SEC XBRL ground truth pinned in
+`benchmarks/hard_50_truth.json` — fiscal calendars, derived figures, live cold
+starts, refusals and anti-leak:
+
+```bash
+python -m benchmarks.hard_50 --base http://127.0.0.1:9100 --min-pass 0.9
 ```
 
 ## Architecture
@@ -148,10 +165,11 @@ Fin/
 │   └── orchestrator.py       # Scrape -> graph -> Q&A pipeline
 ├── graphrag/             # Domain-agnostic PDF GraphRAG package
 ├── ingestion/            # Generic multi-company ingestion pipeline
-├── benchmarks/           # Load-test, 50-query and answer-quality harnesses
+├── benchmarks/           # 5 ingest benchmarks + the hard-50 question harness
 ├── tools/                # Operator scripts (staging drain, SEC fetch/ingest)
 ├── tests/                # Test suite (fixtures under tests/fixtures/)
 ├── docs/                 # ADRs and agent workflow notes
+├── .github/              # Nightly architecture-review workflow and publisher
 ├── data/                 # Runtime data: built DB, staging, registry (gitignored)
 ├── requirements.txt
 ├── setup.py
@@ -165,6 +183,11 @@ Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the set
 the invariants a change must preserve (provenance, company isolation, idempotency,
 the 2.5 s fetch budget), the test matrix and the PR process. [`AGENTS.md`](AGENTS.md)
 is the engineering constitution and takes precedence over both.
+
+A read-only architecture review runs nightly
+([workflow](.github/workflows/architecture-review.yml)) and refreshes a single
+`architecture-review` issue with deepening candidates. Run it on demand with
+`gh workflow run architecture-review.yml -f scope=<area>`.
 
 ## License
 
