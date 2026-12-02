@@ -268,6 +268,38 @@ def _name_spans(query: str) -> list[str]:
     return sorted(dict.fromkeys(spans), key=len, reverse=True)
 
 
+def named_companies(
+    query: str, resolver: Optional[CompanyResolver] = None, limit: int = 4
+) -> list[Resolution]:
+    """Every distinct company a question names, most prominent first.
+
+    :meth:`CompanyIndex.find_in_text` returns the one best match. To count them,
+    each match is blanked out of the text and the search is run again, so
+    "Microsoft or Alphabet" yields two and "Microsoft's revenue" yields one.
+    Contested or unresolved matches are not counted: they never make an answer
+    about one issuer wrong, and ``route_query`` already asks about them.
+    """
+    res_resolver = _resolver(resolver)
+    found: list[Resolution] = []
+    seen: set[str] = set()
+    text = query
+    for _ in range(limit):
+        res = res_resolver.find_in_text(text)
+        if res.status != RESOLVED or not res.ticker:
+            break
+        key = (res.company.cik if res.company and res.company.cik else res.ticker)
+        if key in seen:
+            break
+        seen.add(key)
+        found.append(res)
+        matched = res.matched or res.ticker
+        blanked = re.sub(re.escape(matched), " ", text, count=1, flags=re.I)
+        if blanked == text:
+            break
+        text = blanked
+    return found
+
+
 def find_unregistered_company(
     query: str, resolver: Optional[CompanyResolver] = None
 ) -> Optional[Resolution]:

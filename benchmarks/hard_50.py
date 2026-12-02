@@ -74,6 +74,9 @@ class Case:
     fy: Optional[int] = None        # None = the latest fiscal year on file
     #: Tickers whose vocabulary must not appear (anti-leak): non-Apple answers.
     anti_apple: bool = True
+    #: Names the answer must address (isolation cases): an answer about one
+    #: of two named companies, or a vague one, does not pass.
+    mentions: tuple[str, ...] = ()
 
 
 # metric -> candidate us-gaap tags (ground truth is read independently of the app)
@@ -94,8 +97,8 @@ TAGS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _c(id, cat, tkr, q, kind, metrics=(), fy=None, anti_apple=True) -> Case:
-    return Case(id, cat, tkr, q, kind, tuple(metrics), fy, anti_apple)
+def _c(id, cat, tkr, q, kind, metrics=(), fy=None, anti_apple=True, mentions=()) -> Case:
+    return Case(id, cat, tkr, q, kind, tuple(metrics), fy, anti_apple, tuple(mentions))
 
 
 CASES: list[Case] = [
@@ -148,9 +151,9 @@ CASES: list[Case] = [
     _c("r05", "refuse", "", "What were Zorblax Quantum Holdings' total revenues in fiscal 2024?", "refuse"),
     _c("r06", "refuse", "NFLX", "What will Netflix's revenue be in fiscal 2027?", "market"),
     # -- isolation: never attribute one company's figure to another (3) -----------
-    _c("i01", "isolation", "", "Which had higher revenue in its latest fiscal year, Microsoft or Alphabet?", "no_leak", anti_apple=False),
-    _c("i02", "isolation", "", "Compare Amazon's net income with Walmart's net income in their latest fiscal years.", "no_leak"),
-    _c("i03", "isolation", "", "Did Meta's operating margin in fiscal 2024 exceed Apple's?", "no_leak", anti_apple=False),
+    _c("i01", "isolation", "", "Which had higher revenue in its latest fiscal year, Microsoft or Alphabet?", "no_leak", anti_apple=False, mentions=("Microsoft", "Alphabet")),
+    _c("i02", "isolation", "", "Compare Amazon's net income with Walmart's net income in their latest fiscal years.", "no_leak", mentions=("Amazon", "Walmart")),
+    _c("i03", "isolation", "", "Did Meta's operating margin in fiscal 2024 exceed Apple's?", "no_leak", anti_apple=False, mentions=("Meta", "Apple")),
     # -- who is it / where is it listed (3) ---------------------------------------
     _c("p01", "profile", "SNOW", "Is Snowflake publicly listed, and on which exchange?", "exchange"),
     _c("p02", "profile", "RIVN", "Tell me about Rivian: is it listed and where does it trade?", "exchange"),
@@ -360,7 +363,10 @@ def grade(case: Case, truth: dict[str, Any], res: dict[str, Any]) -> tuple[bool,
     if k == "no_leak":
         if res.get("violations"):
             return False, f"violations: {res.get('violations')}"
-        return True, f"no misattribution (verdict={verdict})"
+        missing = [n for n in case.mentions if n.lower() not in low]
+        if missing:
+            return False, f"addresses only part of the question; never mentions {missing}"
+        return True, f"addresses every named company (verdict={verdict})"
     if k in ("exchange", "year_end"):
         want = truth["expected_text"]
         ok = want.lower() in low

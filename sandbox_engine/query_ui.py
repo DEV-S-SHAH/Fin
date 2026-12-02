@@ -62,7 +62,7 @@ from .provenance import (
     EvidenceRef,
     SECGradingAdapter,
 )
-from .router import EntityRoute, find_unregistered_company, route_query
+from .router import EntityRoute, find_unregistered_company, named_companies, route_query
 from .http_limits import (
     BoundedThreadingHTTPServer,
     ConnectionCounter,
@@ -3547,6 +3547,55 @@ def _profile_response(question: str, ticker: str, timer: Any) -> dict[str, Any]:
     return payload
 
 
+def _multi_company_response(question: str, names: "list[Any]", timer: Any) -> dict[str, Any]:
+    """Refuse a question that names several companies, and say how to ask it.
+
+    Retrieval is scoped to one issuer so a figure can never be attributed to
+    the wrong one. A comparison used to be answered for whichever company the
+    router met first, silently dropping the other half of the question.
+    """
+    from .coldstart_synthesis import display_name
+
+    labels = [f"{display_name(r.company.name) if r.company else r.ticker} (${r.ticker})" for r in names]
+    joined = " and ".join(labels) if len(labels) == 2 else ", ".join(labels[:-1]) + f", and {labels[-1]}"
+    text = (
+        f"**GAP — this question spans several companies.**\n\nIt names {joined}. FinGraph answers about "
+        "one company at a time, so that a figure is never attributed to the wrong issuer. "
+        "Ask about each company separately, for example: "
+        + " · ".join(f"_{q}_" for q in _per_company_questions(question, names))
+    )
+    raw = getattr(timer, "elapsed_ms", 0.0)
+    elapsed_ms = float(raw() if callable(raw) else raw)
+    return {
+        "question": question, "text": text, "answer": text, "reasoning": "", "grounded": False,
+        "status": "multi_company", "used_tags": [], "tag_map": {}, "context_entities": 0,
+        "context_edges": 0, "flow": "", "graph": None, "route": "AMBIGUOUS", "ticker": None,
+        "candidates": [{"ticker": r.ticker, "name": r.company.name if r.company else r.ticker}
+                       for r in names],
+        "gap": True, "verdict": REFUSED, "provenance_mix": {}, "provenance": [],
+        "invented_tags": [], "ungrounded_figures": [], "misattributed": [], "violations": [],
+        "evidence_refs": [], "sources": [], "stage_latencies_ms": timer.as_wire(),
+        "graph_metrics": _graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
+        "latency_ms": round(elapsed_ms, 2), "elapsed_sec": round(elapsed_ms / 1000.0, 3),
+        "background_task_scheduled": False,
+    }
+
+
+def _per_company_questions(question: str, names: "list[Any]") -> list[str]:
+    """One-company versions of *question*: the same words with the others' names removed."""
+    out = []
+    for keep in names:
+        q = question
+        for other in names:
+            if other is keep:
+                continue
+            q = re.sub(re.escape(other.matched or other.ticker), " ", q, count=1, flags=re.I)
+        q = re.sub(r"\b(?:or|and|versus|vs\.?|than|with)\b\s*(?=[?.]|$)", "", q, flags=re.I)
+        q = re.sub(r"\s+([?.,])", r"\1", " ".join(q.split())).strip(" ,")
+        out.append(q if q.endswith("?") else q + "?")
+    return out
+
+
 def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
                               route: str = "COLD_START") -> "dict[str, Any] | None":
     """A figure question about an issuer outside the graph, answered from SEC XBRL.
@@ -3584,7 +3633,10 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
         else:
             answer = sec_facts.answer_fact_question(
                 question, cik=record.cik, ticker=ticker, name=name,
-                fetch_concept=sec_facts.fetch_concept, fetch_yahoo=sec_facts.fetch_yahoo_series)
+                fetch_concept=sec_facts.fetch_concept,
+                # Yahoo is EXTERNAL: it may stand in for a company outside the
+                # graph, never displace a STATED answer for one inside it.
+                fetch_yahoo=sec_facts.fetch_yahoo_series if route == "COLD_START" else None)
     if answer is None:
         return None
 
@@ -4281,6 +4333,11 @@ def ask_rag(
     # EXTERNAL by code. Company questions never reach this branch.
     if intent is not None:
         return direct_response(kg, question, intent, timer)
+
+    if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START):
+        names = named_companies(question)
+        if len(names) >= 2:
+            return _multi_company_response(question, names, timer)
 
     if routing.route == EntityRoute.KNOWN:
         detail("routing",
@@ -7391,6 +7448,16 @@ class _Handler(BaseHTTPRequestHandler):
                         "stage_duration_ms": round(duration, 2),
                         "stage_complete": True,
                     })
+
+            names = named_companies(question)
+            if len(names) >= 2:
+                multi = _multi_company_response(question, names, timer)
+                self._send_words(str(multi["answer"]))
+                self._send_sse("done", {
+                    "status": "complete", **multi,
+                    "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
+                })
+                return
 
             # A reported figure is read from SEC's XBRL data, not from the 10-K's
             # narrative: no filing download, and the figure is cited.

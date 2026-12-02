@@ -58,6 +58,17 @@ class TestKnownIssuer(unittest.TestCase):
         self.assertIn("$245.12 billion", res["text"])
         self.assertEqual(res["route"], "KNOWN")
 
+    def test_yahoo_never_displaces_the_graph_for_an_issuer_in_it(self):
+        yahoo = MagicMock(side_effect=AssertionError("Yahoo must not be asked for a KNOWN issuer"))
+        with patch("sandbox_engine.sec_facts.fetch_concept", lambda c, t: None), \
+                patch("sandbox_engine.sec_facts.fetch_yahoo_series", yahoo), \
+                patch.object(query_ui, "resolve_fact_answer", return_value=None), \
+                patch.object(query_ui, "answer_mode", return_value="resolver"), \
+                patch.object(query_ui, "_resolver_declined_payload",
+                             return_value={"route": "KNOWN", "answer": "graph quotes"}):
+            res = query_ui.ask_rag(_known_kg(), "What were Microsoft's total revenues in its latest fiscal year?")
+        self.assertEqual(res["answer"], "graph quotes")
+
     def test_the_graph_still_answers_when_it_can(self):
         graded = MagicMock(gap=False, verdict="SUPPORTED", mix={}, verdicts=[], invented_tags=[],
                            ungrounded_figures=[], misattributed=[])

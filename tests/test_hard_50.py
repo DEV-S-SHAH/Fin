@@ -101,6 +101,9 @@ class TestIsolation(unittest.TestCase):
     def test_misattribution_fails_any_case(self):
         self.assertFalse(grade(case("no_leak"), {}, res("x", misattributed=["MSFT"]))[0])
         self.assertTrue(grade(case("no_leak"), {}, res("Microsoft was higher.", violations=[]))[0])
+        two = Case("t", "t", "", "q", "no_leak", mentions=("Microsoft", "Alphabet"))
+        self.assertFalse(grade(two, {}, res("Microsoft's revenue was $331 billion."))[0])   # half the question
+        self.assertTrue(grade(two, {}, res("This spans Microsoft and Alphabet; ask each.", verdict="REFUSED"))[0])
         self.assertFalse(grade(case("no_leak"), {}, res("x", violations=["ungrounded"]))[0])
 
 

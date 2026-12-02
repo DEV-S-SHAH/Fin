@@ -15,7 +15,7 @@ def _no_network(monkeypatch):
     def offline(*_args, **_kwargs):
         raise OSError("network disabled in tests")
 
-    monkeypatch.setattr("sandbox_engine.company_resolver._sec_get", offline, raising=False)
-    monkeypatch.setattr("sandbox_engine.company_profile._sec_get", offline, raising=False)
-    monkeypatch.setattr("sandbox_engine.company_profile._yahoo_get", offline, raising=False)
+    monkeypatch.setattr("sandbox_engine.company_resolver._sec_get", offline)
+    monkeypatch.setattr("sandbox_engine.company_profile._sec_get", offline)
+    monkeypatch.setattr("sandbox_engine.company_profile._yahoo_get", offline)
     yield

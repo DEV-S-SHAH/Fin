@@ -305,9 +305,10 @@ def _yahoo_facts(metric: Metric, ticker: str,
     except Exception as exc:
         log.info("Yahoo fallback failed: %s", exc)
         return []
-    sign = -1.0 if metric.key == "capex" else 1.0   # Yahoo reports capex as an outflow
+    # Yahoo reports capital expenditure as a negative outflow; every other
+    # metric keeps its sign.
     return [AnnualFact(f"Yahoo:{_YAHOO_TYPES.get(metric.key, metric.key)}", int(r["end"][:4]), r["end"],
-                       abs(r["value"]) if metric.key == "capex" else r["value"] * sign * sign,
+                       abs(r["value"]) if metric.key == "capex" else r["value"],
                        "USD", "", "", YAHOO_FORM) for r in rows]
 
 
@@ -488,7 +489,7 @@ def answer_fact_question(
                 f"({_money(fact.value, per_share=metric.per_share)}; {_money(fact.value, per_share=metric.per_share, digits=3)}) for {_fy_label(fact)}"
                 + (", according to Yahoo Finance (not an SEC filing)." if external else "."))
         source = Source(
-            node_id=node_id, label=f"{ticker} 10-K fiscal {fact.fy}", form_type=fact.form,
+            node_id=node_id, label=f"{ticker} {fact.form} fiscal {fact.fy}", form_type=fact.form,
             filing_date=fact.filed, accession=fact.accn, section=f"XBRL us-gaap:{fact.tag}",
             period_end=fact.end, fiscal_year=str(fact.fy), fiscal_period="FY",
             ticker=ticker, cik=str(cik).zfill(10),
