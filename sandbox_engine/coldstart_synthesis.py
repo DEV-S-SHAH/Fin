@@ -214,6 +214,10 @@ class ColdStartSynthesizer:
                 quote = re.sub(r"\s+", " ", str(ev.text or "")).strip()
                 parts.append(f"> “{quote}” [{ev.tag}]")
                 parts.append("")
+        if overview:
+            # Beside the filing's own words, a bare name with no filing behind
+            # it ("Risk: Competition", shown "untraced") tells a reader nothing.
+            others = [ev for ev in others if getattr(ev.source, "accession", "") or getattr(ev.source, "form_type", "")]
         lines: list[str] = []
         for ev in others[:8]:
             text = re.sub(r"\s+", " ", str(getattr(ev, "text", "") or "")).strip()

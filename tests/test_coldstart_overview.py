@@ -114,6 +114,77 @@ class BusinessOverviewTests(unittest.TestCase):
     def test_empty_text(self):
         self.assertEqual(business_overview("", "X"), ("", []))
 
+    def test_sub_headings_inside_item_1_do_not_end_the_section(self):
+        # Amazon's Item 1 puts what it sells under "Consumers", "Sellers", "Developers".
+        text = (
+            "General\n"
+            "We seek to be Earth's most customer-centric company. We are guided by four principles: customer "
+            "obsession rather than competitor focus, passion for invention, and long-term thinking. In each of "
+            "our segments, we serve our primary customer sets, consisting of consumers and sellers. "
+            "We have organized our operations into three segments: North America, International, and AWS.\n"
+            "Consumers\n"
+            "We serve consumers through our online and physical stores and focus on selection, price, and convenience.\n"
+            "Developers and Enterprises\n"
+            "We serve developers and enterprises through AWS, which offers a broad set of on-demand technology services.\n"
+            "Item 1A. Risk Factors\n"
+            "We face intense competition and our stock price is volatile."
+        )
+        _section, quotes = business_overview(text, "Amazon Com Inc")
+        joined = " ".join(quotes)
+        self.assertIn("online and physical stores", joined)
+        self.assertIn("on-demand technology services", joined)
+        self.assertNotIn("intense competition", joined)
+
+    def test_what_is_sold_outranks_guiding_principles(self):
+        # An Amazon-style Item 1: the culture sentences come first, what the
+        # company sells comes after. Document order must not decide the answer.
+        text = (
+            "General\n"
+            "Embracing our unique culture, we strive to be Earth's most customer-centric company. "
+            "We are guided by four principles: customer obsession rather than competitor focus, passion "
+            "for invention, commitment to operational excellence, and long-term thinking. "
+            "In each of our segments, we serve our primary customer sets, consisting of consumers, sellers, "
+            "developers, enterprises, content creators, advertisers, and employees. "
+            "We have organized our operations into three segments: North America, International, and "
+            "Amazon Web Services. "
+            "We serve consumers through our online and physical stores and focus on selection, price, and convenience. "
+            "We offer programs that enable sellers to sell their products in our stores. "
+            "AWS offers a broad set of on-demand technology services, including compute, storage, and databases."
+        )
+        _section, quotes = business_overview(text, "Amazon Com Inc")
+        joined = " ".join(quotes)
+        self.assertNotIn("guided by four principles", joined)
+        self.assertIn("online and physical stores", joined)
+        self.assertIn("on-demand technology services", joined)
+        self.assertIn("three segments", joined)
+
+
+class NoModelAnswerTests(unittest.TestCase):
+    """The no-model answer lists only lines a reader can trace to a filing."""
+
+    @staticmethod
+    def _ref(tag, text, kind, traced):
+        from sandbox_engine.provenance import Evidence, EvidenceRef, Source, STATED
+        src = Source(node_id=f"n{tag}", label="AMZN 10-K" if traced else "",
+                     form_type="10-K" if traced else "", filing_date="2026-02-06" if traced else "",
+                     accession="0001-26-1" if traced else "", ticker="AMZN")
+        return EvidenceRef.from_evidence(Evidence(tag=tag, text=text, source=src, provenance=STATED, kind=kind))
+
+    def test_untraced_bare_names_are_not_listed_after_the_overview(self):
+        from sandbox_engine.coldstart_synthesis import ColdStartSynthesizer
+        refs = [
+            self._ref("E5", "We serve consumers through our online and physical stores.", "Business overview", True),
+            self._ref("E3", "Competition", "Risk", False),
+            self._ref("E2", "Securities and Exchange Commission", "RegulatoryBody", False),
+        ]
+        out = "".join(ColdStartSynthesizer().stream_synthesis(
+            {"target_ticker": "AMZN", "company_name": "Amazon Com Inc", "query": "What does Amazon do?",
+             "evidence_refs": refs}))
+        self.assertIn("online and physical stores", out)
+        self.assertNotIn("Competition", out)
+        self.assertNotIn("RegulatoryBody", out)
+        self.assertNotIn("Also extracted", out)
+
 
 class DisplayNameTests(unittest.TestCase):
     def test_sec_names_read_as_people_write_them(self):

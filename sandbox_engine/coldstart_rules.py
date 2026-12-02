@@ -223,12 +223,34 @@ _WHAT_IT_DOES = re.compile(
 )
 #: Weaker: about the business, but not a statement of what it does.
 _ABOUT_BUSINESS = re.compile(r"\bour (?:mission|products|platform|business|customers|services)\b", re.I)
+#: What the company sells, or how its operations are organised: the sentences a
+#: reader asking "what does it do" needs ahead of statements of culture.
+_OFFERING = re.compile(
+    r"\b(?:(?:three|two|four|five|six|\d+)\s+(?:reportable\s+|operating\s+)?segments|"
+    r"online and physical stores|"
+    r"(?:we|it)\s+(?:offer|sell|design|manufacture)s?|"
+    r"offers?\s+a\s+(?:broad|wide)|on-demand)\b",
+    re.I,
+)
+#: Values and slogans: true of any company, so they rank below what it does.
+_CULTURE = re.compile(r"\b(?:guided by|our principles|unique culture|we strive to be|core values)\b", re.I)
 #: Prospectus and filing boilerplate that is about the document, not the company.
 _BOILERPLATE = re.compile(
-    r"forward-looking|this summary|you should read|unless the context|refer to|"
+    r"forward-looking|is contained in|this summary|you should read|unless the context|refer to|"
     r"this (?:prospectus|report|annual report)|incorporated by reference|see (?:the )?section",
     re.I,
 )
+
+
+#: A heading that starts a different part of the filing, so the business description is over.
+_NEXT_SECTION = re.compile(
+    r"^(?:item\s*\d+[a-c]?\b|risk factors|properties|legal proceedings|unresolved staff comments|"
+    r"cybersecurity|mine safety|management.s discussion)",
+    re.I,
+)
+#: Longest business description read, in characters: sub-headings ("Consumers",
+#: "Sellers") are part of it, so only a new Item or this cap ends it.
+_MAX_SECTION_CHARS = 12000
 
 
 def _is_heading(line: str) -> bool:
@@ -237,7 +259,7 @@ def _is_heading(line: str) -> bool:
             and not re.search(r"[.!?,;:]$", line) or bool(_OVERVIEW_HEADING.match(line.strip())))
 
 
-def business_overview(text: str, company: str = "", max_sentences: int = 3,
+def business_overview(text: str, company: str = "", max_sentences: int = 5,
                       max_words: int = 60) -> tuple[str, list[str]]:
     """The sentences in which a filing says what the company does, verbatim.
 
@@ -262,15 +284,23 @@ def business_overview(text: str, company: str = "", max_sentences: int = 3,
     body: list[str] = []
     for line in lines[start:]:
         # The next heading ends the section, once it has some text.
-        if body and _is_heading(line) and len(" ".join(body)) > 400:
+        if body and _is_heading(line) and len(" ".join(body)) > 400 and (
+            _NEXT_SECTION.match(line) or len(" ".join(body)) > _MAX_SECTION_CHARS
+        ):
             break
         body.append(line)
     # Once each: a sentence repeated in the filing is still one statement.
-    sentences = list(dict.fromkeys(s for s in _sentences(" ".join(body)) if not _BOILERPLATE.search(s)))
+    # Sub-headings ("Consumers") are not sentences: left in, one runs into the next sentence.
+    prose = [ln for ln in body if not _is_heading(ln)]
+    sentences = list(dict.fromkeys(s for ln in prose for s in _sentences(ln) if not _BOILERPLATE.search(s)))
     name = re.split(r"[,(]", company or "")[0].strip()
     names = {n for n in (name, name.split(" ")[0] if name else "") if len(n) >= 3}
     def score(sentence: str) -> int:
         named = any(re.search(rf"\b{re.escape(n)}\b", sentence, re.I) for n in names)
+        if _CULTURE.search(sentence):
+            return 0
+        if _OFFERING.search(sentence):
+            return 3
         return 2 if (_WHAT_IT_DOES.search(sentence) or named) else (1 if _ABOUT_BUSINESS.search(sentence) else 0)
 
     ranked = sorted(range(len(sentences)), key=lambda i: (-score(sentences[i]), i))

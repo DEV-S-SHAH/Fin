@@ -139,6 +139,26 @@ class ExtractiveAnswerTests(unittest.TestCase):
         self.assertNotEqual(graded.verdict, REFUSED, (text, graded.violations(),
                                                      [(v.provenance, v.text) for v in graded.verdicts]))
 
+    def test_a_cold_start_issuers_own_name_is_not_a_topic_word(self) -> None:
+        # No Company line carries the issuer's name for a cold-start filer, so
+        # the caller names it: "amazon" and "com" must not be required hits.
+        competition = ("Our current and potential competitors include physical, e-commerce, and omnichannel "
+                       "retailers, publishers, and web search engines.")
+        refs = [ref("E9", competition, kind="Filing excerpt", accession="0001018724-26-000004")]
+        question = "Who are Amazon Com's main competitors?"
+        self.assertEqual(extractive_answer(question, refs), "")
+        text = extractive_answer(question, refs, issuer_names=("Amazon Com Inc", "AMZN"))
+        self.assertIn("competitors include", text)
+        self.assertIn("[E9]", text)
+
+    def test_document_boilerplate_is_not_quoted_as_an_answer(self) -> None:
+        # Matches "risk factors" by words alone, but is about the document.
+        boiler = ("See Item 1A of Part I - \u201cRisk Factors.\u201d As used herein, \u201cAmazon.com,\u201d "
+                  "\u201cwe,\u201d and similar terms include Amazon.com, Inc. unless the context indicates otherwise.")
+        refs = [ref("E10", boiler, kind="Filing excerpt", accession="0001018724-26-000004")]
+        self.assertEqual(extractive_answer("What are Amazon's main risk factors?", refs,
+                                           issuer_names=("Amazon Com Inc",)), "")
+
 
 if __name__ == "__main__":
     unittest.main()

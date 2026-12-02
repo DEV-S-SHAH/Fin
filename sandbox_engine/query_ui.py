@@ -3450,7 +3450,10 @@ def _coldstart_answer(
         # The overview answers "what does X do?", not "what was X's net
         # income?". Quote the fetched filing where it addresses the question,
         # or say plainly that the text read does not.
-        quoted = extractive_answer(question, refs)
+        quoted = extractive_answer(
+            question, refs,
+            issuer_names=(str(context.get("company_name") or ""), str(context.get("target_ticker") or "")),
+        )
         if quoted:
             graded = grader.grade(quoted, refs, question)
             if graded.verdict != REFUSED and not graded.gap:
@@ -4024,6 +4027,8 @@ _META_WORDS = frozenset({"discuss", "mention", "say", "says", "talk", "disclose"
                          "filing", "filed", "document", "state", "note", "address"})
 _PROSE_KINDS = ("DocumentChunk", "RiskFactor", "Filing excerpt", "Business overview")
 _QUOTE_CHARS = 300
+_DOCUMENT_BOILERPLATE = re.compile(
+    r"as used herein|unless the context|forward-looking statements|incorporated (?:herein )?by reference", re.I)
 _SOURCE_QUOTE_CHARS = 400
 _MAX_FIGURE_ROWS = 6
 _MAX_QUOTES = 3
@@ -4128,7 +4133,12 @@ def readable_evidence(ev: "EvidenceRef") -> str:
     return ev.text
 
 
-def extractive_answer(question: str, refs: "Sequence[EvidenceRef]", limit: int = _MAX_FIGURE_ROWS) -> str:
+def extractive_answer(
+    question: str,
+    refs: "Sequence[EvidenceRef]",
+    limit: int = _MAX_FIGURE_ROWS,
+    issuer_names: "Iterable[str]" = (),
+) -> str:
     """The graph-only answer: what the filings report about *question*.
 
     Reported figures as a table (line item, period in words, value as printed)
@@ -4155,8 +4165,11 @@ def extractive_answer(question: str, refs: "Sequence[EvidenceRef]", limit: int =
     # The issuer's own name and words about the asking ("discuss", "filings")
     # are not the topic: the filings say "we", so counting them made a
     # one-topic question ("Does Microsoft discuss competition?") unanswerable.
-    topic_words = _topic_terms(question, [re.split(r" — | \(", ev.text, maxsplit=1)[0]
-                                          for ev in refs if ev.kind == "Company"])
+    # *issuer_names* covers a cold-start filer, whose Company line holds only
+    # its ticker: the caller knows the name the question was asked with.
+    topic_words = _topic_terms(question, [*issuer_names,
+                                          *(re.split(r" — | \(", ev.text, maxsplit=1)[0]
+                                            for ev in refs if ev.kind == "Company")])
     needed = 2 if len(topic_words) >= 2 else 1
     if overview:
         # "What does NVIDIA do?": the subject's name is what marks a sentence
@@ -4185,6 +4198,8 @@ def extractive_answer(question: str, refs: "Sequence[EvidenceRef]", limit: int =
             for sentence in _split_sentences(_passage(ev)):
                 if concepts and not all(rx.search(sentence) for rx in concepts):
                     continue
+                if ev.kind in ("Filing excerpt", "Business overview") and _DOCUMENT_BOILERPLATE.search(sentence):
+                    continue  # about the document ("As used herein..."), not the company
                 words, _ = _terms(sentence)
                 hits = len(topic_words & words)
                 if overview:
