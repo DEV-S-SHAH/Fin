@@ -37,6 +37,30 @@ def snapshot() -> dict[str, float]:
     return state
 
 
+def _ports(args: list[str]) -> list[int]:
+    try:
+        raw = args[args.index("--port") + 1]
+        return [int(p) for p in raw.split(",")]
+    except (ValueError, IndexError):
+        return []
+
+
+def wait_for_ports(args: list[str], timeout: float = 45.0) -> None:
+    """Block until the listen ports can be bound again (the old socket closing)."""
+    import socket
+
+    deadline = time.time() + timeout
+    for port in _ports(args):
+        while time.time() < deadline:
+            with socket.socket() as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    sock.bind(("127.0.0.1", port))
+                    break
+                except OSError:
+                    time.sleep(0.5)
+
+
 def start(args: list[str]) -> subprocess.Popen:
     cmd = [sys.executable, "-m", "ui.fingraph", *args]
     print(f"[dev] starting: {' '.join(cmd)}", flush=True)
@@ -70,6 +94,7 @@ def main() -> None:
                       f"{' (+%d more)' % (len(changed) - 1) if len(changed) > 1 else ''}; restarting", flush=True)
                 seen = now
                 stop(proc)
+                wait_for_ports(args)
                 proc = start(args)
             elif proc.poll() is not None:
                 # Usually the old socket was still closing ("port already in
