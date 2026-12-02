@@ -10,7 +10,9 @@ Sources, all inside the SSRF allow-list (``data.sec.gov``, Yahoo Finance):
   security for it;
 * SEC submissions (``data.sec.gov/submissions/CIK##########.json``) -- exchange,
   SIC industry, fiscal year end, state of incorporation;
-* Yahoo Finance's ``assetProfile`` -- the business summary and headquarters.
+* Yahoo Finance search -- exchange, sector and industry. (Its richer
+  ``assetProfile`` needs a session crumb on hosts outside the allow-list, so
+  "what does it do" is answered from the filing itself, not from here.)
 
 Provenance is assigned here, by code: none of this is a figure read from the
 filed corpus, so every sentence is :data:`~sandbox_engine.provenance.EXTERNAL`
@@ -26,15 +28,16 @@ import json
 import logging
 import re
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
 from .company_resolver import (
     KIND_LISTED,
+    KIND_PRIVATE_UNLISTED,
     KIND_UNLISTED_FILER,
     CompanyRecord,
     _sec_get,
 )
-from .general_answer import DISCLOSURE as _GENERAL_DISCLOSURE  # noqa: F401  (same wording family)
 from .general_answer import _external_grade, _verdict_rows
 
 __all__ = [
@@ -49,10 +52,9 @@ log = logging.getLogger(__name__)
 
 PROFILE_ROUTE = "PROFILE"
 
-#: Each fetch is one short call; a profile must feel instant.
+#: Each fetch is one short call, and the two run side by side, so the worst case
+#: is one timeout, not two.
 PROFILE_FETCH_TIMEOUT = 2.5
-#: Longest business summary quoted, in characters (cut at a sentence).
-SUMMARY_LIMIT = 600
 
 _PROFILE_FORM = re.compile(
     r"^\s*(?:"
@@ -161,15 +163,6 @@ def _fiscal_year_end(mmdd: Any) -> str:
     return ""
 
 
-def _clip(text: str, limit: int = SUMMARY_LIMIT) -> str:
-    text = " ".join(str(text or "").split())
-    if len(text) <= limit:
-        return text
-    cut = text[:limit]
-    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
-    return (cut[: end + 1] if end > 120 else cut.rstrip() + "…")
-
-
 def _safe(fetch: Callable[[Any], Any], arg: Any) -> Optional[dict[str, Any]]:
     try:
         out = fetch(arg)
@@ -209,8 +202,12 @@ def build_profile_payload(
     ticker = record.ticker or ""
     listed = record.kind == KIND_LISTED and bool(ticker)
 
-    sec = _safe(fetch_sec, record.cik) if record.cik and record.kind != "private_unlisted" else None
-    web = _safe(fetch_summary, ticker) if listed else None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sec_job = (pool.submit(_safe, fetch_sec, record.cik)
+                   if record.cik and record.kind != KIND_PRIVATE_UNLISTED else None)
+        web_job = pool.submit(_safe, fetch_summary, ticker) if listed else None
+        sec = sec_job.result() if sec_job else None
+        web = web_job.result() if web_job else None
 
     claims: list[str] = []
     sources: list[dict[str, Any]] = []
@@ -239,7 +236,7 @@ def build_profile_payload(
             claims.append(f"It is incorporated in {state}.")
         sources.append({"kind": "sec", "label": "SEC EDGAR — company submissions (data.sec.gov)",
                         "detail": f"CIK {str(record.cik).zfill(10)}"})
-    elif record.kind != "private_unlisted":
+    elif record.kind != KIND_PRIVATE_UNLISTED:
         notes.append("SEC's own record for this company could not be retrieved right now.")
 
     if web:
@@ -248,8 +245,6 @@ def build_profile_payload(
             claims.append(f"Yahoo Finance files it under the {sector} sector, in {industry}.")
         elif sector or industry:
             claims.append(f"Yahoo Finance files it under {sector or industry}.")
-        if web.get("description"):
-            claims.append(_clip(web["description"]))
         sources.append({"kind": "web", "label": "Yahoo Finance — company profile", "detail": ticker})
     elif listed:
         notes.append("Web details (exchange, sector) could not be retrieved right now.")

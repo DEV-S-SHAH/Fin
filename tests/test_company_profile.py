@@ -29,11 +29,7 @@ SEC_SNOW = {
     "sic": "7372", "sicDescription": "Services-Prepackaged Software",
     "fiscalYearEnd": "0131", "stateOfIncorporation": "DE",
 }
-WEB_SNOW = {
-    "description": "Snowflake Inc. provides a cloud-based data platform. "
-                   "It serves customers across many industries.",
-    "city": "Bozeman", "country": "United States",
-}
+WEB_SNOW = {"exchange": "NYSE", "sector": "Technology", "industry": "Software\u2014Application"}
 
 
 def _never(*_a, **_k):
@@ -75,7 +71,8 @@ class TestListedCompanyProfile(unittest.TestCase):
         text = self.payload["text"]
         self.assertIn("Services-Prepackaged Software", text)
         self.assertIn("January 31", text)             # fiscalYearEnd 0131, from SEC
-        self.assertIn("cloud-based data platform", text)
+        self.assertIn("Technology", text)
+        self.assertIn("Software\u2014Application", text)
 
     def test_invites_a_financial_question(self):
         self.assertRegex(self.payload["text"], r"(?i)ask about .*financials|revenue")
@@ -153,7 +150,7 @@ class TestWhenTheWebIsUnavailable(unittest.TestCase):
         text = p["text"]
         self.assertIn("Snowflake Inc.", text)
         self.assertIn("SNOW", text)
-        self.assertNotIn("cloud-based", text)
+        self.assertNotIn("Technology", text)
         self.assertIn("could not be retrieved", text)   # says so, once
         self.assertEqual(p["verdict"], "QUALIFIED")
 
