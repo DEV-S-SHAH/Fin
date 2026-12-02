@@ -490,13 +490,16 @@ def find_concepts(text: str) -> tuple[list[Concept], str]:
 class Intent:
     """Why a question can be answered without graph analysis.
 
-    ``kind`` is ``greeting``, ``capabilities``, ``catalogue`` or ``concept``.
+    ``kind`` is ``greeting``, ``capabilities``, ``catalogue``, ``concept`` or
+    ``profile`` (who a company is -- see :mod:`company_profile`).
     """
 
     kind: str
     concepts: tuple[Concept, ...] = ()
     compare: bool = False
     reason: str = ""
+    #: Set only for ``profile``: the ticker the router resolved.
+    ticker: str = ""
 
 
 _GREETING = re.compile(

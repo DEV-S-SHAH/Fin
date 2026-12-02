@@ -207,6 +207,13 @@ class TestLowercaseCuedNames(unittest.TestCase):
             "what does snowflake do": "SNOW",
             "snowflake's revenue last year": "SNOW",
             "how does the firm rivian make trucks": "RIVN",
+            # typed in a hurry: "doea", and a profile request with no "does"
+            "what is this what doea snowflake do": "SNOW",
+            "tell me about snowflake": "SNOW",
+            "give me info on rivian": "RIVN",
+            "who is snowflake": "SNOW",
+            "is snowflake listed?": "SNOW",
+            "is rivian a publicly traded company": "RIVN",
         }
         for text, ticker in cases.items():
             with self.subTest(text=text):
@@ -216,7 +223,8 @@ class TestLowercaseCuedNames(unittest.TestCase):
         """The reason lowercase names were skipped still holds without a cue."""
         for text in ("tesla coils are interesting", "is meta analysis useful",
                      "what is the company revenue", "what does a cfo do",
-                     "which company has the best margin"):
+                     "which company has the best margin",
+                     "who is the cfo", "tell me about margins"):
             with self.subTest(text=text):
                 self.assertIsNone(self._ticker(text))
 

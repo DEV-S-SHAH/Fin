@@ -12,6 +12,7 @@ import {
   toRagState,
 } from "./api.js";
 import { ChatView } from "./chat.js";
+import { pickSampleQuestions } from "./samples.js";
 import { ChatHistory } from "./history.js";
 import { rememberKey } from "./keygate.js";
 import { GraphView } from "./graph.js";
@@ -971,25 +972,7 @@ class App {
   /* ── sample questions, built from the issuers actually in the graph ──── */
 
   sampleQuestions(companies) {
-    if (!companies.length) {
-      return [
-        "What was Apple's total net sales in fiscal 2026?",
-        "What did Apple report for gross profit, operating income and R&D in fiscal 2026?",
-        "How does Apple's revenue break down across its product and geographic segments?",
-        "What was Microsoft's revenue growth in the latest period?",
-      ];
-    }
-    const out = [];
-    for (const company of companies.slice(0, 3)) {
-      const name = shortCompany(company.name);
-      const latest = company.latest || {};
-      const year = latest.fiscal_year ? `fiscal ${latest.fiscal_year}` : "the latest period";
-      out.push(`What was ${name}'s total net sales in ${year}?`);
-      out.push(`What did ${name} report for gross profit, operating income and R&D in ${year}?`);
-      out.push(`How does ${name}'s revenue break down across its product and geographic segments?`);
-      out.push(`What are ${name}'s total assets and total liabilities in ${year}?`);
-    }
-    return out.slice(0, 8);
+    return pickSampleQuestions(companies);
   }
 
   #renderSamples(questions) {
@@ -1150,6 +1133,8 @@ class App {
     $("new-chat").addEventListener("click", () => {
       this.history.startNew();
       this.#resetChat();
+      // A new chat gets a fresh draw, not the same four questions again.
+      this.#renderSamples(this.sampleQuestions(state.companies || []));
       $("qa-input").focus();
     });
     /* Three buttons drive the sidebar: its own close button, the logo rail it

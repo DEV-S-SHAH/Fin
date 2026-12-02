@@ -269,8 +269,20 @@ def _is_capitalized(token: str) -> bool:
 _CUE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9&\-]*")
 #: "what does (the) X do", with X one word; also make / sell / offer.
 _DOES_DO_RE = re.compile(
-    r"\b(?:does|did)\s+(?:the\s+)?(?:[a-z]+\s+)?(?P<name>[a-z][a-z0-9&\-]{2,})\s+"
+    r"\b(?:do(?:es|ea|se|s)|did)\s+(?:the\s+)?(?:[a-z]+\s+)?(?P<name>[a-z][a-z0-9&\-]{2,})\s+"
     r"(?:do|make|sell|offer|build|own)\b"
+)
+#: "tell me about X", "info on X", "who is X": a profile request names its subject
+#: right after the cue. ("doea" above is the same hurry: a typo must not turn a
+#: company question into "which company?".)
+_PROFILE_CUE_RE = re.compile(
+    r"\b(?:tell\s+me\s+about|(?:some\s+|basic\s+)?(?:info|information|details)\s+(?:on|about)|"
+    r"who\s+(?:is|are))\s+(?:the\s+)?(?:company\s+|firm\s+)?(?P<name>[a-z][a-z0-9&\-]{2,})\b"
+)
+#: "is X listed / public / traded": the tail says X is a company.
+_IS_LISTED_RE = re.compile(
+    r"\bis\s+(?:the\s+)?(?P<name>[a-z][a-z0-9&\-]{2,})\s+(?:a\s+)?"
+    r"(?:listed|public|publicly|traded)\b"
 )
 _COMPANY_WORDS = frozenset({"company", "firm", "issuer", "corporation", "corp", "startup",
                             "business", "stock", "shares", "ticker"})
@@ -565,7 +577,9 @@ class CompanyIndex:
             before = [w for w, _, _ in words[max(0, i - 2):i] if w.lower() not in ("the", "a", "an")]
             after_company_word = bool(before) and _is_company_word(before[-1])
             does_do = bool(_DOES_DO_RE.search(text)) and _DOES_DO_RE.search(text).group("name") == word
-            if not (possessive or after_company_word or does_do):
+            profile = any(m.group("name") == word
+                          for r in (_PROFILE_CUE_RE, _IS_LISTED_RE) for m in r.finditer(text))
+            if not (possessive or after_company_word or does_do or profile):
                 continue
             norm = normalize_name(word)
             records = self._exact.get(norm) or self._prefix.get(norm) or []

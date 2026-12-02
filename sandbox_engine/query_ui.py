@@ -84,6 +84,7 @@ from .general_answer import (
     classify_direct,
     classify_fallback,
 )
+from .company_profile import build_profile_payload, is_profile_question
 from .provenance import issuer_forms
 from .background import BackgroundIngestQueue
 from .shutdown import (
@@ -3503,11 +3504,40 @@ def route_intent(question: str, kg: Any) -> "tuple[Intent | None, Any]":
     routing = route_query(question, kg)
     if routing.route == EntityRoute.AMBIGUOUS and not routing.candidates:
         intent = classify_fallback(question)
+    elif (routing.route == EntityRoute.COLD_START and routing.ticker
+          and is_profile_question(question) and not _is_overview_question(question)):
+        # "What is X?" / "Is X listed?" about a company the graph does not hold:
+        # SEC's registry and the web answer it now, instead of reading a 10-K.
+        # "What does X do?" stays with the filing overview, which quotes the
+        # business section; a company already in the graph answers from the graph.
+        intent = Intent("profile", ticker=routing.ticker,
+                        reason="who the company is, answered from SEC's registry and the web")
     return intent, routing
+
+
+def _profile_response(question: str, ticker: str, timer: Any) -> dict[str, Any]:
+    """The profile payload for *ticker*, with the stage telemetry the wire expects."""
+    from .company_resolver import CompanyRecord, get_default_resolver
+
+    record = get_default_resolver().index.lookup_ticker(ticker) or CompanyRecord(
+        cik=None, name=ticker, tickers=(ticker,))
+    with timer.stage("synthesis"):
+        payload = build_profile_payload(question, record)
+    raw = getattr(timer, "elapsed_ms", 0.0)
+    elapsed_ms = float(raw() if callable(raw) else raw)
+    payload.update(
+        stage_latencies_ms=timer.as_wire(),
+        graph_metrics=_graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
+        latency_ms=round(elapsed_ms, 2),
+        elapsed_sec=round(elapsed_ms / 1000.0, 3),
+    )
+    return payload
 
 
 def direct_response(kg: Any, question: str, intent: Intent, timer: Any) -> dict[str, Any]:
     """The full payload for a question answered without graph analysis."""
+    if intent.kind == "profile":
+        return _profile_response(question, intent.ticker, timer)
     with timer.stage("synthesis"):
         payload = build_direct_payload(
             question,
@@ -4270,6 +4300,11 @@ def ask_rag(
             # so. Falling through to graph QA answered nothing for an issuer
             # the graph does not hold, which is every cold start.
             failure = _coldstart_failure(question, ticker, exc, timer)
+            if is_profile_question(question):
+                # The filing would not load, but "who is this company" does not
+                # need it: answer from SEC's registry and the web. The failure
+                # above has already warmed the filing for the next ask.
+                return _profile_response(question, ticker, timer)
             if failure is not None:
                 log.warning("COLD_START for %s failed (%s: %s): %s",
                             ticker, type(exc).__name__, exc, failure["status"])
