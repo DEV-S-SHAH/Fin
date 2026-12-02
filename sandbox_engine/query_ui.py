@@ -84,6 +84,7 @@ from .general_answer import (
     classify_direct,
     classify_fallback,
 )
+from . import sec_facts
 from .company_profile import build_profile_payload, is_profile_question
 from .provenance import issuer_forms
 from .background import BackgroundIngestQueue
@@ -3534,6 +3535,91 @@ def _profile_response(question: str, ticker: str, timer: Any) -> dict[str, Any]:
     return payload
 
 
+def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[str, Any] | None":
+    """A figure question about an issuer outside the graph, answered from SEC XBRL.
+
+    Cold start reads only a filing's Item 1, so "What were Amazon's total
+    revenues?" used to end in a GAP. SEC publishes every tagged figure of every
+    10-K, so the figure is read there instead (:mod:`sec_facts`): ``STATED``
+    with the accession cited, arithmetic ``DERIVED``, and a year the filer has
+    not reported a ``GAP``. ``None`` means this is not a figure question (or
+    the issuer has no CIK), and the caller carries on to its filing route.
+    Shared by the JSON and streaming transports.
+    """
+    from .company_resolver import get_default_resolver
+
+    if not routing.ticker or not sec_facts.is_fact_question(question):
+        return None
+    record = get_default_resolver().index.lookup_ticker(routing.ticker)
+    if record is None or not record.cik:
+        return None
+    ticker = routing.ticker.upper()
+    from .coldstart_synthesis import display_name
+
+    name = display_name(routing.entity_name or record.name)
+    with timer.stage("fetching"):
+        answer = sec_facts.answer_fact_question(
+            question, cik=record.cik, ticker=ticker, name=name,
+            fetch_concept=sec_facts.fetch_concept)
+    if answer is None:
+        return None
+
+    refs = [EvidenceRef.from_evidence(e) for e in answer.evidence]
+    graded = SECGradingAdapter().grade(answer.text, refs, question)
+    used = sorted({t for t in citation_tags(answer.text) if t in answer.tag_map},
+                  key=lambda x: int(x[1:]))
+    if not answer.gap:
+        # An issuer the user asked about is worth keeping: ingest its history
+        # in the background so the next question is answered from the graph.
+        background_queue.enqueue_coldstart_sync(ticker)
+    raw = getattr(timer, "elapsed_ms", 0.0)
+    elapsed_ms = float(raw() if callable(raw) else raw)
+    return {
+        "question": question,
+        "text": answer.text,
+        "answer": answer.text,
+        "reasoning": "",
+        "grounded": bool(used) and not graded.gap,
+        "used_tags": used,
+        "tag_map": answer.tag_map,
+        "context_entities": len(answer.nodes),
+        "context_edges": len(answer.edges),
+        "flow": "\n".join([
+            "FLOW (cold start — SEC XBRL facts):",
+            f"  Question: {question}",
+            f"  ├─ Issuer: {name} ({ticker}), CIK {record.cik}",
+            f"  └─ Answer citing: {', '.join(f'[{t}]' for t in used) or 'none'}",
+        ]),
+        "graph": {"seeds": [ticker], "nodes": answer.nodes, "edges": answer.edges},
+        "route": "COLD_START",
+        "ticker": ticker,
+        "answered_by": "sec-xbrl",
+        "rag_backend": "sec-xbrl",
+        "rag_model": "deterministic",
+        "gap": graded.gap or answer.gap,
+        "verdict": REFUSED if answer.gap else graded.verdict,
+        "provenance_mix": graded.mix,
+        "provenance": [
+            {"text": v.text, "provenance": v.provenance, "cites": v.cites, "figures": v.figures,
+             "ungrounded": v.ungrounded, "unknown_cites": v.unknown_cites,
+             "misattributed": v.misattributed, "reason": v.reason}
+            for v in graded.verdicts
+        ],
+        "invented_tags": graded.invented_tags,
+        "ungrounded_figures": graded.ungrounded_figures,
+        "misattributed": graded.misattributed,
+        "violations": graded.violations(),
+        "evidence_refs": [r.block() for r in refs],
+        "sources": _sources_for(refs, used),
+        "stage_latencies_ms": timer.as_wire(),
+        "graph_metrics": _graph_metrics(max_hop_depth=2, node_count=len(answer.nodes),
+                                        edge_count=len(answer.edges)),
+        "latency_ms": round(elapsed_ms, 2),
+        "elapsed_sec": round(elapsed_ms / 1000.0, 3),
+        "background_task_scheduled": not answer.gap,
+    }
+
+
 def direct_response(kg: Any, question: str, intent: Intent, timer: Any) -> dict[str, Any]:
     """The full payload for a question answered without graph analysis."""
     if intent.kind == "profile":
@@ -4185,6 +4271,9 @@ def ask_rag(
         routing = routing._replace(form_type=form_type)
 
     if routing.route == EntityRoute.COLD_START:
+        facts = _facts_cold_start_payload(question, routing, timer)
+        if facts is not None:
+            return facts
         ticker = (routing.ticker or "").strip().upper()
         t0 = time.perf_counter()
         try:
@@ -7263,6 +7352,28 @@ class _Handler(BaseHTTPRequestHandler):
                         "stage_duration_ms": round(duration, 2),
                         "stage_complete": True,
                     })
+
+            # A reported figure is read from SEC's XBRL data, not from the 10-K's
+            # narrative: no filing download, and the figure is cited.
+            self._send_sse("status", {
+                "step": "fetching",
+                "message": f"Reading {ticker}'s reported figures from SEC XBRL...",
+            })
+            facts_payload = _facts_cold_start_payload(question, routing, timer)
+            if facts_payload is not None:
+                send_stage_complete("fetching")
+                self._send_words(str(facts_payload["answer"]))
+                self._send_sse("done", {
+                    "status": "complete",
+                    **facts_payload,
+                    "stage_latencies_ms": timer.as_wire(),
+                    "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
+                })
+                self._send_followups({
+                    "question": question, "answer": facts_payload["answer"], "route": "COLD_START",
+                    "ticker": ticker, "evidence_refs": facts_payload["evidence_refs"],
+                })
+                return
 
             try:
                 # Step 1: Fetch SEC 10-K filing
