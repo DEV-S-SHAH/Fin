@@ -84,6 +84,11 @@ class TestListedCompanyProfile(unittest.TestCase):
         self.assertFalse(self.payload["gap"])
         self.assertEqual(self.payload["used_tags"], [])
 
+    def test_the_company_is_drawn_in_the_graph_pane(self):
+        g = self.payload["graph"]
+        self.assertEqual(g["seeds"], ["SNOW"])
+        self.assertEqual([(n["id"], n["type"]) for n in g["nodes"]], [("SNOW", "Company")])
+
     def test_route_and_issuer(self):
         self.assertEqual(self.payload["route"], PROFILE_ROUTE)
         self.assertEqual(self.payload["ticker"], "SNOW")

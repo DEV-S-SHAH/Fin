@@ -148,5 +148,43 @@ class TestAnswers(unittest.TestCase):
                     self.assertIn(DERIVED, [v.provenance for v in graded.verdicts])
 
 
+class TestYahooFallback(unittest.TestCase):
+    """When SEC XBRL has no value for a concept, Yahoo Finance is the labelled fallback."""
+
+    @staticmethod
+    def _yahoo(ticker, key):
+        assert ticker == "BANK"
+        return {"revenue": [{"end": "2023-12-31", "value": 41_000_000_000.0},
+                            {"end": "2024-12-31", "value": 45_500_000_000.0}]}.get(key, [])
+
+    def _ask(self, q):
+        return answer_fact_question(q, cik="0000000001", ticker="BANK", name="Example Bank",
+                                    fetch_concept=lambda c, t: None, fetch_yahoo=self._yahoo)
+
+    def test_the_value_is_external_and_says_where_it_came_from(self):
+        a = self._ask("What was Example Bank's revenue in its latest fiscal year?")
+        self.assertIn("$45.5 billion", a.text)
+        self.assertIn("Yahoo Finance", a.text)
+        self.assertEqual([e.provenance for e in a.evidence], ["EXTERNAL"])
+        refs = [EvidenceRef.from_evidence(e) for e in a.evidence]
+        graded = SECGradingAdapter().grade(a.text, refs, "q")
+        self.assertEqual(graded.verdict, "QUALIFIED")
+
+    def test_sec_wins_when_it_has_the_value(self):
+        a = answer_fact_question("What was Microsoft's revenue in fiscal 2025?", cik="0000789019",
+                                 ticker="MSFT", name="Microsoft Corporation",
+                                 fetch_concept=fetch, fetch_yahoo=_boom)
+        self.assertEqual([e.provenance for e in a.evidence], [STATED])
+
+    def test_no_yahoo_fetcher_means_no_fallback(self):
+        a = answer_fact_question("What was Example Bank's revenue?", cik="0000000001", ticker="BANK",
+                                 name="Example Bank", fetch_concept=lambda c, t: None)
+        self.assertTrue(a.gap)
+
+
+def _boom(*_a):
+    raise AssertionError("Yahoo must not be asked when SEC has the value")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable, Optional
 
-from .provenance import STATED, Evidence, Source
+from .provenance import EXTERNAL, STATED, Evidence, Source
 
 __all__ = [
     "AnnualFact",
@@ -39,6 +39,7 @@ __all__ = [
     "annual_series",
     "answer_fact_question",
     "fetch_concept",
+    "fetch_yahoo_series",
     "is_fact_question",
     "parse_fact_question",
 ]
@@ -244,9 +245,73 @@ def fetch_concept(cik: str, tag: str) -> Optional[dict[str, Any]]:
     return data if isinstance(data, dict) else None
 
 
+YAHOO_FORM = "Yahoo Finance"
+
+#: Yahoo fundamentals-timeseries type for each metric (annual, no crumb needed).
+_YAHOO_TYPES = {
+    "revenue": "annualTotalRevenue", "net_income": "annualNetIncome",
+    "operating_income": "annualOperatingIncome", "gross_profit": "annualGrossProfit",
+    "assets": "annualTotalAssets", "liabilities": "annualTotalLiabilitiesNetMinorityInterest",
+    "equity": "annualStockholdersEquity", "cash": "annualCashAndCashEquivalents",
+    "ocf": "annualOperatingCashFlow", "capex": "annualCapitalExpenditure",
+    "rnd": "annualResearchAndDevelopment", "eps": "annualDilutedEPS",
+    "assets_current": "annualCurrentAssets", "liabilities_current": "annualCurrentLiabilities",
+    "long_term_debt": "annualLongTermDebt",
+}
+_YAHOO_URL = ("https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/"
+              "{ticker}?type={type}&period1=946684800&period2=4102444800")
+
+
+def fetch_yahoo_series(ticker: str, key: str) -> list[dict[str, Any]]:
+    """``[{"end": "YYYY-MM-DD", "value": float}]`` from Yahoo Finance, oldest first.
+
+    Yahoo is a free, unaudited aggregator, so anything read from it is
+    ``EXTERNAL``. Never raises; an unreachable Yahoo is an empty list.
+    """
+    import urllib.parse
+
+    from .company_profile import _yahoo_get
+
+    ytype = _YAHOO_TYPES.get(key)
+    if not ytype or not ticker:
+        return []
+    url = _YAHOO_URL.format(ticker=urllib.parse.quote(ticker), type=ytype)
+    try:
+        result = json.loads(_yahoo_get(url, FETCH_TIMEOUT))["timeseries"]["result"][0]
+        rows = result.get(ytype) or []
+    except Exception as exc:
+        log.info("Yahoo %s unavailable for %s: %s", ytype, ticker, exc)
+        return []
+    out = []
+    for r in rows:
+        try:
+            out.append({"end": str(r["asOfDate"]), "value": float(r["reportedValue"]["raw"])})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(out, key=lambda r: r["end"])
+
+
+def _yahoo_facts(metric: Metric, ticker: str,
+                 fetch: Callable[[str, str], list[dict[str, Any]]]) -> list[AnnualFact]:
+    try:
+        rows = fetch(ticker, metric.key) or []
+    except Exception as exc:
+        log.info("Yahoo fallback failed: %s", exc)
+        return []
+    sign = -1.0 if metric.key == "capex" else 1.0   # Yahoo reports capex as an outflow
+    return [AnnualFact(f"Yahoo:{_YAHOO_TYPES.get(metric.key, metric.key)}", int(r["end"][:4]), r["end"],
+                       abs(r["value"]) if metric.key == "capex" else r["value"] * sign * sign,
+                       "USD", "", "", YAHOO_FORM) for r in rows]
+
+
 def _series_for(metric: Metric, cik: str,
-                fetch: Callable[[str, str], Optional[dict[str, Any]]]) -> list[AnnualFact]:
-    """The best series among a metric's tags: the one reported most recently."""
+                fetch: Callable[[str, str], Optional[dict[str, Any]]],
+                ticker: str = "",
+                fetch_yahoo: Optional[Callable[[str, str], list[dict[str, Any]]]] = None) -> list[AnnualFact]:
+    """The best series among a metric's tags: the one reported most recently.
+
+    SEC first; Yahoo only when SEC has nothing for the concept at all.
+    """
     def one(tag: str) -> list[AnnualFact]:
         try:
             return annual_series(fetch(cik, tag))
@@ -258,7 +323,7 @@ def _series_for(metric: Metric, cik: str,
         candidates = list(pool.map(one, metric.tags))
     candidates = [c for c in candidates if c]
     if not candidates:
-        return []
+        return _yahoo_facts(metric, ticker, fetch_yahoo) if fetch_yahoo else []
     return max(candidates, key=lambda c: (c[-1].end, len(c)))
 
 
@@ -307,6 +372,7 @@ def answer_fact_question(
     ticker: str,
     name: str,
     fetch_concept: Callable[[str, str], Optional[dict[str, Any]]] = fetch_concept,
+    fetch_yahoo: Optional[Callable[[str, str], list[dict[str, Any]]]] = None,
 ) -> Optional[FactsAnswer]:
     """A cited answer for a figure question about *ticker*, or ``None``.
 
@@ -319,7 +385,7 @@ def answer_fact_question(
         return None
     metrics = [METRICS[k] for k in ask.metrics]
     with ThreadPoolExecutor(max_workers=len(metrics)) as pool:
-        series = list(pool.map(lambda m: _series_for(m, cik, fetch_concept), metrics))
+        series = list(pool.map(lambda m: _series_for(m, cik, fetch_concept, ticker, fetch_yahoo), metrics))
 
     def gap(reason: str) -> FactsAnswer:
         text = (f"**GAP — the SEC filings do not state this.**\n\n{reason}\n\n"
@@ -360,16 +426,19 @@ def answer_fact_question(
     for i, (fact, metric) in enumerate(zip(used, used_metrics), start=1):
         tag = f"E{i}"
         node_id = f"{ticker}:{metric.key}:{fact.end}"
+        external = fact.form == YAHOO_FORM
         text = (f"{name} reported {metric.label} of {_exact(fact.value, metric.per_share)} "
-                f"({_money(fact.value, per_share=metric.per_share)}) for {_fy_label(fact)}.")
+                f"({_money(fact.value, per_share=metric.per_share)}) for {_fy_label(fact)}"
+                + (", according to Yahoo Finance (not an SEC filing)." if external else "."))
         source = Source(
             node_id=node_id, label=f"{ticker} 10-K fiscal {fact.fy}", form_type=fact.form,
             filing_date=fact.filed, accession=fact.accn, section=f"XBRL us-gaap:{fact.tag}",
             period_end=fact.end, fiscal_year=str(fact.fy), fiscal_period="FY",
             ticker=ticker, cik=str(cik).zfill(10),
         )
-        evidence.append(Evidence(tag=tag, text=text, source=source, provenance=STATED,
-                                 kind="Reported metric"))
+        evidence.append(Evidence(tag=tag, text=text, source=source,
+                                 provenance=EXTERNAL if external else STATED,
+                                 kind="Yahoo Finance metric" if external else "Reported metric"))
         tag_map[tag] = node_id
         nodes.append({"id": node_id, "name": f"{metric.label.title()} FY{fact.fy}", "type": "Metric",
                       "description": text})
@@ -383,21 +452,22 @@ def answer_fact_question(
                       "description": ""})
 
     cite = lambda *idx: "".join(f"[E{i + 1}]" for i in idx)  # noqa: E731
+    via = " (third-party data from Yahoo Finance, not an SEC filing)" if any(f.form == YAHOO_FORM for f in used) else ""
     a = picked
     p0 = metrics[0]
     if ask.op == "value":
         text = (f"{name}'s {p0.label} was {_money(a[0].value, per_share=p0.per_share)} "
-                f"in {_fy_label(a[0])} {cite(0)}.")
+                f"in {_fy_label(a[0])}{via} {cite(0)}.")
     elif ask.op == "growth":
         change = (a[0].value - prior.value) / abs(prior.value) if prior.value else 0.0
         verb = "grew" if change >= 0 else "fell"
         text = (f"{name}'s {p0.label} {verb} {_pct(abs(change))} in {_fy_label(a[0])}: "
                 f"({_money(a[0].value, per_share=p0.per_share)} − {_money(prior.value, per_share=p0.per_share)}) "
-                f"÷ {_money(prior.value, per_share=p0.per_share)} = {_pct(change)} {cite(0, 1)}.")
+                f"÷ {_money(prior.value, per_share=p0.per_share)} = {_pct(change)}{via} {cite(0, 1)}.")
     elif ask.op == "fcf":
         fcf = a[0].value - a[1].value
         text = (f"{name}'s free cash flow was {_money(fcf)} in {_fy_label(a[0])}: operating cash flow "
-                f"{_money(a[0].value)} − capital expenditures {_money(a[1].value)} = {_money(fcf)} {cite(0, 1)}.")
+                f"{_money(a[0].value)} − capital expenditures {_money(a[1].value)} = {_money(fcf)}{via} {cite(0, 1)}.")
     else:  # margin / ratio: first metric over second
         if not a[1].value:
             return gap(f"{name}'s {metrics[1].label} for fiscal {fy} is zero, so no ratio can be formed.")
@@ -405,5 +475,5 @@ def answer_fact_question(
         shown = f"{ratio:.2f}x" if ask.label in ("current ratio", "total liabilities to equity") else _pct(ratio)
         text = (f"{name}'s {ask.label} was {shown} in {_fy_label(a[0])}: "
                 f"{p0.label} {_money(a[0].value)} ÷ {metrics[1].label} {_money(a[1].value)} = {shown} "
-                f"{cite(0, 1)}.")
+                f"{via} {cite(0, 1)}.")
     return FactsAnswer(text=text, evidence=evidence, nodes=nodes, edges=edges, tag_map=tag_map, ask=ask)

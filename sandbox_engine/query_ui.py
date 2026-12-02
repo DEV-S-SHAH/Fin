@@ -3560,7 +3560,7 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any) -> "dict[
     with timer.stage("fetching"):
         answer = sec_facts.answer_fact_question(
             question, cik=record.cik, ticker=ticker, name=name,
-            fetch_concept=sec_facts.fetch_concept)
+            fetch_concept=sec_facts.fetch_concept, fetch_yahoo=sec_facts.fetch_yahoo_series)
     if answer is None:
         return None
 
