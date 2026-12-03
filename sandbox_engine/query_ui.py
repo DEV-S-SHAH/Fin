@@ -63,6 +63,10 @@ from .provenance import (
     SECGradingAdapter,
 )
 from .router import EntityRoute, find_unregistered_company, named_companies, route_query
+from .filing_passages import passages_for, rank_passages
+from .passage_answer import quote_answer
+from .source_needs import source_need
+from .subject_scope import SCOPE_SAFE_INTENTS, normalise_scope, pinned_route
 from .http_limits import (
     BoundedThreadingHTTPServer,
     ConnectionCounter,
@@ -2692,7 +2696,10 @@ def _where_to_look(question: str) -> list[str]:
             "appear in an Item 2.02 results exhibit or an Item 7.01 Reg FD exhibit, "
             "not in the financial statements."
         )
-    if any(w in q for w in ("market share", "headcount", "employees", "competitor")):
+    need = source_need(question)
+    if need is not None and not out:
+        out.append(f"This needs {need.document}. {need.where}")
+    if any(w in q for w in ("market share", "headcount", "employees", "competitor")) and not need:
         out.append(
             "This is not an SEC-filed fact for this corpus. It would come from a "
             "non-filing source (an earnings-call transcript, a press report or an "
@@ -3265,6 +3272,7 @@ def _edgar_retry_payload(question: str, ticker: str, exc: BaseException,
 def _coldstart_evidence(
     kg: Any, ticker: str, entity_name: "str | None", subgraph: dict[str, Any],
     filing_text: str, meta: dict[str, Any],
+    question: str = "", filing_html: str = "",
 ) -> "tuple[list[EvidenceRef], dict[str, str], list[dict[str, Any]]]":
     """Evidence for a cold-start answer: the overlay's facts plus the filing's own words.
 
@@ -3274,6 +3282,10 @@ def _coldstart_evidence(
     (:func:`coldstart_rules.business_overview`) and cited as STATED, sourced to
     the exact filing that was fetched: form, accession, filing date. Shared by
     the JSON and streaming paths so both cite the same lines.
+
+    With *question* and the filing's HTML, the citable excerpts are the passages
+    of every Item that best answer the question (:mod:`filing_passages`), each
+    cited to its own Item; without them, the opening of Item 1 in order.
     """
     from .coldstart_rules import business_overview
     from .provenance import Evidence, Source, STATED
@@ -3294,8 +3306,16 @@ def _coldstart_evidence(
     ]
 
     section, quotes = business_overview(filing_text, entity_name or ticker)
-    excerpts = _filing_excerpts(filing_text)
-    if quotes or excerpts:
+    ranked: list[Any] = []
+    if question and filing_html:
+        try:
+            ranked = rank_passages(
+                passages_for(filing_html, str(meta.get("form") or "10-K"), str(meta.get("accession_number") or "")),
+                question, limit=COLDSTART_EXCERPTS, drop_terms=[entity_name or "", ticker])
+        except Exception:
+            log.debug("passage ranking failed for %s", ticker, exc_info=True)
+    excerpts = [] if ranked else _filing_excerpts(filing_text)
+    if quotes or excerpts or ranked:
         form = str(meta.get("form") or "")
         accession = str(meta.get("accession_number") or "")
         source = Source(
@@ -3323,6 +3343,13 @@ def _coldstart_evidence(
             tag_map[tag] = source.node_id
             overview.append(EvidenceRef.from_evidence(
                 Evidence(tag=tag, text=excerpt, source=source, provenance=STATED, kind="Filing excerpt")
+            ))
+        for passage in ranked:
+            tag = f"E{len(tag_map) + 1}"
+            tag_map[tag] = source.node_id
+            overview.append(EvidenceRef.from_evidence(
+                Evidence(tag=tag, text=passage.text, source=_replace(source, section=passage.section),
+                         provenance=STATED, kind="Filing excerpt")
             ))
         refs = overview + refs
     return refs, tag_map, edges
@@ -3525,11 +3552,14 @@ def _coldstart_answer(
             why = f"The grader refused {name}'s answer; quoting the filing instead"
     else:
         why = "No model available; quoting the filing's own words"
+    need = source_need(question)
     if not _is_overview_question(question):
         # The overview answers "what does X do?", not "what was X's net
         # income?". Quote the fetched filing where it addresses the question,
-        # or say plainly that the text read does not.
-        quoted = extractive_answer(
+        # or say plainly that the text read does not. A question whose answer
+        # is in another document (insider trades, a share price) is not
+        # answered by the nearest 10-K sentence.
+        quoted = "" if need is not None and need.exclusive else _passage_quotes(question, refs, context) or extractive_answer(
             question, refs,
             issuer_names=(str(context.get("company_name") or ""), str(context.get("target_ticker") or "")),
         )
@@ -3543,12 +3573,32 @@ def _coldstart_answer(
     return text, grader.grade(text, refs, question), why
 
 
+def _passage_quotes(question: str, refs: "list[EvidenceRef]", context: dict[str, Any]) -> str:
+    """Quotes from the question-ranked filing passages, in rank order; ``""`` if none speak to it."""
+    passages = [(r.tag, r.text, "|" in r.text and r.text.count("|") >= 3)
+                for r in refs if r.kind == "Filing excerpt"]
+    from .fact_resolver import named_concepts
+
+    return quote_answer(question, passages, required=named_concepts(question),
+                        issuer_names=(str(context.get("company_name") or ""), str(context.get("target_ticker") or "")))
+
+
 def _coldstart_gap(context: dict[str, Any], refs: "list[EvidenceRef]", question: str) -> str:
     """A cold-start GAP: which filing was read, and that it does not state the answer."""
     name = context.get("company_name") or context.get("target_ticker") or "The company"
     filing = next((r for r in refs if r.kind in ("Business overview", "Filing excerpt")), None)
     read = (f"its {filing.source_form_type} filed {filing.source_filing_date}"
             if filing and filing.source_form_type else "its latest narrative filing")
+    need = source_need(question)
+    if need is not None:
+        return (
+            "**GAP — this is not in the filing FinGraph read.**\n\n"
+            f"Question: *{question}*\n\n"
+            f"{name}'s {read.removeprefix('its ')} was read in full, and it does not answer this: "
+            f"the answer is in {need.document}, which FinGraph does not read for {name}. "
+            "Nothing is stated rather than guessed.\n\n"
+            f"**Where this would be found:** {need.where}"
+        )
     return (
         "**GAP — the fetched filing does not state this.**\n\n"
         f"Question: *{question}*\n\n"
@@ -3583,7 +3633,7 @@ def _evidence_lines(refs: "Sequence[EvidenceRef]", shown: int = 4) -> list[str]:
     return lines
 
 
-def route_intent(question: str, kg: Any) -> "tuple[Intent | None, Any]":
+def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None) -> "tuple[Intent | None, Any]":
     """Decide whether *question* needs graph analysis, then route it if it does.
 
     Returns ``(intent, routing)``. ``intent`` is set when the question is
@@ -3592,10 +3642,17 @@ def route_intent(question: str, kg: Any) -> "tuple[Intent | None, Any]":
     router's AMBIGUOUS result when it was made after (a concept question that
     named no company). Shared by both transports and the route probe, so the
     three can never disagree about which path a question takes.
+
+    ``scope_ticker`` is the issuer a session has selected (see
+    :mod:`subject_scope`): the question is about it whatever else it names, and
+    only a greeting or catalogue question is answered without it.
     """
     intent = classify_direct(question)
-    if intent is not None:
+    pinned = pinned_route(question, kg, scope_ticker)
+    if intent is not None and (pinned is None or intent.kind in SCOPE_SAFE_INTENTS):
         return intent, None
+    if pinned is not None:
+        return None, pinned
     routing = route_query(question, kg)
     if routing.route == EntityRoute.AMBIGUOUS and not routing.candidates:
         intent = classify_fallback(question)
@@ -3697,7 +3754,8 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
     kind = market_data.market_kind(question)
     if route == "KNOWN" and kind:
         return None   # an issuer in the graph keeps its own market-data handling
-    if not routing.ticker or not (kind or sec_facts.is_fact_question(question)):
+    if not routing.ticker or not (kind or sec_facts.is_fact_question(
+            question, names=(routing.entity_name or "", routing.ticker))):
         return None
     record = get_default_resolver().index.lookup_ticker(routing.ticker)
     if record is None or not record.cik:
@@ -3720,6 +3778,10 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
                 # graph, never displace a STATED answer for one inside it.
                 fetch_yahoo=sec_facts.fetch_yahoo_series if route == "COLD_START" else None)
     if answer is None:
+        return None
+    if answer.gap and not kind and route == "COLD_START" and answer.gap_kind == "no-concept":
+        # XBRL does not tag this figure; the filing's own text may still state it,
+        # so the narrative route gets its turn before the question is a GAP.
         return None
 
     refs = [EvidenceRef.from_evidence(e) for e in answer.evidence]
@@ -4398,6 +4460,7 @@ def ask_rag(
     form_type: str | None = None,
     request_id: str | None = None,
     on_detail: "Callable[[str, dict[str, Any]], None] | None" = None,
+    scope_ticker: str | None = None,
 ) -> dict[str, Any]:
     timer = StageTimer(on_enter=on_stage, on_exit=on_stage_exit, request_id=request_id)
 
@@ -4420,7 +4483,7 @@ def ask_rag(
             log.debug("progress for %s was not delivered", stage, exc_info=True)
 
     with timer.stage("routing"):
-        intent, routing = route_intent(question, kg)
+        intent, routing = route_intent(question, kg, scope_ticker)
 
     # A question that needs no graph analysis -- conversation, the catalogue, a
     # finance concept with no issuer in it -- is answered directly, tagged
@@ -4428,7 +4491,9 @@ def ask_rag(
     if intent is not None:
         return direct_response(kg, question, intent, timer)
 
-    if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START):
+    # A pinned subject is the one company this question is about; another name
+    # in it is context ("how does it compete with Google"), not a co-subject.
+    if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START) and not scope_ticker:
         names = named_companies(question)
         if len(names) >= 2:
             return _multi_company_response(question, names, timer)
@@ -4484,7 +4549,8 @@ def ask_rag(
             # Step 6: Build EvidenceRefs from retrieved subgraph nodes/edges
             with timer.stage("evidence"):
                 evidence_refs, tag_map, evidence_edges = _coldstart_evidence(
-                    kg, ticker, routing.entity_name, subgraph, cleaned_text, _meta
+                    kg, ticker, routing.entity_name, subgraph, cleaned_text, _meta,
+                    question=question, filing_html=raw_html,
                 )
                 evidence_block = serialise_evidence_refs(evidence_refs)
 
@@ -7209,6 +7275,7 @@ class _Handler(BaseHTTPRequestHandler):
         fiscal_year: int | None = None,
         fiscal_quarter: str | None = None,
         form_type: str | None = None,
+        scope_ticker: str | None = None,
     ) -> None:
         """Admit one stream against the stream ceiling, then run it.
 
@@ -7257,6 +7324,7 @@ class _Handler(BaseHTTPRequestHandler):
                 fiscal_quarter=fiscal_quarter,
                 form_type=form_type,
                 request_id=request_id,
+                scope_ticker=scope_ticker,
             )
         except _SseDeadlineExceeded as exc:
             # The stream was already open, so this is still an SSE frame: the
@@ -7298,6 +7366,7 @@ class _Handler(BaseHTTPRequestHandler):
         fiscal_quarter: str | None = None,
         form_type: str | None = None,
         request_id: str | None = None,
+        scope_ticker: str | None = None,
     ) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -7320,7 +7389,8 @@ class _Handler(BaseHTTPRequestHandler):
             # 1. Routing
             self._send_sse("status", {"step": "routing", "message": "Analyzing entity...", "request_id": request_id})
             with timer.stage("routing"):
-                intent, routing = route_intent(question, self.kg)
+                intent, routing = (route_intent(question, self.kg, scope_ticker) if scope_ticker
+                                   else route_intent(question, self.kg))
 
             if intent is not None:
                 # Answered directly: the same payload ask_rag returns, streamed
@@ -7447,6 +7517,7 @@ class _Handler(BaseHTTPRequestHandler):
                     form_type=form_type,
                     request_id=request_id,
                     on_detail=lambda stage, info: self._send_sse("detail", {"step": stage, **info}),
+                    scope_ticker=scope_ticker,
                 )
                 ans = str(result.get("answer") or "")
                 # The model's thinking, before its answer, so a client can show
@@ -7543,7 +7614,7 @@ class _Handler(BaseHTTPRequestHandler):
                         "stage_complete": True,
                     })
 
-            names = named_companies(question)
+            names = [] if scope_ticker else named_companies(question)
             if len(names) >= 2:
                 multi = _multi_company_response(question, names, timer)
                 self._send_words(str(multi["answer"]))
@@ -7632,7 +7703,8 @@ class _Handler(BaseHTTPRequestHandler):
                     subgraph_result = traverser.traverse_neighborhood(ticker, max_hops=2)
                 send_stage_complete("traversal")
                 cold_refs, cold_tags, _cold_edges = _coldstart_evidence(
-                    self.kg, ticker, routing.entity_name, subgraph_result, cleaned_text, _meta
+                    self.kg, ticker, routing.entity_name, subgraph_result, cleaned_text, _meta,
+                    question=question, filing_html=raw_html,
                 )
                 quoted = [r for r in cold_refs if r.kind == "Business overview"]
                 self._send_sse("detail", {"step": "traversal", "lines": [
@@ -7847,6 +7919,9 @@ class _Handler(BaseHTTPRequestHandler):
             form_type = str(form_type).strip().upper()
             if not form_type:
                 form_type = None
+        # The issuer a session has selected: the question is about it even when
+        # it names no company ("What is its operating margin?").
+        scope_ticker = normalise_scope(payload.get("scope_ticker"))
 
         accept_header = self.headers.get("Accept", "")
         qs = parse_qs(urlparse(self.path).query)
@@ -7863,12 +7938,14 @@ class _Handler(BaseHTTPRequestHandler):
                 fiscal_year=fiscal_year, 
                 fiscal_quarter=fiscal_quarter, 
                 form_type=form_type,
-                request_id=request_id
+                request_id=request_id,
+                scope_ticker=scope_ticker,
             )
             result["followups"] = followups_for(self.kg, result)
             return self._json(result)
 
-        self._handle_sse_ask(question, fiscal_year=fiscal_year, fiscal_quarter=fiscal_quarter, form_type=form_type)
+        self._handle_sse_ask(question, fiscal_year=fiscal_year, fiscal_quarter=fiscal_quarter, form_type=form_type,
+                             scope_ticker=scope_ticker)
 
 
 def _int_param(qs: dict, name: str, default: int, minimum: int | None = None, maximum: int | None = None) -> int:
