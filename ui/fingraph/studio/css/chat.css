@@ -2008,9 +2008,9 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 .msg__answer .prose blockquote {
   margin-left: 0;
   padding: 10px 14px;
-  border-left: 3px solid var(--accent);
-  border-radius: 0 10px 10px 0;
-  background: rgba(255, 60, 0, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
   color: var(--text-muted);
   font-style: normal;
 }
