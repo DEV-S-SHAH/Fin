@@ -109,3 +109,23 @@ def test_placeholder_or_missing_user_agent_gets_advice(value):
 
 def test_a_real_contact_gets_no_advice():
     assert user_agent_advice("FinGraph research analyst@example.org") is None
+
+
+def test_prewarm_waits_for_a_free_slot_instead_of_exceeding_the_cap(monkeypatch):
+    """Request-path warm-ups keep their cap: pre-warm is the one that waits."""
+    monkeypatch.setattr(query_ui, "PREWARM_SLOT_POLL_SECONDS", 0.01)
+    calls = _record(monkeypatch)
+    with query_ui._WARMING_LOCK:
+        for i in range(query_ui.MAX_CONCURRENT_WARMUPS):
+            query_ui._WARMING.add(f"BUSY{i}")
+    thread = query_ui.prewarm_filing_cache(["SNOW"])
+    thread.join(0.2)
+    assert thread.is_alive() and calls == []  # still waiting, cap respected
+    with query_ui._WARMING_LOCK:
+        query_ui._WARMING.discard("BUSY0")
+    thread.join(5)
+    assert [t for t, _ in calls] == ["SNOW"]
+
+
+def test_a_real_contact_at_domain_com_is_not_flagged():
+    assert user_agent_advice("FinGraph me@mydomain.com") is None

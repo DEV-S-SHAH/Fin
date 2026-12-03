@@ -3055,6 +3055,8 @@ WARMUP_MAX_DOCUMENT_BYTES = int(_setting("COLDSTART_WARMUP_MAX_BYTES", str(64 * 
 #: Warm-ups in flight at once, across all tickers: each is an EDGAR client
 #: and SEC asks automated clients to stay under ten requests a second.
 MAX_CONCURRENT_WARMUPS = 2
+#: How often start-up pre-warm re-checks for a free warm-up slot.
+PREWARM_SLOT_POLL_SECONDS = 0.5
 _TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 
 _WARMING: set[str] = set()
@@ -3153,10 +3155,20 @@ def prewarm_filing_cache(tickers: "Any") -> "threading.Thread | None":
 
     def run() -> None:
         for ticker in queue:
-            with _WARMING_LOCK:
-                if ticker in _WARMING:
-                    continue
-                _WARMING.add(ticker)
+            # Take a slot only when one is free, so the request path keeps its
+            # MAX_CONCURRENT_WARMUPS; nobody is waiting on this thread.
+            while True:
+                with _WARMING_LOCK:
+                    if ticker in _WARMING:
+                        held = None  # another warm-up already has this filing
+                        break
+                    if len(_WARMING) < MAX_CONCURRENT_WARMUPS:
+                        _WARMING.add(ticker)
+                        held = ticker
+                        break
+                time.sleep(PREWARM_SLOT_POLL_SECONDS)
+            if held is None:
+                continue
             try:
                 _warm_fetch(ticker)
                 log.info("filing cache pre-warmed for %s", ticker)

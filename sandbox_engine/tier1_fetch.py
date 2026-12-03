@@ -94,7 +94,7 @@ def user_agent_advice(user_agent: Optional[str]) -> Optional[str]:
     deployment that never set ``SEC_USER_AGENT`` is fetching as an anonymous bot.
     """
     value = (user_agent or "").strip()
-    if value and value != DEFAULT_SEC_USER_AGENT and "@domain.com" not in value:
+    if value and value != DEFAULT_SEC_USER_AGENT and "contact@domain.com" not in value:
         return None
     return (
         "SEC_USER_AGENT is not set to a real contact, so EDGAR sees a placeholder "
