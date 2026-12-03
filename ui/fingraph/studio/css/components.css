@@ -281,8 +281,6 @@
 
 .search--compact {
   background: var(--surface-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-2);
@@ -783,8 +781,6 @@ mark.hit {
   border: 1px solid var(--border);
   border-left: 3px solid var(--primary);
   background: var(--surface-1);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: var(--shadow-3);
   font-size: var(--text-sm);
   line-height: 1.5;
@@ -1009,8 +1005,6 @@ mark.hit {
   border: 1px solid var(--border);
   border-left: 3px solid var(--primary);
   background: var(--surface-1);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: var(--shadow-3);
   font-size: 14px;
   line-height: 1.5;

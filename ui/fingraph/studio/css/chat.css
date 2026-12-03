@@ -14,8 +14,6 @@
   padding: var(--sp-3) var(--sp-4);
   border-bottom: 1px solid var(--border);
   background: var(--surface-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 /* Expandable section below fixed header - grows to fit content, scrolls if needed.
@@ -52,8 +50,6 @@
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface-1);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 
@@ -791,8 +787,6 @@ a.srccard:focus-visible { border-color: var(--accent); }
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface-1);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   display: grid;
   gap: var(--sp-2);
 }
@@ -827,8 +821,6 @@ a.srccard:focus-visible { border-color: var(--accent); }
   padding: var(--sp-3) var(--sp-4);
   border-bottom: 1px solid var(--border);
   background: var(--surface-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .drawer__head h2 { font-size: var(--text-md); font-weight: 640; letter-spacing: -0.01em; }

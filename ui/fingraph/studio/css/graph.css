@@ -35,8 +35,6 @@
   margin-top: 6px;
   border-radius: var(--r-md);
   background: rgba(5, 5, 8, 0.85);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-2);
   overflow: hidden;
@@ -174,8 +172,6 @@
   background: var(--surface-glass);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-2);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 .graph-toolbar__btn {
   display: inline-flex;
@@ -219,8 +215,6 @@
   color: var(--text-muted);
   font-size: var(--text-xs);
   line-height: 1.5;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   z-index: 4;
 }
 .graph-hint[hidden] { display: none; }
@@ -230,8 +224,6 @@
   bottom: var(--sp-3);
   z-index: 4;
   background: var(--surface-glass);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--border);
   border-radius: var(--r-full);
   padding: var(--sp-1) var(--sp-3);
@@ -446,8 +438,6 @@
   width: min(340px, 90%);
   max-height: min(440px, 60%);
   background: rgba(8, 8, 8, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-3), 0 0 24px -4px rgba(255, 60, 0, 0.2);
@@ -576,8 +566,6 @@
   width: 295px;
   max-height: calc(100% - var(--sp-6));
   background: rgba(8, 8, 8, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-3), 0 0 24px -4px rgba(0, 0, 0, 0.7);
@@ -604,8 +592,6 @@
   padding: 6px 14px;
   border-radius: var(--r-full);
   background: rgba(14, 16, 22, 0.92);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-strong);
   color: var(--text);
   font-size: var(--text-xs);
@@ -800,7 +786,6 @@
   max-width: 320px;
   padding: var(--sp-6);
   background: var(--surface-glass);
-  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-2);
@@ -834,7 +819,6 @@
   flex-direction: column;
   gap: 6px;
   background: var(--surface-glass);
-  backdrop-filter: blur(10px);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   padding: var(--sp-2) var(--sp-3);
@@ -1090,8 +1074,6 @@ text.g-node-label {
 .graph-filter-fab {
   background: rgba(8, 8, 8, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 .graph-toolbar__btn:hover,
 .graph-filter-fab:hover { color: var(--accent); }
