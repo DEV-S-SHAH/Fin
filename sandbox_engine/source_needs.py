@@ -59,7 +59,7 @@ _NEEDS: tuple[tuple[re.Pattern, SourceNeed], ...] = tuple(
                     "Market share and industry size are measured by industry researchers, not filed with the SEC.",
                     True)),
         (r"\bp/?e\b|price[- ]to[- ]earnings|ev/ebitda|enterprise value|(?:earnings|free cash flow|fcf) yield|"
-         r"\bvaluation\b|\bworth\b|stock price|share price|market cap",
+         r"\bvaluation\b|\bbe worth\b|how much is[^.?]{0,30} worth|stock price|share price|market cap",
          SourceNeed("market-data", "market price data",
                     "Valuation multiples need today's share price, which no SEC filing carries; the filing "
                     "supplies the earnings, cash flow and share counts to divide it by.", True)),

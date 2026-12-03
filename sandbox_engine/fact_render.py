@@ -182,7 +182,9 @@ def render(ask: FactAsk, *, name: str, ticker: str, cik: str,
         if prior is None:
             raise Gap(f"{name}'s 10-Ks give no {m0.label} for fiscal {fy - 1}, "
                       f"so the change into fiscal {fy} cannot be computed.")
-        change = (a0.value - prior.value) / abs(prior.value) if prior.value else 0.0
+        if not prior.value:
+            raise Gap(f"{name}'s {m0.label} for fiscal {fy - 1} is zero, so a growth rate cannot be formed.")
+        change = (a0.value - prior.value) / abs(prior.value)
         m3 = lambda v: money(v, m0.per_share, 3)  # noqa: E731
         return led.finish(
             f"{name}'s {m0.label} {'grew' if change >= 0 else 'fell'} {pct(abs(change))} in {fy_label(a0)}: "

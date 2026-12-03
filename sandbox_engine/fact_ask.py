@@ -140,7 +140,7 @@ def parse_fact_question(question: str) -> Optional[FactAsk]:
         return FactAsk("table" if trend else "sum", ("assets_current", "liabilities_current"), fy,
                        "working capital (current assets less current liabilities)",
                        years=_years(q) if trend else 1, signs=(1, -1))
-    if _NET_CASH.search(q) and "net cash" in q or "net debt" in q:
+    if (_NET_CASH.search(q) and "net cash" in q) or "net debt" in q:
         return FactAsk("sum", ("cash", "securities_current", "debt_current", "long_term_debt"), fy,
                        "net cash (cash and marketable securities less debt)", signs=(1, 1, -1, -1))
     found = [k for k, _ in find_metrics(q)]

@@ -60,15 +60,27 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _SENT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z“\"(])")
 
 
+#: Item numbers mean different things per form; a 10-Q's Item 2 is MD&A, a 20-F's Item 5 the Operating Review.
+_FORM_TITLES: dict[str, dict[str, str]] = {
+    "10-K": ITEM_TITLES,
+    "10-Q": {"1": "Financial Statements", "2": "Management's Discussion and Analysis", "1A": "Risk Factors",
+             "3": "Quantitative and Qualitative Disclosures About Market Risk"},
+    "20-F": {"3": "Key Information", "4": "Information on the Company", "5": "Operating and Financial Review",
+             "8": "Financial Information"},
+}
+
+
 @dataclass(frozen=True)
 class Passage:
     item: str          # "1A"
     text: str
     table: bool = False
+    form: str = "10-K"
 
     @property
     def section(self) -> str:
-        return f"Item {self.item}. {ITEM_TITLES.get(self.item, '')}".rstrip(". ")
+        title = _FORM_TITLES.get(self.form, {}).get(self.item, "")
+        return f"Item {self.item}. {title}".rstrip(". ")
 
 
 def _cell_text(cell: str) -> str:
@@ -95,7 +107,7 @@ def _flatten_table(match: re.Match) -> str:
     return "".join(f"<p>\x01{r}</p>" for r in rows[:400]) if rows else " "
 
 
-def _passages_of(item: str, raw_slice: str) -> list[Passage]:
+def _passages_of(item: str, raw_slice: str, form: str = "10-K") -> list[Passage]:
     flat = _SCRIPT_STYLE_RE.sub(" ", raw_slice)
     flat = _TABLE_RE.sub(_flatten_table, flat)
     text = _clean_markup(flat)
@@ -111,19 +123,21 @@ def _passages_of(item: str, raw_slice: str) -> list[Passage]:
         cur = ""
         for sentence in _SENT_RE.split(joined):
             if cur and len(cur) + 1 + len(sentence) > _TARGET_CHARS:
-                out.append(Passage(item, cur))
+                out.append(Passage(item, cur, form=form))
                 cur = sentence
             else:
                 cur = f"{cur} {sentence}".strip()
         if cur:
-            out.append(Passage(item, cur))
+            out.append(Passage(item, cur, form=form))
 
     def flush_rows() -> None:
         for i in range(0, len(rows), _MAX_TABLE_ROWS):
             chunk = rows[i:i + _MAX_TABLE_ROWS]
             body = " ; ".join(chunk)
+            if len(body) > _MAX_CHARS * 2:   # cut between rows, never inside a figure
+                body = body[:_MAX_CHARS * 2].rsplit(" ; ", 1)[0]
             if len(body) > 40:
-                out.append(Passage(item, body[:_MAX_CHARS * 2], table=True))
+                out.append(Passage(item, body, table=True, form=form))
         rows.clear()
 
     for line in text.splitlines():
@@ -155,7 +169,7 @@ def read_passages(raw_html: str, form: str = "10-K") -> list[Passage]:
         # A contents-page entry resolves to a few hundred bytes; no real Item is that short.
         if len(piece) < 600:
             continue
-        out.extend(_passages_of(code, piece))
+        out.extend(_passages_of(code, piece, form))
     return out
 
 

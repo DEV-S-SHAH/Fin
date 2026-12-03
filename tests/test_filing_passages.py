@@ -74,3 +74,17 @@ def test_one_item_cannot_fill_the_whole_result():
     ps.append(Passage("3", "privacy regulators opened an investigation into advertising practices"))
     top = rank_passages(ps, "privacy regulation advertising", limit=6, per_item=3)
     assert sum(p.item == "1A" for p in top) == 3 and any(p.item == "3" for p in top)
+
+
+def test_a_long_table_is_cut_between_rows_not_inside_a_figure():
+    rows = "".join(f"<tr><td>Line item number {i}</td><td>${i * 1111:,}</td></tr>" for i in range(1, 14))
+    html = ("<html><body><p>Item 1. Business</p>" + _para("We make widgets.", 80)
+            + "<p>Item 8. Financial Statements and Supplementary Data</p>"
+            + f"<table>{rows * 3}</table>" + _para("Note.", 60) + "</body></html>")
+    for p in (x for x in read_passages(html, "10-K") if x.table):
+        assert not p.text.endswith(("$", ",")) and all("|" in r for r in p.text.split(" ; "))
+
+
+def test_item_titles_follow_the_form():
+    assert Passage("2", "x", form="10-Q").section == "Item 2. Management's Discussion and Analysis"
+    assert Passage("5", "x", form="20-F").section.startswith("Item 5. Operating")
