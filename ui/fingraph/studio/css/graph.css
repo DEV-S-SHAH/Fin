@@ -73,6 +73,7 @@
   color: var(--text);
   outline: none;
 }
+.side-entity-list .entity:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-ring); }
 .side-entity-list .entity[aria-selected="true"] {
   background: rgba(255, 60, 0, 0.18);
   color: var(--primary);

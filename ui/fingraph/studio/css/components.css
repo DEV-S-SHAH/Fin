@@ -724,7 +724,7 @@ mark.hit {
   font-size: var(--text-lg);
 }
 
-.palette__input:focus { outline: none; }
+.palette__input:focus { outline: none; border-bottom-color: var(--border-focus); }
 
 .palette__list { list-style: none; margin: 0; padding: var(--sp-2); max-height: 46vh; overflow-y: auto; }
 

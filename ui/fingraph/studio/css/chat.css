@@ -2054,7 +2054,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   transition: border-color 200ms var(--ease-out, ease), box-shadow 200ms var(--ease-out, ease);
 }
 
-.composer:focus-within { border-color: var(--border-strong); box-shadow: none; }
+.composer:focus-within { border-color: var(--border-focus); box-shadow: 0 0 0 2px var(--accent-ring); }
 
 .composer__input {
   flex: 1 1 auto;

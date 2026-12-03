@@ -198,3 +198,104 @@ if (document.readyState === "loading") {
 } else {
   boot();
 }
+
+/* ── Modal focus management ───────────────────────────────────────────────────
+ * Every [role="dialog"][aria-modal="true"] on the page (financial-summary
+ * drawer, command palette, execution details, run details, this key gate) gets
+ * the same three guarantees: Tab stays inside it, the page behind it is inert,
+ * and focus returns to whatever opened it. Each dialog still opens and closes
+ * itself by toggling `hidden`; this only watches for that. Presentation and
+ * accessibility only: no state, request or evidence is touched.
+ */
+(() => {
+  const DIALOG = '[role="dialog"][aria-modal="true"]';
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), '
+    + 'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  // Scrims must stay clickable (tap-to-close) and live regions must keep announcing.
+  const LEAVE_ALONE = '.scrim, [class*="overlay"], [aria-live], [role="status"], [role="alert"], script, style';
+
+  let active = null;      // { dialog, opener, marked }
+  let lastOutside = null; // last element focused while no dialog contained it
+
+  const visible = (el) => el.getClientRects().length > 0;
+  const isOpen = (el) => el.isConnected && !el.hidden && visible(el);
+  const focusables = (root) => [...root.querySelectorAll(FOCUSABLE)]
+    .filter((el) => !el.closest("[hidden]") && visible(el));
+
+  function inertOutside(dialog) {
+    const marked = [];
+    for (let node = dialog; node && node !== document.body; node = node.parentElement) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling === node || sibling.inert || sibling.matches(LEAVE_ALONE)) continue;
+        sibling.inert = true;
+        marked.push(sibling);
+      }
+    }
+    return marked;
+  }
+
+  function activate(dialog) {
+    active = { dialog, opener: lastOutside, marked: inertOutside(dialog) };
+    const place = () => {
+      if (active?.dialog !== dialog || dialog.contains(document.activeElement)) return;
+      const first = focusables(dialog)[0];
+      if (first) {
+        first.focus();
+      } else {
+        if (!dialog.hasAttribute("tabindex")) dialog.tabIndex = -1;
+        dialog.focus();
+      }
+    };
+    place();
+    // A dialog that fades or slides in is still visibility:hidden on the first
+    // frame, which refuses focus; try again once its transition has started.
+    if (!dialog.contains(document.activeElement)) {
+      requestAnimationFrame(() => requestAnimationFrame(place));
+    }
+  }
+
+  function deactivate() {
+    const { dialog, opener, marked } = active;
+    active = null;
+    for (const el of marked) el.inert = false;
+    const now = document.activeElement;
+    const lost = !now || now === document.body || dialog.contains(now);
+    if (lost && opener?.isConnected) opener.focus();
+  }
+
+  function sync() {
+    const open = [...document.querySelectorAll(DIALOG)].filter(isOpen);
+    const top = open[open.length - 1] || null;
+    if (active && active.dialog === top) return;
+    if (active) deactivate();
+    if (top) activate(top);
+  }
+
+  document.addEventListener("focusin", (event) => {
+    if (!event.target.closest?.(DIALOG)) lastOutside = event.target;
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab" || !active) return;
+    const items = focusables(active.dialog);
+    if (!items.length) { event.preventDefault(); return; }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const current = document.activeElement;
+    if (!active.dialog.contains(current)) {
+      event.preventDefault();
+      first.focus();
+    } else if (event.shiftKey && current === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && current === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }, true);
+
+  new MutationObserver(sync).observe(document.body, {
+    subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "aria-modal"],
+  });
+  sync();
+})();
