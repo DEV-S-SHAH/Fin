@@ -123,18 +123,6 @@ svg { display: block; }
 
 @keyframes thinking-pip { 50% { opacity: 0.35; } }
 
-@media (prefers-reduced-motion: reduce) {
-
-/* --- motion & contrast preferences ---------------------------------------- */
-  *,
-*::before,
-*::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  } }
-
 @keyframes stream-drift {
   from { background-position: 0 0; }
   to   { background-position: 0 560px; }
@@ -210,3 +198,57 @@ svg { display: block; }
 @keyframes pt-blink { to { opacity: 0.2; } }
 
 @keyframes answer-in { from { opacity: 0; } }
+
+/* --- reduced motion ---------------------------------------------------------
+   Reduce, do not remove. Movement goes: slides, scales, spins, drifting
+   backgrounds, flowing dashes, shimmer sweeps. What a change means stays:
+   colour, border, opacity and focus still ease over 120ms, entrances become
+   fades, and a spinner becomes a slow fade so "still working" is still visible.
+   Redeclared keyframes win because this block comes after every @keyframes
+   above; a component's own reduced-motion rule (chat, run details, landing)
+   still applies on top. */
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-property: color, background-color, border-color, outline-color, box-shadow, opacity, fill, stroke !important;
+    transition-duration: 120ms !important;
+    transition-delay: 0ms !important;
+  }
+
+  /* entrances: fade only */
+  @keyframes hmenu-in { from { opacity: 0; } }
+  @keyframes panel-in { from { opacity: 0; } }
+  @keyframes chip-in { from { opacity: 0; } }
+  @keyframes inspector-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes toast-in { from { opacity: 0; } }
+  @keyframes toast-out { to { opacity: 0; } }
+  @keyframes rise { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes node-entrance { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes history-in { from { opacity: 0; } }
+  @keyframes think-in { from { opacity: 0; } }
+  @keyframes think-step-in { from { opacity: 0; } }
+
+  /* spinners and scale pulses: a slow fade instead of rotation or scale */
+  @keyframes spin { 50% { opacity: 0.4; } }
+  @keyframes proc-spin { 50% { opacity: 0.4; } }
+  @keyframes think-spin { 50% { opacity: 0.4; } }
+  @keyframes pt-spin { 50% { opacity: 0.4; } }
+  @keyframes think-pulse { 50% { opacity: 0.6; } }
+  @keyframes think-twinkle { 50% { opacity: 0.65; } }
+  @keyframes think-pop { 50% { opacity: 0.75; } }
+  @keyframes spring-snap { 0% { opacity: 0.7; } 100% { opacity: 1; } }
+
+  /* decorative sweeps and drifts: still */
+  @keyframes shimmer {}
+  @keyframes thinking-shimmer {}
+  @keyframes think-shimmer {}
+  @keyframes stream-drift {}
+  @keyframes flowMove {}
+  @keyframes edge-flow {}
+  @keyframes edge-dots {}
+}
