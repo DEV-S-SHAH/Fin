@@ -387,3 +387,69 @@ a.brand:hover .brand__name { color: var(--text); }
 /* question: right-aligned bubble, text inside it reads left */
 
 .turn { gap: var(--chat-gap); min-width: 0; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Touch targets: 40px or more on phones, and on any coarse pointer for the
+   inline citation chips. Sizes only; no colour is set here.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+@media (max-width: 859px) {
+  .btn,
+  .btn--sm,
+  .tab,
+  .select,
+  .select--sm,
+  #hops,
+  .topbar__actions .btn { min-height: 40px; }
+
+  .btn--icon,
+  .btn--sm.btn--icon,
+  .topbar__actions .btn--icon,
+  .topbar__collapse { width: 40px; min-width: 40px; min-height: 40px; }
+
+  .input,
+  .side-search-wrap .input { min-height: 40px; height: 40px; }
+
+  .graph-toolbar__btn { height: 40px; min-width: 40px; }
+  .graph-side-panel .btn--sm,
+  .side-panel-actions .btn { min-height: 40px; }
+  .graph-side-panel input[type="range"] { min-height: 40px; }
+
+  .composer__send,
+  .chatbar__more,
+  .thinking__close,
+  .history__more,
+  .history__collapse { width: 40px; height: 40px; }
+
+  .search__clear,
+  .search--compact .search__clear,
+  .hsearch__clear { width: 40px; height: 40px; right: 0; }
+
+  a.brand { min-height: 40px; }
+
+  /* native checkboxes: a larger box, and the whole labelled row is the target */
+  input[type="checkbox"] { width: 20px; height: 20px; }
+  label:has(> input[type="checkbox"]),
+  .side-panel-check { min-height: 40px; display: flex; align-items: center; gap: var(--sp-2); }
+}
+
+/* Two-row topbars on the narrowest phones: let the wordmark give way to the
+   mark so Home, Ask and the hops control all stay on screen. */
+@media (max-width: 480px) {
+  .topbar:has(.topbar__actions a.btn) .brand__name {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
+
+/* Citation chips stay footnote-sized to the eye; the hit area grows invisibly. */
+@media (pointer: coarse) {
+  .graph-kb-hint { display: none; } /* shortcut legend: no keyboard to press */
+  .cite { position: relative; }
+  .cite::after {
+    content: "";
+    position: absolute;
+    left: 50%; top: 50%;
+    width: max(100%, 40px); height: 40px;
+    transform: translate(-50%, -50%);
+  }
+}

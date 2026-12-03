@@ -1664,3 +1664,16 @@ section { position: relative; }
     transition: none !important;
   }
 }
+
+/* touch targets: links reach 40px on phones without changing how they look */
+@media (max-width: 700px) {
+  .nav__brand,
+  .feature__link,
+  .footer__nav a,
+  .footer__nav-legal a,
+  .footer__contact {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+}
