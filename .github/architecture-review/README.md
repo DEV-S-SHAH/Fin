@@ -5,7 +5,7 @@ Runs the `improve-codebase-architecture` skill once a day and publishes the resu
 - Workflow: [`.github/workflows/architecture-review.yml`](../workflows/architecture-review.yml)
 - Instructions for the agent: [`prompt.md`](prompt.md)
 - Publisher: [`.github/scripts/publish_architecture_review.py`](../scripts/publish_architecture_review.py)
-- Default schedule: `0 23 * * *` (23:00 UTC, 04:30 IST)
+- Default schedule: `30 22 * * *` (22:30 UTC, 04:00 IST)
 
 ## What a run does
 
