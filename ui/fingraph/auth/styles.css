@@ -339,7 +339,7 @@ img, svg, canvas { display: block; }
 }
 
 .auth__dev-note {
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -364,7 +364,7 @@ img, svg, canvas { display: block; }
 /* ---------------------------------- legal ----------------------------------- */
 .auth__legal {
   margin-top: 18px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 12.5px;
   line-height: 1.6;
 }
