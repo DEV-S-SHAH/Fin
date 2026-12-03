@@ -67,28 +67,8 @@
   --yellow-soft: rgba(210, 153, 34, 0.12);
 }
 
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --bg: #FFFFFF;
-    --surface-1: #FFFFFF;
-    --surface-2: #F6F8FA;
-    --surface-3: #E1E4E8;
-    --border: #D0D7DE;
-    --border-strong: #B1BAC4;
-    --text: #24292F;
-    --text-muted: #656D76;
-    --text-faint: #8B949E;
-    --primary: #FF3C00;
-    --primary-soft: rgba(255, 60, 0, 0.1);
-    --accent-ring: rgba(255, 60, 0, 0.3);
-    --green: #2EA043;
-    --green-soft: rgba(46, 160, 67, 0.1);
-    --red: #CF222E;
-    --red-soft: rgba(207, 34, 46, 0.1);
-    --yellow: #9A6700;
-    --yellow-soft: rgba(154, 103, 0, 0.1);
-  }
-}
+/* One pinned dark theme: [data-theme="light"] maps to the same values (see
+   css/tokens.css), so there is no prefers-color-scheme override here. */
 
 /* Overlay - dark translucent with subtle blur, background stays visible */
 .execution-details-overlay {

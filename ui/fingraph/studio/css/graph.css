@@ -632,7 +632,7 @@
   color: var(--text);
 }
 .side-panel-title svg { width: 14px; height: 14px; color: var(--primary); }
-.side-panel-logo { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+.side-panel-logo { width: 22px; height: 22px; border-radius: var(--r-sm); flex: none; }
 .side-panel-brand { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
 .side-panel-head__actions { display: flex; align-items: center; gap: 2px; }
 .side-panel-head__actions .btn--icon svg { width: 16px; height: 16px; }
@@ -1005,7 +1005,7 @@ text.g-node-label {
   background: rgba(20, 20, 22, 0.9);
   box-shadow: none;
 }
-.graph-side-panel { border-color: var(--border); border-radius: 20px; }
+.graph-side-panel { border-color: var(--border); border-radius: var(--r-xl); }
 .side-panel-title { font-weight: 600; }
 @media (max-width: 859px) {
 
@@ -1023,7 +1023,7 @@ text.g-node-label {
     bottom: 8px;
     width: auto;
     max-height: 70%;
-    border-radius: 20px;
+    border-radius: var(--r-xl);
   }
   .graph-side-panel.is-collapsed { transform: translateY(calc(100% + 24px)); }
   .graph-side-panel .btn--sm { min-height: 36px; }
@@ -1033,7 +1033,7 @@ text.g-node-label {
 }
 /* --- graph: black canvas, red heat, quiet structure ----------------------- */
 #graph-canvas {
-  background-color: #030303;
+  background-color: var(--bg);
   background-image:
     radial-gradient(ellipse 70% 55% at 50% 45%, rgba(255, 60, 0, 0.07) 0%, transparent 65%),
     radial-gradient(ellipse 40% 35% at 85% 90%, rgba(255, 60, 0, 0.04) 0%, transparent 70%),
@@ -1047,10 +1047,10 @@ text.g-node-label {
 .g-edge.is-answer-path,
 .g-edge.is-cited { stroke: var(--accent); }
 .g-edge-glow { stroke: var(--accent) !important; opacity: 0.22; }
-.g-node circle.core { stroke: #030303; stroke-width: 1.75px; }
+.g-node circle.core { stroke: var(--bg); stroke-width: 1.75px; }
 /* companies: the red hubs, with a soft halo */
 .g-node.is-root .core {
-  stroke: #030303;
+  stroke: var(--bg);
   stroke-width: 2.5px;
   filter: drop-shadow(0 0 6px rgba(255, 60, 0, 0.75)) drop-shadow(0 0 16px rgba(255, 60, 0, 0.35));
 }
@@ -1064,7 +1064,7 @@ text.g-node-label {
 .g-node.seed .core { stroke: var(--accent); }
 .g-node.is-selected .core,
 .g-node.is-hovered .core { stroke: #fff; }
-.g-node text.g-node-label { fill: #C9C9CF; font-weight: 500; stroke: #030303; stroke-width: 4px; }
+.g-node text.g-node-label { fill: #C9C9CF; font-weight: 500; stroke: var(--bg); stroke-width: 4px; }
 .g-node.is-root text.g-node-label { fill: #FFFFFF; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; font-size: 11.5px; }
 .g-node.cited text.g-node-label,
 .g-node.is-cited text.g-node-label,
@@ -1082,4 +1082,4 @@ text.g-node-label {
 #graph-canvas { border-radius: inherit; }
 /* Collapsed side panel: a round button holding only the FinGraph logo. */
 .graph-panel .graph-filter-fab { padding: 0; width: 40px; height: 40px; justify-content: center; }
-.graph-filter-fab__logo { width: 22px; height: 22px; border-radius: 6px; display: block; }
+.graph-filter-fab__logo { width: 22px; height: 22px; border-radius: var(--r-sm); display: block; }

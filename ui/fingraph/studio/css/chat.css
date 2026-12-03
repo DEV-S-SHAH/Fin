@@ -1002,7 +1002,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 .fs-ask {
   padding: 2px 9px;
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: transparent;
   color: var(--text-muted);
   font: inherit;
@@ -1122,7 +1122,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   height: 28px;
   margin: -4px -2px -4px 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: transparent;
   color: var(--text-faint);
   font-size: 18px;
@@ -1162,7 +1162,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 .thinking__ticker {
   flex: 0 0 auto;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   border: 1px solid var(--border);
   color: var(--text);
   font-size: 11px;
@@ -1387,7 +1387,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   min-height: 32px;
   padding: 4px 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: transparent;
   color: var(--text-muted);
   font: inherit;
@@ -1423,7 +1423,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   flex: 0 0 auto;
   padding: 1px 7px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--r-full);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
@@ -1594,7 +1594,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 
 .think:not(.is-running):not(.is-stopped) .think__spark { color: rgba(255, 60, 0, 0.55); }
 
-.think.is-running .think__body { border-left-color: rgba(255, 60, 0, 0.35); }
+.think.is-running .think__body { border-left-color: var(--border-accent); }
 
 .think__count { border-color: rgba(255, 60, 0, 0.25); }
 
@@ -1710,7 +1710,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   background: var(--border);
 }
 
-.pt-step[data-state="done"]:not(:last-child)::before { background: rgba(255, 60, 0, 0.35); }
+.pt-step[data-state="done"]:not(:last-child)::before { background: var(--border-accent); }
 
 .pt-marker {
   width: 22px;
@@ -1807,7 +1807,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   overflow: hidden;
   max-width: 420px;
 }
@@ -1843,7 +1843,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 
 /* model reasoning */
 
-.pt-reasoning { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.pt-reasoning { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
 
 .pt-reasoning > summary { cursor: pointer; padding: 6px 10px; font-size: 11.5px; color: var(--text-muted); }
 
@@ -1861,7 +1861,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 
 /* evidence, folded behind one summary row: tag · provenance · title · fact · source */
 
-.pt-ev { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.pt-ev { border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
 
 .pt-ev__sum {
   display: flex;
@@ -2213,7 +2213,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 
 .chatbar__space {
   display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0;
-  padding: 3px 9px 3px 6px; border-radius: 999px; background: var(--surface-2);
+  padding: 3px 9px 3px 6px; border-radius: var(--r-full); background: var(--surface-2);
   font-weight: 560; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
@@ -2223,7 +2223,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 
 .chatbar__more {
   display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px;
-  border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); cursor: pointer;
+  border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); cursor: pointer;
 }
 
 .chatbar__more:hover,
