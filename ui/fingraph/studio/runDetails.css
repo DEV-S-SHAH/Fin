@@ -331,7 +331,7 @@
   text-align: right;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-weight: 500;
   white-space: nowrap;
   padding-top: 2px;

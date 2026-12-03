@@ -969,7 +969,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .fs-table tbody:first-of-type .fs-section th { padding-top: 12px; }
@@ -1503,7 +1503,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 .think__title { font-size: 13.5px; color: var(--text); line-height: 1.4; transition: color 200ms ease; }
 
 .think__step[data-state="pending"] .think__title,
-.think__step[data-state="skipped"] .think__title { color: var(--text-faint); }
+.think__step[data-state="skipped"] .think__title { color: var(--text-muted); }
 
 .think__step[data-state="done"] .think__title { color: var(--text-muted); }
 

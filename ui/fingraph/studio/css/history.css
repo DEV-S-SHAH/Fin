@@ -52,7 +52,7 @@
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .history__empty { margin: 16px 8px; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
@@ -123,7 +123,7 @@
   font-size: 13px;
 }
 
-.hsearch__input::placeholder { color: var(--text-faint); }
+.hsearch__input::placeholder { color: var(--text-muted); }
 
 .hsearch__input::-webkit-search-cancel-button { display: none; }
 
@@ -135,7 +135,7 @@
   border-radius: 6px;
   font-family: var(--font-sans);
   font-size: 11px;
-  color: var(--text-faint);
+  color: var(--text-muted);
   pointer-events: none;
 }
 
@@ -233,7 +233,7 @@
   padding: 0 6px;
   border-radius: var(--r-full);
   background: var(--surface-3, rgba(255, 255, 255, 0.06));
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 500;
   text-align: center;
@@ -296,7 +296,7 @@
   white-space: normal;
   font-size: 12px;
   line-height: 1.45;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .history__field {
@@ -305,7 +305,7 @@
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .history__open mark {
@@ -371,7 +371,7 @@
 
 .hmenu[hidden] { display: none; }
 
-.hmenu__label { margin: 4px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
+.hmenu__label { margin: 4px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
 
 .hmenu__item {
   display: flex;

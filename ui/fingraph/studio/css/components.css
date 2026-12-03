@@ -191,7 +191,7 @@
 .btn__kbd {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--text-faint);
+  color: var(--text-muted);
   background: var(--surface-3);
   border-radius: var(--r-xs);
   padding: 1px 4px;
@@ -226,7 +226,7 @@
 }
 
 .input::placeholder,
-.textarea::placeholder { color: var(--text-faint); }
+.textarea::placeholder { color: var(--text-muted); }
 
 .input:focus,
 .select:focus,
@@ -311,7 +311,7 @@
   padding-right: calc(var(--sp-3) + 28px);
 }
 
-.search--compact .input::placeholder { color: var(--text-faint); }
+.search--compact .input::placeholder { color: var(--text-muted); }
 
 .search--compact .input:focus { outline: none; }
 
@@ -331,7 +331,7 @@
   top: 50%;
   transform: translateY(-50%);
   font-size: var(--text-xs);
-  color: var(--text-faint);
+  color: var(--text-muted);
   background: var(--surface-2);
   padding: 1px 6px;
   border-radius: var(--r-xs);
@@ -490,7 +490,7 @@
 
 .search__loading { position: absolute; right: 30px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--primary); animation: spin 1s linear infinite; }
 
-.search__kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--text-faint); background: rgba(255, 255, 255, 0.05); padding: 1px 4px; border-radius: var(--r-xs); border: 1px solid var(--border); font-family: inherit; font-weight: 500; pointer-events: none; }
+.search__kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--text-muted); background: rgba(255, 255, 255, 0.05); padding: 1px 4px; border-radius: var(--r-xs); border: 1px solid var(--border); font-family: inherit; font-weight: 500; pointer-events: none; }
 
 mark.hit {
   background: var(--primary-soft);
@@ -554,7 +554,7 @@ mark.hit {
 .tab__n {
   margin-left: 5px;
   font-size: var(--text-xs);
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -755,7 +755,7 @@ mark.hit {
   padding: var(--sp-2) var(--sp-4);
   border-top: 1px solid var(--border);
   font-size: var(--text-xs);
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .palette__foot span { display: inline-flex; align-items: center; gap: 5px; }
