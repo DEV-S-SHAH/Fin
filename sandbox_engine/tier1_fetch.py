@@ -84,6 +84,26 @@ class FilingNotFoundError(FetchError):
 
 
 DEFAULT_SEC_USER_AGENT = "FinancialGraphRAG contact@domain.com"
+
+
+def user_agent_advice(user_agent: Optional[str]) -> Optional[str]:
+    """What to tell the operator when SEC would see no real contact, else ``None``.
+
+    SEC's fair-access policy asks automated clients to declare who they are, and
+    it throttles undeclared traffic. The shipped default is a placeholder, so a
+    deployment that never set ``SEC_USER_AGENT`` is fetching as an anonymous bot.
+    """
+    value = (user_agent or "").strip()
+    if value and value != DEFAULT_SEC_USER_AGENT and "@domain.com" not in value:
+        return None
+    return (
+        "SEC_USER_AGENT is not set to a real contact, so EDGAR sees a placeholder "
+        "client and may throttle it, which shows up as slow or timed-out filing "
+        "fetches. Set it to 'AppName your-contact@your-domain' "
+        "(https://www.sec.gov/os/accessing-edgar-data)."
+    )
+
+
 MAX_TOTAL_BUDGET_SECONDS = 2.5
 MAX_SOCKET_TIMEOUT_SECONDS = 2.0
 

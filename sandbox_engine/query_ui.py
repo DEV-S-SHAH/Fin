@@ -3066,6 +3066,18 @@ def _tier1_fetcher() -> SECRuntimeFetcher:
     return SECRuntimeFetcher(cache_dir=FILING_CACHE_DIR)
 
 
+def _warm_fetch(ticker: str, full: bool = False) -> None:
+    """Fetch *ticker*'s filing into the cache on the warm-up budget (nobody waits)."""
+    fetcher = SECRuntimeFetcher(
+        cache_dir=FILING_CACHE_DIR,
+        total_budget=WARMUP_BUDGET_SECONDS,
+        socket_timeout=WARMUP_SOCKET_SECONDS,
+    )
+    if full:
+        fetcher.max_document_bytes = WARMUP_MAX_DOCUMENT_BYTES
+    fetcher.fetch_best_filing_html(ticker, timeout=WARMUP_BUDGET_SECONDS)
+
+
 def warm_filing_cache(ticker: str, full: bool = False) -> bool:
     """Fetch *ticker*'s filing into the cache in the background.
 
@@ -3085,14 +3097,7 @@ def warm_filing_cache(ticker: str, full: bool = False) -> bool:
 
     def run() -> None:
         try:
-            fetcher = SECRuntimeFetcher(
-                cache_dir=FILING_CACHE_DIR,
-                total_budget=WARMUP_BUDGET_SECONDS,
-                socket_timeout=WARMUP_SOCKET_SECONDS,
-            )
-            if full:
-                fetcher.max_document_bytes = WARMUP_MAX_DOCUMENT_BYTES
-            fetcher.fetch_best_filing_html(clean, timeout=WARMUP_BUDGET_SECONDS)
+            _warm_fetch(clean, full)
             log.info("filing cache warmed for %s", clean)
         except Exception as exc:
             log.warning("filing cache warm-up for %s failed: %s", clean, exc)
@@ -3102,6 +3107,68 @@ def warm_filing_cache(ticker: str, full: bool = False) -> bool:
 
     threading.Thread(target=run, name=f"warm-{clean}", daemon=True).start()
     return True
+
+
+#: Companies the studio's starter chips ask about that the graph does not hold
+#: ("What does Snowflake do?"). A copy of ``OUTSIDE`` in studio/samples.js;
+#: tests/test_filing_prewarm.py keeps the two the same list.
+SAMPLE_COLDSTART_COMPANIES = (
+    "Nvidia", "Amazon", "Alphabet", "Meta", "Rivian", "Snowflake", "Netflix", "Walmart",
+)
+
+
+def sample_coldstart_tickers(held: "set[str]") -> "list[str]":
+    """Primary tickers of the starter-chip companies, minus those already in the graph."""
+    from .company_resolver import get_default_resolver
+
+    index = get_default_resolver().index
+    tickers: list[str] = []
+    for name in SAMPLE_COLDSTART_COMPANIES:
+        matches = index.search(name, limit=1)
+        if not matches or not matches[0].record.tickers:
+            continue
+        ticker = matches[0].record.tickers[0].upper()
+        if ticker not in held and ticker not in tickers:
+            tickers.append(ticker)
+    return tickers
+
+
+def prewarm_filing_cache(tickers: "Any") -> "threading.Thread | None":
+    """Warm *tickers*' filings into the cache, one after another, in one thread.
+
+    Run at start-up so the first click on a starter chip is answered from disk
+    rather than racing EDGAR inside the 2.5 s Tier-1 budget. Sequential on
+    purpose: SEC asks automated clients to stay under ten requests a second and
+    nobody is waiting. A ticker a request-path warm-up already holds is left to
+    it, and one failure does not stop the rest. Returns the thread, or ``None``
+    when there was nothing valid to warm.
+    """
+    queue: list[str] = []
+    for raw in tickers or ():
+        clean = (raw or "").strip().upper()
+        if _TICKER_RE.match(clean) and clean != "UNKNOWN" and clean not in queue:
+            queue.append(clean)
+    if not queue:
+        return None
+
+    def run() -> None:
+        for ticker in queue:
+            with _WARMING_LOCK:
+                if ticker in _WARMING:
+                    continue
+                _WARMING.add(ticker)
+            try:
+                _warm_fetch(ticker)
+                log.info("filing cache pre-warmed for %s", ticker)
+            except Exception as exc:
+                log.warning("filing cache pre-warm for %s failed: %s", ticker, exc)
+            finally:
+                with _WARMING_LOCK:
+                    _WARMING.discard(ticker)
+
+    thread = threading.Thread(target=run, name="prewarm-filings", daemon=True)
+    thread.start()
+    return thread
 
 
 class _CutSectionError(SectionNotFoundError):

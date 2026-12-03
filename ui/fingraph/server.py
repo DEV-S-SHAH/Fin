@@ -66,6 +66,7 @@ from sandbox_engine.query_ui import (
     resolve_db_path,
 )
 from sandbox_engine.company_resolver import get_default_resolver
+from sandbox_engine.tier1_fetch import user_agent_advice
 from sandbox_engine.shutdown import (
     ShutdownCoordinator,
     install_signal_handlers,
@@ -248,6 +249,7 @@ _ASSETS: dict[str, str] = {
     "executionCard.js": "text/javascript; charset=utf-8",
     "company.js": "text/javascript; charset=utf-8",
     "keygate.js": "text/javascript; charset=utf-8",
+    "reask.js": "text/javascript; charset=utf-8",
     "logo.png": "image/png",
     "fingraph-logo.png": "image/png",
 }
@@ -1859,6 +1861,16 @@ def serve(host: str = "127.0.0.1",
     print(f"  RAG Model    : {stats['rag_model'] or 'none'} via {where}")
     if stats["rag_backend"] == "none":
         print("  Answers      : DISABLED. Paste a key in the browser, or run `ollama serve`.")
+    ua_advice = user_agent_advice(os.environ.get("SEC_USER_AGENT"))
+    if ua_advice:
+        print(f"  SEC access   : WARNING. {ua_advice}")
+    if os.environ.get("FINGRAPH_PREWARM_FILINGS", "1").strip().lower() not in {"0", "false", "no", "off"}:
+        # The starter chips ask about companies the graph does not hold. Their
+        # filings are fetched now, off the request path, so the first click is
+        # answered from the cache instead of racing EDGAR's 2.5 s budget.
+        warm = _legacy.sample_coldstart_tickers({c["ticker"] for c in companies(kg)})
+        if _legacy.prewarm_filing_cache(warm):
+            print(f"  Filing cache : warming {', '.join(warm)} in the background")
     print(f"  Legacy UI    : python -m sandbox_engine.query_ui  (unchanged, port 9000)")
     print(f"  Press Ctrl-C to stop")
     print(f"{bar}\n")
