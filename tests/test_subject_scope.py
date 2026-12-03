@@ -54,8 +54,9 @@ class PinnedRouteTest(unittest.TestCase):
         r = pinned_route("What was revenue in 2023 per the 10-K?", _kg(set()), "META")
         self.assertEqual((r.fiscal_year, r.form_type), (2023, "10-K"))
 
-    def test_an_unknown_ticker_is_not_pinned(self):
-        self.assertIsNone(pinned_route("revenue?", _kg(set()), "ZZZZNOPE"))
+    def test_an_unknown_ticker_fails_closed_rather_than_routing_by_name(self):
+        r = pinned_route("What is Apple's revenue?", _kg(set()), "ZZZZNOPE")
+        self.assertEqual((r.route, r.ticker), (EntityRoute.AMBIGUOUS, None))
 
     def test_blank_scope_is_no_scope(self):
         self.assertIsNone(pinned_route("revenue?", _kg(set()), "  "))

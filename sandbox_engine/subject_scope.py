@@ -47,9 +47,10 @@ def pinned_route(
 ) -> Optional[RoutingResult]:
     """Route *query* to the pinned issuer, or ``None`` when the pin is unusable.
 
-    ``None`` (unknown or blank ticker) tells the caller to route the question
-    on its own words as before, so a bad pin degrades to the old behaviour
-    instead of failing a request.
+    ``None`` means no pin was given (blank / non-string): route on the question's
+    words. A pin that names no known issuer fails closed as AMBIGUOUS -- falling
+    back to name routing could answer for a different company than the one the
+    session selected.
     """
     ticker = normalise_scope(scope_ticker)
     if ticker is None:
@@ -57,7 +58,7 @@ def pinned_route(
     resolver = resolver if resolver is not None else get_default_resolver()
     record = resolver.index.lookup_ticker(ticker)
     if record is None:
-        return None
+        return RoutingResult(EntityRoute.AMBIGUOUS, None, None, f"Pinned subject '{ticker}' is not a known issuer")
     temporal = extract_temporal_filters(query)
     kwargs = dict(
         entity_name=record.name,

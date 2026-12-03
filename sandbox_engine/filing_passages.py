@@ -203,7 +203,7 @@ _PRIORS: tuple[tuple[re.Pattern, tuple[str, ...]], ...] = tuple(
         (r"debt|borrow|notes? due|matur|repay|lease|commitment|obligation|contractual", ("8", "7")),
         (r"capital expenditure|capex|expect|outlook|guidance|invest|data cent|infrastructure|"
          r"liquidity|cash flow", ("7",)),
-        (r"segment|region|geograph|reality labs|by product|revenue by", ("8", "7")),
+        (r"segment|region|geograph|by product|revenue by", ("8", "7")),
         (r"share|repurchase|buyback|dividend|class [abc]|stockholder|vot", ("5", "8", "1A")),
         (r"employee|headcount|talent|human capital|compensation|stock-based", ("1", "8", "7")),
         (r"tax", ("8", "7")),
