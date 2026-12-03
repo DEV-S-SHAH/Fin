@@ -279,6 +279,12 @@ _PROFILE_CUE_RE = re.compile(
     r"\b(?:tell\s+me\s+about|(?:some\s+|basic\s+)?(?:info|information|details)\s+(?:on|about)|"
     r"who\s+(?:is|are))\s+(?:the\s+)?(?:company\s+|firm\s+)?(?P<name>[a-z][a-z0-9&\-]{2,})\b"
 )
+#: "what is X" where X is the whole question: nothing else is being asked about, so X is
+#: the subject. Anchored at both ends -- "what is the gap between..." stays prose.
+_WHAT_IS_RE = re.compile(
+    r"^\s*what(?:'s|\u2019s|s)?(?:\s+(?:is|are))?\s+(?:company\s+|firm\s+)?"
+    r"(?P<name>[a-z][a-z0-9&\-]{2,})\s*[?.!]*\s*$"
+)
 #: "is X listed / public / traded": the tail says X is a company.
 _IS_LISTED_RE = re.compile(
     r"\bis\s+(?:the\s+)?(?P<name>[a-z][a-z0-9&\-]{2,})\s+(?:a\s+)?"
@@ -586,7 +592,8 @@ class CompanyIndex:
         * a possessive -- "anthropic's revenue";
         * right after a company word -- "the company anthropic", "the firm
           anthropic", typos of "company" included;
-        * the subject of "does … do / make / sell" -- "what does anthropic do".
+        * the subject of "does … do / make / sell" -- "what does anthropic do";
+        * the whole of "what is X" -- "what is netflix".
 
         It must also name exactly one company (whole name, else a unique name
         prefix). "What is the gap between…" has no cue and stays prose.
@@ -600,7 +607,7 @@ class CompanyIndex:
             after_company_word = bool(before) and _is_company_word(before[-1])
             does_do = bool(_DOES_DO_RE.search(text)) and _DOES_DO_RE.search(text).group("name") == word
             profile = any(m.group("name") == word
-                          for r in (_PROFILE_CUE_RE, _IS_LISTED_RE) for m in r.finditer(text))
+                          for r in (_PROFILE_CUE_RE, _IS_LISTED_RE, _WHAT_IS_RE) for m in r.finditer(text))
             if not (possessive or after_company_word or does_do or profile):
                 continue
             norm = normalize_name(word)

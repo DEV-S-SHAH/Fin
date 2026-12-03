@@ -491,3 +491,25 @@ class TestUnregisteredCompany(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWhatIsLowercaseName(unittest.TestCase):
+    """"what is netflix" names a company even in lowercase; prose with "what is" does not."""
+
+    def _kg(self):
+        kg = MagicMock()
+        kg.has_company.return_value = False
+        del kg.execute
+        return kg
+
+    def test_a_lowercase_one_word_company_as_the_whole_question_is_resolved(self):
+        for q in ("what is apple", "what is apple?", "whats apple", "what's apple"):
+            with self.subTest(q=q):
+                r = route_query(q, self._kg())
+                self.assertEqual(r.ticker, "AAPL")
+
+    def test_prose_that_starts_with_what_is_stays_prose(self):
+        for q in ("what is the gap between revenue and profit", "what is the gap", "what is leverage",
+                  "what is apple doing about tariffs"):
+            with self.subTest(q=q):
+                self.assertIsNone(route_query(q, self._kg()).ticker)
