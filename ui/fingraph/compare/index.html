@@ -170,12 +170,12 @@
             <div class="side-panel-section-title">Display Settings</div>
             
             <div class="side-slider-row">
-              <span>Node Scale</span>
+              <span>Node size</span>
               <input type="range" id="side-node-size" min="0.7" max="1.4" step="0.1" value="1">
             </div>
 
             <div class="side-slider-row">
-              <span>Link Scale</span>
+              <span>Link width</span>
               <input type="range" id="side-link-size" min="0.5" max="2.0" step="0.2" value="1">
             </div>
 
@@ -190,16 +190,16 @@
 
             <label class="side-panel-check mt-1">
               <input type="checkbox" id="side-arrows-toggle" checked>
-              <span class="side-panel-label">Directional Arrows</span>
+              <span class="side-panel-label">Directional arrows</span>
             </label>
           </div>
 
           <!-- Actions -->
           <div class="side-panel-section">
             <div class="side-panel-actions">
-              <button class="btn btn--ghost btn--sm" id="side-fit-btn">Fit to View</button>
-              <button class="btn btn--ghost btn--sm" id="side-relayout-btn">Re-Layout</button>
-              <button class="btn btn--ghost btn--sm" id="side-reset-btn">Reset</button>
+              <button class="btn btn--ghost btn--sm" id="side-fit-btn" title="Fit the whole graph to the screen">Fit to screen</button>
+              <button class="btn btn--ghost btn--sm" id="side-relayout-btn" title="Recalculate node positions">Redo layout</button>
+              <button class="btn btn--ghost btn--sm" id="side-reset-btn" title="Reset filters, display settings and layout">Reset all</button>
             </div>
           </div>
         </div>
