@@ -1871,7 +1871,6 @@ def serve(host: str = "127.0.0.1",
         warm = _legacy.sample_coldstart_tickers({c["ticker"] for c in companies(kg)})
         if _legacy.prewarm_filing_cache(warm):
             print(f"  Filing cache : warming {', '.join(warm)} in the background")
-    print(f"  Legacy UI    : python -m sandbox_engine.query_ui  (unchanged, port 9000)")
     print(f"  Press Ctrl-C to stop")
     print(f"{bar}\n")
 

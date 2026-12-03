@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         if not key:
             print("\nNo key entered. Nothing was written.")
-            print("You can still explore the graph:  python -m sandbox_engine.query_ui")
+            print("You can still explore the graph:  python -m ui.fingraph")
             return 1
 
     if not looks_like_a_key(key):
@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.no_verify:
         print("Skipped the live check. Start the UI with:")
-        print("    python -m sandbox_engine.query_ui")
+        print("    python -m ui.fingraph")
         return 0
 
     ok, detail = check_key(key, args.model, args.base_url)
@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print("Next:")
     print("    python -m sandbox_engine --reset        # build the graph")
-    print("    python -m sandbox_engine.query_ui       # open the UI")
+    print("    python -m ui.fingraph                   # open the UI")
     return 0
 
 
