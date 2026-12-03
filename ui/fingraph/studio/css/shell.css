@@ -146,7 +146,7 @@
   .workspace,
 .app.is-history-collapsed .workspace { grid-template-columns: var(--w-qa) 1px minmax(0, 1fr); position: relative; }
   /* dim what's behind the open drawer; a tap on it closes the drawer */
-  .app:not(.is-history-collapsed) .workspace::after {
+  .app:not(.is-history-collapsed) .workspace:not(.workspace--compare):not(.workspace--graph-only)::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -204,3 +204,82 @@
 .app.is-history-collapsed .topbar__side { width: auto; justify-content: flex-start; gap: 12px; }
 
 .app.is-history-collapsed .topbar__collapse { margin-right: 0; }
+
+/* --- single-purpose pages ---------------------------------------------------
+   /graph and /compare reuse the studio shell without the history and chat
+   columns, so they own their grid here instead of inheriting the four-column
+   studio one. */
+
+.app .workspace.workspace--graph-only { grid-template-columns: minmax(0, 1fr); }
+
+.app .workspace.workspace--compare {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: var(--panel-gap);
+}
+
+.workspace--compare > .splitter { display: none; }
+
+.compare-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-4);
+  padding: var(--sp-3) var(--sp-2);
+  min-width: 0;
+}
+
+.compare-bar__title {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.compare-bar__selectors {
+  display: flex;
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.compare-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex: 0 0 auto;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.compare-header h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.compare-tabs {
+  display: flex;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+  padding: var(--sp-2) var(--sp-4);
+}
+
+.compare-tabs ~ .tabpanels { padding: 0 var(--sp-4) var(--sp-4); overflow: auto; }
+
+@media (max-width: 859px) {
+  .app .workspace.workspace--compare {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(360px, 60vh) minmax(0, auto);
+    row-gap: var(--panel-gap);
+    overflow-y: auto;
+  }
+  .app[data-view="compare"] .panel--graph,
+  .app[data-view="compare"] .panel--compare { display: flex; grid-column: 1; }
+  .app .workspace--compare > .compare-bar { grid-row: 1; }
+  .app .workspace--compare > .panel--graph { grid-row: 2; }
+  .app .workspace--compare > .panel--compare { grid-row: 3; }
+}
