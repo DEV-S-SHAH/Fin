@@ -268,7 +268,9 @@
   font-size: var(--text-sm);
   font-weight: 540;
   white-space: nowrap;
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: color, background-color, border-color, box-shadow;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
 }
 
 .tab:hover { color: var(--text); background: var(--surface-2); }
@@ -696,7 +698,9 @@ a.srccard:focus-visible { border-color: var(--accent); }
   border-radius: var(--r-sm);
   background: var(--surface-2);
   text-align: left;
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: border-color, background-color;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
 }
 
 .source:hover { border-color: var(--border-accent); background: var(--surface-3); }

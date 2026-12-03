@@ -127,7 +127,9 @@
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 550;
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: color, background-color, border-color, box-shadow;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
 }
 .timeframe-btn:hover,
 .timeframe-btn[aria-pressed="true"] {
@@ -316,7 +318,9 @@
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 550;
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: color, background-color, border-color, box-shadow;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
 }
 .fund-tab:hover { color: var(--text); background: var(--surface-2); }
 .fund-tab[aria-selected="true"],
@@ -410,7 +414,9 @@
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface);
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: color, background-color, border-color, box-shadow, transform;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
 }
 .news-item:hover {
   border-color: var(--border-2);
@@ -527,7 +533,9 @@
   border-radius: var(--r-md);
   background: var(--surface);
   text-align: center;
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: color, background-color, border-color, box-shadow, transform;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
 }
 .peer-card:hover {
   border-color: var(--border-2);

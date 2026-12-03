@@ -216,7 +216,9 @@
   color: var(--text-muted);
   border: 1px solid transparent;
   cursor: pointer;
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: color, background-color, border-color, box-shadow;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
   flex: 0 0 auto;
 }
 
@@ -403,7 +405,9 @@
   border-radius: var(--r-md);
   background: var(--surface-1);
   border: 1px solid var(--border);
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: border-color, background-color;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
 }
 
 .execution-details-step.running .execution-details-step-content {
@@ -442,7 +446,9 @@
   background: var(--border);
   border: 2px solid var(--surface-1);
   box-shadow: 0 0 0 1px var(--border);
-  transition: all var(--dur-fast) var(--ease);
+  transition-property: background-color, box-shadow;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease);
 }
 
 .execution-details-step.running .execution-details-step-dot {
