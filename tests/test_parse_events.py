@@ -45,6 +45,43 @@ class ItemHeadingTests(unittest.TestCase):
 
 
 
+class RealFilingLayoutTests(unittest.TestCase):
+    """The layout of real Microsoft 8-Ks: no period after the title, blocks apart.
+
+    Checked against six real filings (Jan-Sep 2026): the text after ``strip_markup`` reads
+    ``Item 2.02.\\n\\n\\nResults of Operations and Financial Condition\\n\\n\\n\\n\\nOn January 28, ...``.
+    Flattening those line breaks first made the title run on into the body.
+    """
+
+    TEXT = (
+        "Item 2.02.\n\n\nResults of Operations and Financial Condition\n\n\n\n\n"
+        "On January 28, 2026, Microsoft Corporation issued a press release.\n\n"
+        "Item 9.01.\n\n\nFinancial Statements and Exhibits\n\n\n\n\n"
+        "(d) Exhibits: 99.1 Press release, dated January 28, 2026."
+    )
+
+    def test_the_title_stops_at_its_own_line_and_does_not_run_into_the_body(self):
+        self.assertEqual(
+            codes_and_titles(self.TEXT),
+            [("Item 2.02", "Results of Operations and Financial Condition"),
+             ("Item 9.01", "Financial Statements and Exhibits")])
+
+    def test_the_summary_is_the_body_flattened_to_one_line(self):
+        (_, _, first), (_, _, second) = parse_events(self.TEXT)
+        self.assertEqual(first, "On January 28, 2026, Microsoft Corporation issued a press release")
+        self.assertNotIn("\n", second)
+        self.assertTrue(second.startswith("(d) Exhibits"))
+
+    def test_a_long_title_with_a_period_after_it_is_unchanged(self):
+        # Apple's layout: the title ends in a period on the same line as the body.
+        text = ("Item 5.02 Departure of Directors or Certain Officers; Election of Directors; Appointment of "
+                "Certain Officers. As part of a transition plan, the Board appointed a new officer.")
+        (code, title, summary), = parse_events(text)
+        self.assertEqual(code, "Item 5.02")
+        self.assertEqual(title, "Departure of Directors or Certain Officers; Election of Directors; Appointment of Certain Officers")
+        self.assertTrue(summary.startswith("As part of a transition plan"))
+
+
 class ExtractEventsFromHtmlTests(unittest.TestCase):
     """The same headings as they reach the parser: split across tags, then flattened."""
 
@@ -72,6 +109,12 @@ class ExtractEventsFromHtmlTests(unittest.TestCase):
     def test_every_code_is_a_well_formed_8k_item(self):
         for e in self.events().values():
             self.assertRegex(e["item_code"], r"^Item \d\.\d{2}$")
+
+    def test_the_real_layout_without_a_period_after_the_title(self):
+        html = ("<html><body><div><span>Item 7.01</span><span>.</span></div><div><span>Regulation FD Disclosure</span></div>"
+                "<div><span>On September 2, 2026, the company issued a statement.</span></div></body></html>")
+        got = [(e["item_code"], e["item_title"]) for e in self.events(html=html).values()]
+        self.assertEqual(got, [("Item 7.01", "Regulation FD Disclosure")])
 
     def test_a_10k_still_yields_no_events(self):
         self.assertEqual(self.events(meta={**self.META, "form_type": "10-K"}), {})

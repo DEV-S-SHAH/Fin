@@ -155,6 +155,8 @@ def filing_identity(metadata: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 _WS_RE = re.compile(r"\s+")
+#: Whitespace other than line breaks (spaces, tabs, non-breaking spaces).
+_HSPACE_RE = re.compile(r"[^\S\r\n]+")
 _NBSP_RE = re.compile(r"&#160;|&nbsp;|&#8203;|&#8194;|&#8195;", re.I)
 _TAG_RE = re.compile(r"<[^>]+>")
 _MONEY_RE = re.compile(r"[\$£€¥]")
@@ -1211,7 +1213,10 @@ def parse_events(text: str, max_summary: int = 600) -> list[tuple[str, str, str]
     the matches are collected before the body is sliced: a single forward pass
     cannot know where the current item ends.
     """
-    collapsed = _WS_RE.sub(" ", text)
+    # Collapse runs of spaces and non-breaking spaces but keep the line breaks:
+    # a heading's title ends at its own line ("...Financial Condition\n\n\nOn
+    # January 28"), and flattening the breaks first makes it run on into the body.
+    collapsed = _HSPACE_RE.sub(" ", text)
     matches = list(ITEM_RE.finditer(collapsed))
     events: list[tuple[str, str, str]] = []
     for position, match in enumerate(matches):
@@ -1221,7 +1226,7 @@ def parse_events(text: str, max_summary: int = 600) -> list[tuple[str, str, str]
         if not title:
             continue
         end = matches[position + 1].start() if position + 1 < len(matches) else len(collapsed)
-        body = collapsed[match.end() : end].strip(" .:-")
+        body = _WS_RE.sub(" ", collapsed[match.end() : end]).strip(" .:-")
         events.append((code, title, body[:max_summary].strip()))
     return events
 
