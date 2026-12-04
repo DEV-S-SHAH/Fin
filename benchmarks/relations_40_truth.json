@@ -1,0 +1,500 @@
+{
+ "c01": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "For fiscal year 2026, sales to one direct customer represented 22% of total revenue and sales to another direct customer represented 14% of total revenue",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "c02": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "Some of our direct customers include original equipment manufacturers, or OEMs, original device manufacturers, or 5 Table of Contents ODMs, system integrators and distributors",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "c03": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We generate a significant amount of our revenue from a limited number of indirect customers, and we estimate some individually representing 10% or more of our revenue.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "c04": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "net sales through its direct and indirect distribution channels accounted for 40% and 60%, respectively, of total net sales",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ },
+ "c05": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "such as third-party cellular network carriers and other resellers",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ },
+ "c06": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "Windows OEM revenue is impacted significantly by the number of Windows operating system licenses purchased by OEMs, which they pre-install on the devices they sell.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "names"
+ },
+ "c07": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "net sales through its direct and indirect distribution channels accounted for 40% and 60%, respectively, of total net sales",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ },
+ "k01": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "such as Advanced Micro Devices, Inc., or AMD, Huawei Technologies Co. Ltd., or Huawei, and Intel Corporation, or Intel",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "k02": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "such as Alibaba Group, Alphabet Inc., Amazon, Inc., or Amazon, Baidu, Inc., Huawei, and Microsoft Corporation, or Microsoft",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "k03": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "Devices face competition from various computer, tablet, and hardware manufacturers who offer a unique combination of high-quality industrial design and innovative technologies across various price points. Many of these manufacturers are also current or potential partners and customers, including our Windows OEMs.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "names"
+ },
+ "m01": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We utilize foundries, such as Taiwan Semiconductor Manufacturing Company Limited, or TSMC, and Samsung Electronics Co., Ltd., or Samsung, to produce our semiconductor wafers.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   },
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We purchase memory from SK Hynix Inc., Micron Technology, Inc., and Samsung.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "multi_hop"
+ },
+ "m02": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We are finalizing an investment and partnership agreement with OpenAI.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   },
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "We have a long-term strategic partnership with OpenAI which was originally established in 2019.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "multi_hop"
+ },
+ "m03": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "such as Alibaba Group, Alphabet Inc., Amazon, Inc., or Amazon, Baidu, Inc., Huawei, and Microsoft Corporation, or Microsoft",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   },
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "suppliers of Arm-based CPUs and companies that incorporate hardware and software for CPUs as part of their internal solutions or platforms, such as Amazon, Huawei, and Microsoft;",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "multi_hop"
+ },
+ "m04": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "licensing arrangements with Google LLC (\u201cGoogle\u201d)",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   },
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "on September 2, 2025, the U.S. District Court for the District of Columbia (\u201cD.C. District Court\u201d) ordered certain remedies",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "multi_hop"
+ },
+ "m05": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "We have a long-term strategic partnership with OpenAI which was originally established in 2019.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   },
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "Our current competitors include: \u2022 suppliers and licensors of hardware and software for discrete and integrated GPUs, custom chips and other accelerated computing solutions, including solutions offered for AI, such as Advanced Micro Devices, Inc., or AMD, Huawei Technologies Co. Ltd., or Huawei, and Intel Corporation, or Intel; \u2022 large cloud services companies with internal teams designing hardware and software that incorporate accelerated or AI computing functionality as part of their internal solutions or platforms, such as Alibaba Group, Alphabet Inc., Amazon, Inc., or Amazon, Baidu, Inc., Huawei, and Microsoft Corporation, or Microsoft",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "multi_hop"
+ },
+ "m06": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "Our acquisition of Mellanox in 2020 expanded our offerings to include networking",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   },
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "On September 15, 2025, China\u2019s antitrust regulators published their preliminary finding that our compliance with applicable U.S. export controls, which required us to offer degraded products to the Chinese market, discriminated unfairly against customers in the China market and therefore violated the terms of China\u2019s approval of our Mellanox acquisition.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "multi_hop"
+ },
+ "n01": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "outsourcing partners located primarily in China mainland, India, Japan, South Korea, Taiwan and Vietnam",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "n02": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "The markets for the Company\u2019s products and services are highly competitive",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "n03": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "Devices face competition from various computer, tablet, and hardware manufacturers",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "n04": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "Constraints in the supply chain of device components.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "n05": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "sales to one direct customer represented 22% of total revenue and sales to another direct customer represented 14% of total revenue",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "n06": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "Constraints in the supply chain of device components.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "n07": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "licensing arrangements with Google LLC (\u201cGoogle\u201d) and other companies",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "n08": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "Our customers include all major public and private cloud providers, AI model makers, enterprises and startups, and public sector entities.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "n09": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "certain components are currently obtained from single or limited sources",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "undisclosed"
+ },
+ "r01": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "the USG informed us that it requires a license for export to China (including Hong Kong and Macau) and D:5 countries, or to companies headquartered or with an ultimate parent therein, of our H20 integrated circuits",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "r02": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "we incurred a $4.5 billion charge in the first quarter of fiscal year 2026 associated with H20",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "r03": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "On September 15, 2025, China\u2019s antitrust regulators published their preliminary finding that our compliance with applicable U.S. export controls, which required us to offer degraded products to the Chinese market, discriminated unfairly against customers in the China market and therefore violated the terms of China\u2019s approval of our Mellanox acquisition.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "r04": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "If the Commission makes a final determination in the Article 6(4) Investigation that there has been a violation, it can issue a cease and desist order and may impose fines up to 10% of the Company\u2019s annual worldwide net sales",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ },
+ "r05": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "the Company earns revenue from licensing arrangements with Google LLC (\u201cGoogle\u201d) and other companies to offer their search services on the Company\u2019s platforms and applications, and certain of these arrangements are currently subject to government investigations and legal proceedings",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ },
+ "r06": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We are finalizing an investment and partnership agreement with OpenAI.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "r07": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "We have a long-term strategic partnership with OpenAI which was originally established in 2019.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "names"
+ },
+ "r08": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "Microsoft is a major investor in OpenAI and will continue to receive revenue-sharing payments.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "names"
+ },
+ "r09": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "The Company depends on component and product manufacturing and logistical services provided by outsourcing partners, many of which are located outside of the U.S.",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ },
+ "r10": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
+    "quote": "Constraints in the supply chain of device components.",
+    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
+    "ticker": "MSFT"
+   }
+  ],
+  "kind": "names"
+ },
+ "s01": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We utilize foundries, such as Taiwan Semiconductor Manufacturing Company Limited, or TSMC, and Samsung Electronics Co., Ltd., or Samsung, to produce our semiconductor wafers.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "s02": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We purchase memory from SK Hynix Inc., Micron Technology, Inc., and Samsung.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "s03": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We engage with independent subcontractors and contract manufacturers such as Hon Hai Precision Industry Co., Ltd., Wistron Corporation, and Fabrinet to perform assembly, testing and packaging",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "s04": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "outsourcing partners located primarily in China mainland, India, Japan, South Korea, Taiwan and Vietnam",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ },
+ "s05": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "The Company relies on single-source partners in the U.S., Asia and Europe to supply and manufacture many components",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ },
+ "s06": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We depend on foundries to manufacture our semiconductor wafers using their fabrication equipment and techniques.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   }
+  ],
+  "kind": "names"
+ },
+ "s07": {
+  "evidence": [
+   {
+    "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
+    "quote": "Although most components essential to the Company\u2019s business are generally available from multiple sources, certain components are currently obtained from single or limited sources",
+    "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
+    "ticker": "AAPL"
+   }
+  ],
+  "kind": "names"
+ }
+}
