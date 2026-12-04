@@ -3044,37 +3044,10 @@ def extract_suppliers(raw: str, metadata: dict[str, Any]) -> dict[str, dict[str,
                     existing["criticality"] = props["criticality"]
                 existing["description"] += f"; {props['description']}"
 
-    # Also extract from explicit supplier lists in tables
-    tables = []
-    try:
-        tables = list(pd.read_html(io.StringIO(html_body(raw)), flavor="lxml"))
-    except Exception:
-        pass
-
-    for frame in tables:
-        if frame is None or frame.empty:
-            continue
-        grid = frame.astype(str)
-        # Look for supplier-related columns
-        for col in grid.columns:
-            # Convert all values to string explicitly to avoid float/NaN issues
-            col_vals = [str(v) for v in grid[col].tolist()]
-            col_text = " ".join(col_vals).lower()
-            if any(kw in col_text for kw in ["supplier", "vendor", "foundry", "assembly", "manufacturing partner"]):
-                for val in col_vals:
-                    val = clean_text(val)
-                    if val and len(val) > 3 and val.lower() not in _DASHES and val.lower() != "nan":
-                        key = val
-                        if key not in suppliers:
-                            suppliers[key] = {
-                                "name": key,
-                                "relationship_type": "Supplier",
-                                "criticality": "Medium",
-                                "ticker": "",
-                                "cik": "",
-                                "headquarters": "",
-                                "description": f"Listed in supplier table in {filing_date} filing",
-                            }
+    # Deliberately no table-column scan: financial statement tables contain words
+    # like "vendor" ("Vendor non-trade receivables") and every cell in such a
+    # column used to become a Supplier ("Total assets", "Accounts payable", ...).
+    # Suppliers come only from prose patterns above.
 
     return suppliers
 

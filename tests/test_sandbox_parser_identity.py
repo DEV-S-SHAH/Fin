@@ -26,6 +26,7 @@ from sandbox_engine.parser import (
     _dei_value,
     detect_period_groups,
     extract_cells,
+    extract_suppliers,
     stable_id,
 )
 from sandbox_engine.entity_resolver import ConceptRegistry
@@ -292,6 +293,23 @@ class PercentIdentityTests(unittest.TestCase):
         self.assertNotEqual(percent.canonical_id, currency.canonical_id)
         entity = reg.partition("metric", scope).get(percent.canonical_id)
         self.assertEqual(entity.name, "Gross Margin (%)")
+
+
+class SupplierExtractionTests(unittest.TestCase):
+    """Balance-sheet rows must never be promoted to Supplier nodes."""
+
+    def test_vendor_receivables_row_does_not_make_suppliers(self) -> None:
+        html = (
+            "<html><body><table>"
+            "<tr><th>Item</th><th>2025</th></tr>"
+            "<tr><td>Vendor non-trade receivables</td><td>32,833</td></tr>"
+            "<tr><td>Total assets</td><td>364,980</td></tr>"
+            "<tr><td>Accounts payable</td><td>69,860</td></tr>"
+            "<tr><td>Deferred revenue</td><td>8,249</td></tr>"
+            "</table></body></html>"
+        )
+        result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
+        self.assertEqual(result, {})
 
 
 if __name__ == "__main__":  # pragma: no cover
