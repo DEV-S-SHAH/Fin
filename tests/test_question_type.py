@@ -1,0 +1,101 @@
+"""Question-type classifier: the rules choose a strategy, never a company or a tag."""
+import pytest
+
+from sandbox_engine.question_type import (
+    STRATEGY,
+    QuestionType as T,
+    Strategy,
+    classify_question,
+)
+
+CASES = [
+    ("What is a 10-K?", 1, T.GENERAL),
+    ("What was Apple's net sales in fiscal 2025?", 1, T.FIGURE),
+    ("What was Walmart's free cash flow in 2024?", 1, T.FIGURE),
+    ("How many shares outstanding does Tesla have?", 1, T.FIGURE),
+    ("Compare Apple and Microsoft revenue in 2024", 2, T.CROSS_COMPANY),
+    ("How many 8-Ks did Apple file in 2025?", 1, T.CORPUS_EVENT),
+    ("Which 8-K reported the Q3 results?", 1, T.CORPUS_EVENT),
+    ("How many of Microsoft's 8-Ks disclose Item 2.02?", 1, T.CORPUS_EVENT),
+    ("Which of NVIDIA's 8-K filings disclose Item 5.02?", 1, T.CORPUS_EVENT),
+    ("How many of Apple’s 10-Qs are in the corpus?", 1, T.CORPUS_EVENT),
+    ("How many shares are in the 10-K?", 1, T.FIGURE),
+    ("Which item of the 10-K contains risk factors?", 1, T.STRUCTURAL),
+    ("Does Apple's 10-K cite competition as a risk?", 1, T.NARRATIVE),
+    ("Who are Apple's key suppliers?", 1, T.RELATIONSHIP),
+    ("What did management say about guidance on the earnings call?", 1, T.MANAGEMENT_COMMENTARY),
+    ("Did Apple's risk language change after the 8-K?", 1, T.CHANGE_OVER_TIME),
+    ("What is Apple's stock price today?", 1, T.MARKET_DATA),
+    ("Will Microsoft raise its dividend next year?", 1, T.MARKET_DATA),
+    ("Should I buy Tesla?", 1, T.MARKET_DATA),
+    ("blue", 1, T.OTHER),
+    ("", 1, T.OTHER),
+]
+
+
+@pytest.mark.parametrize("question,n,expected", CASES)
+def test_classification(question, n, expected):
+    assert classify_question(question, company_count=n).type is expected
+
+
+def test_every_type_has_a_strategy():
+    assert set(STRATEGY) == set(T)
+
+
+def test_market_questions_are_routed_to_market_data_by_rule():
+    for q in ("What is the market cap of Apple?", "Apple price target?", "Is NVDA overvalued?"):
+        plan = classify_question(q)
+        assert plan.type is T.MARKET_DATA and plan.strategy is Strategy.MARKET_DATA
+
+
+def test_refusal_wins_over_a_figure_word():
+    # "revenue" would be a FIGURE, but a forecast of it is not in any filing.
+    assert classify_question("Will Apple's revenue grow next year?").type is T.MARKET_DATA
+
+
+def test_several_issuers_never_become_a_single_fact_lookup():
+    plan = classify_question("What was revenue for Apple and Microsoft in 2024?", company_count=2)
+    assert plan.strategy is Strategy.PER_ISSUER_RESOLVE
+
+
+def test_hand_labelled_accuracy_floor():
+    """Ticket 11: the labelled sets must not regress (benchmarks/router_eval.py)."""
+    from benchmarks.router_eval import score, score_held_out
+
+    res, wrong = score()
+    assert res["_accuracy"] >= 0.98, wrong
+    assert res["market_data"]["recall"] == 1.0, "a forecast must never reach a fact lookup"
+    assert res["market_data"]["precision"] == 1.0
+    acc, hw = score_held_out()
+    assert acc >= 0.9, hw
+
+
+def test_ask_rag_reports_the_question_type_without_changing_the_answer():
+    """The type is telemetry: added to the result, never replacing a field."""
+    from sandbox_engine import query_ui
+
+    @query_ui._with_question_type
+    def fake(kg, question):
+        return {"answer": "x", "route": "KNOWN"}
+
+    res = fake(object(), "What is Apple's stock price?")
+    assert res["answer"] == "x" and res["route"] == "KNOWN"
+    assert res["question_type"] == "market_data" and res["question_strategy"] == "market_data"
+
+
+def test_a_classifier_failure_never_breaks_a_request(monkeypatch):
+    from sandbox_engine import query_ui, question_type
+
+    monkeypatch.setattr(question_type, "classify_question", lambda *a, **k: 1 / 0)
+
+    @query_ui._with_question_type
+    def fake(kg, question):
+        return {"answer": "x"}
+
+    assert fake(object(), "anything") == {"answer": "x"}
+
+
+def test_ask_rag_is_wrapped():
+    from sandbox_engine import query_ui
+
+    assert query_ui.ask_rag.__name__ == "ask_rag" and hasattr(query_ui.ask_rag, "__wrapped__")

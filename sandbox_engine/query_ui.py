@@ -28,6 +28,7 @@ import os
 import re
 import socket
 import threading
+import functools
 import html
 import math
 import time
@@ -74,6 +75,7 @@ from .coldstart_extract import ColdStartExtractor
 from .stitch import InMemoryOverlayGraph, stitch_coldstart_payload
 from .traversal import HybridGraphTraverser
 from .coldstart_synthesis import ANSWER_SYSTEM_PROMPT as COLDSTART_ANSWER_PROMPT, ColdStartSynthesizer
+from .corpus_answers import corpus_scope_applies, resolve_corpus_answer, resolve_corpus_scope, unquoted
 from .fact_resolver import ResolvedAnswer, coverage_gap, fiscal_year_for_question, resolve_fact_answer
 from .followups import suggest_followups
 from .general_answer import (
@@ -3519,7 +3521,7 @@ def route_intent(question: str, kg: Any) -> "tuple[Intent | None, Any]":
         return intent, None
     routing = route_query(question, kg)
     if routing.route == EntityRoute.AMBIGUOUS and not routing.candidates:
-        intent = classify_fallback(question)
+        intent = classify_fallback(question) or _corpus_scope_intent(question, kg)
     elif (routing.route == EntityRoute.COLD_START and routing.ticker
           and is_profile_question(question) and not _is_overview_question(question)):
         # "What is X?" / "Is X listed?" about a company the graph does not hold:
@@ -3529,6 +3531,41 @@ def route_intent(question: str, kg: Any) -> "tuple[Intent | None, Any]":
         intent = Intent("profile", ticker=routing.ticker,
                         reason="who the company is, answered from SEC's registry and the web")
     return intent, routing
+
+
+def _corpus_scope_intent(question: str, kg: Any) -> "Intent | None":
+    """An ``Intent`` for a question about the corpus itself, which names no issuer.
+
+    "Which form types are present?" and "How many 8-Ks for each company?" are
+    answered one issuer at a time (:func:`resolve_corpus_scope`), never from
+    merged evidence. A question that names an unknown company keeps its refusal.
+    """
+    try:
+        qtype = _question_plan(question).get("question_type")
+        if qtype not in ("corpus_event", "structural") or named_companies(question):
+            return None
+        from .router import _name_spans
+
+        if not corpus_scope_applies(question, _name_spans(unquoted(question))):
+            return None
+        if resolve_corpus_scope(kg, question, qtype) is None:
+            return None
+    except Exception:
+        return None
+    return Intent("corpus_scope", reason="a question about the corpus, answered once per company")
+
+
+def _corpus_scope_response(kg: Any, question: str, timer: Any) -> dict[str, Any]:
+    """The payload for a corpus-wide question: one cited answer per issuer."""
+    qtype = _question_plan(question).get("question_type")
+    with timer.stage("traversal"):
+        resolved = resolve_corpus_scope(kg, question, qtype)
+    if resolved is None:
+        return _ambiguous_response(question, [], None)
+    issuers = sorted({n["name"].split(" ")[0] for n in resolved.nodes})
+    payload = _resolved_payload(resolved, question, "each company", timer)
+    payload.update(ticker=None, scope="corpus", issuers=issuers, route="KNOWN")
+    return payload
 
 
 def _profile_response(question: str, ticker: str, timer: Any) -> dict[str, Any]:
@@ -3704,6 +3741,8 @@ def direct_response(kg: Any, question: str, intent: Intent, timer: Any) -> dict[
     """The full payload for a question answered without graph analysis."""
     if intent.kind == "profile":
         return _profile_response(question, intent.ticker, timer)
+    if intent.kind == "corpus_scope":
+        return _corpus_scope_response(kg, question, timer)
     with timer.stage("synthesis"):
         payload = build_direct_payload(
             question,
@@ -3936,6 +3975,7 @@ def _resolved_payload(
     """
     graded = resolved.graded
     text = resolved.text
+    from_graph = resolved.operation.startswith("corpus:")
     used_tags = sorted(
         {t for t in citation_tags(text) if t in resolved.tag_map},
         key=lambda x: int(x[1:]),
@@ -3944,10 +3984,11 @@ def _resolved_payload(
     edges = merge_edges([e for e in resolved.edges if e["source"] != e["target"]])
     seeds = [n["id"] for n in nodes]
     flow = "\n".join([
-        "FLOW (structured fact resolution):",
+        "FLOW (graph query):" if from_graph else "FLOW (structured fact resolution):",
         f"  Question: {question}",
         f"  ├─ Operation: {resolved.operation}",
-        f"  ├─ Resolved {len(resolved.facts)} reported fact(s) from {ticker}'s own filings",
+        (f"  ├─ Read {len(resolved.nodes)} filing node(s) of {ticker}" if from_graph
+         else f"  ├─ Resolved {len(resolved.facts)} reported fact(s) from {ticker}'s own filings"),
         f"  └─ Answer citing: {', '.join(f'[{t}]' for t in used_tags) or 'none'}",
     ])
     # ``elapsed_ms`` is a property on the observability StageTimer and a
@@ -3973,7 +4014,7 @@ def _resolved_payload(
                       for e in edges],
         },
         elapsed_sec=round(elapsed_ms / 1000.0, 3),
-        rag_backend="fact-resolver",
+        rag_backend="graph-query" if from_graph else "fact-resolver",
         rag_model="deterministic",
         gap=graded.gap,
         verdict=graded.verdict,
@@ -4002,7 +4043,7 @@ def _resolved_payload(
         latency_ms=round(elapsed_ms, 2),
         evidence_refs=[e.block() for e in resolved.evidence_refs],
         sources=_sources_for(resolved.evidence_refs, used_tags),
-        answered_by="fact_resolver",
+        answered_by="graph_query" if from_graph else "fact_resolver",
     )
     return payload
 
@@ -4309,6 +4350,39 @@ def _resolver_declined_payload(
     )
 
 
+def _question_plan(question: str) -> "dict[str, str]":
+    """``question_type`` and ``question_strategy`` for the response; ``{}`` on any failure.
+
+    Telemetry only: the type does not yet change which path answers (ticket 12
+    wires the handlers in one at a time). It never picks a company or a tag.
+    """
+    try:
+        from .question_type import classify_question
+
+        try:
+            count = len(named_companies(question))
+        except Exception:
+            count = 1
+        plan = classify_question(question, company_count=max(1, count))
+        return {"question_type": plan.type.value, "question_strategy": plan.strategy.value}
+    except Exception:
+        log.debug("question type unavailable", exc_info=True)
+        return {}
+
+
+def _with_question_type(fn: "Callable[..., dict[str, Any]]") -> "Callable[..., dict[str, Any]]":
+    """Add ``question_type`` / ``question_strategy`` to what *fn* returns."""
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = fn(*args, **kwargs)
+        question = kwargs.get("question") if "question" in kwargs else (args[1] if len(args) > 1 else "")
+        if isinstance(result, dict) and "question_type" not in result:
+            result.update(_question_plan(str(question or "")))
+        return result
+    return wrapper
+
+
+@_with_question_type
 def ask_rag(
     kg: KnowledgeGraph,
     question: str,
@@ -4519,6 +4593,20 @@ def ask_rag(
     mode = answer_mode()
     known_ask = (sec_facts.parse_fact_question(question)
                  if routing.route == EntityRoute.KNOWN and routing.ticker and mode != "llm" else None)
+    if mode != "llm" and routing.ticker and routing.route == EntityRoute.KNOWN:
+        # Questions about the corpus itself ("how many 8-Ks", "which 10-K item holds
+        # risk factors") are exact graph queries over one issuer: no model, and a
+        # miss falls through to the path below unchanged.
+        qtype = _question_plan(question).get("question_type")
+        if qtype in ("corpus_event", "structural"):
+            with timer.stage("traversal"):
+                corpus = resolve_corpus_answer(kg, question, routing.ticker, qtype)
+            if corpus is not None:
+                detail("traversal",
+                       f"Graph query ({corpus.operation}) over {routing.ticker}'s own filings, so no model is needed",
+                       *_evidence_lines(corpus.evidence_refs))
+                detail("synthesis", "Composed deterministically from the cited filings")
+                return _resolved_payload(corpus, question, routing.ticker, timer)
     if known_ask is not None and known_ask.fy is None and known_ask.op != "year_end":
         # "Latest fiscal year": the graph only knows the filings it ingested, and
         # SEC may hold a newer 10-K. SEC's own figure is never older than the graph's.
@@ -7247,9 +7335,12 @@ class _Handler(BaseHTTPRequestHandler):
                 # Answered directly: the same payload ask_rag returns, streamed
                 # with the same event shapes as the known route.
                 plan = ROUTE_PLAN[GENERAL_ROUTE]
+                corpus_scope = intent.kind == "corpus_scope"
+                direct_msg = ("Querying the graph once per company" if corpus_scope
+                              else "Answering directly — no graph search needed")
                 self._send_sse("status", {
                     "step": "start", "stages": list(plan), "route": GENERAL_ROUTE,
-                    "message": "Answering directly — no graph search needed",
+                    "message": direct_msg,
                 })
                 self._send_sse("status", {
                     "step": "routing", "message": STAGE_MESSAGES["routing"],
@@ -7258,10 +7349,11 @@ class _Handler(BaseHTTPRequestHandler):
                 })
                 self._send_sse("detail", {"step": "routing", "lines": [
                     f"GENERAL · {intent.reason}",
-                    "No company, period or filed figure in the question, so the graph is not searched",
+                    ("The question names no company; each company in the graph is queried on its own"
+                     if corpus_scope else
+                     "No company, period or filed figure in the question, so the graph is not searched"),
                 ]})
-                self._send_sse("status", {"step": "synthesis",
-                                          "message": "Answering directly — no graph search needed"})
+                self._send_sse("status", {"step": "synthesis", "message": direct_msg})
                 result = direct_response(self.kg, question, intent, timer)
                 found = [f"{s.get('label', '')}: {s.get('detail', '')}".rstrip(": ")
                          for s in result.get("sources") or []]

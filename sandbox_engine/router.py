@@ -20,6 +20,7 @@ from typing import Any, NamedTuple, Optional
 from .company_resolver import (
     AMBIGUOUS,
     FINANCIAL_STOP_WORDS,
+    _FORM_PLURAL_RE,
     KIND_PRIVATE_UNLISTED,
     KIND_UNLISTED_FILER,
     RESOLVED,
@@ -249,6 +250,7 @@ def _name_spans(query: str) -> list[str]:
     word is a capitalised term, not a name ("Risk Factors", "Net Income").
     """
     spans: list[str] = []
+    query = _FORM_PLURAL_RE.sub(r"\1-\2", query)  # "8-Ks" is a form, not a company "Ks"
     for clause in _CLAUSE_SPLIT_RE.split(_POSSESSIVE_RE.sub("", query)):
         runs: list[list[str]] = [[]]
         for token in _NAME_TOKEN_RE.findall(clause):

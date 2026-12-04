@@ -704,7 +704,7 @@ def concept_answer(intent: Intent) -> tuple[str, list[str]]:
     examples = [c.example for c in concepts if c.example]
     lines += ["", f"> {DISCLOSURE}"]
     if examples:
-        lines.append(f"> To see real figures cited from a filing, ask about a company — for example: "
+        lines.append(f"> To see real figures cited from a filing, ask about a company, for example: "
                      f"_{examples[0]}_")
     return "\n".join(lines), claims
 

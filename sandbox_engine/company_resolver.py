@@ -257,6 +257,9 @@ FINANCIAL_STOP_WORDS: frozenset[str] = frozenset({
 _POSSESSIVE_RE = re.compile(r"['’]s\b")
 _CASHTAG_RE = re.compile(r"\$([A-Za-z]{1,5}(?:[.\-][A-Za-z]{1,2})?)\b")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+|&")
+#: "8-Ks", "10-Qs": a plural form type. Tokenised as "8" + "Ks", the "Ks" would
+#: name KS Bancorp.
+_FORM_PLURAL_RE = re.compile(r"\b(\d{1,2})-([KQkq])s\b")
 _TICKER_TOKEN_RE = re.compile(r"^[A-Z]{2,5}$")
 #: Longest company name, in tokens, the prose scan will try to match.
 _MAX_NAME_TOKENS = 6
@@ -343,6 +346,44 @@ _NAME_END_WORDS = (_SUFFIX_TOKENS - {"and", "com"}) | frozenset({
     "holding", "holdings", "group", "industries", "technologies", "systems",
     "enterprises", "partners", "ventures", "dynamics", "labs",
 })
+
+
+#: Given names common enough that "<name> <Capitalised word>" is read as a
+#: person ("Tim Cook"), not as the one-word company of the same name (TIM S.A.).
+_GIVEN_NAMES: frozenset[str] = frozenset({
+    "adam", "alex", "amy", "andy", "anne", "anthony", "ben", "bill", "brian", "carl", "charles", "chris",
+    "dan", "daniel", "dara", "dave", "david", "don", "donald", "doug", "elon", "emma", "eric", "frank",
+    "gary", "george", "ginni", "greg", "howard", "james", "jamie", "jane", "jason", "jeff", "jensen",
+    "jeremy", "jerry", "jim", "joe", "john", "jonathan", "joseph", "julie", "karen", "ken", "kenneth",
+    "kevin", "larry", "laura", "linda", "lisa", "lloyd", "mark", "mary", "matt", "michael", "mike", "nick",
+    "patrick", "paul", "peter", "phil", "philip", "ray", "richard", "rick", "robert", "roger", "ron",
+    "ryan", "safra", "sam", "sarah", "satya", "scott", "sergey", "steve", "steven", "stephen", "sundar",
+    "susan", "thomas", "tim", "tom", "tony", "walter", "warren", "william",
+})
+
+
+def _is_person_name(tokens: list[str], start: int, n: int) -> bool:
+    """Whether a one-token match is the first name of "<Given> <Surname>".
+
+    "Which 8-K concerns the transition of Tim Cook?" names no company, but
+    "Tim" is an exact match for TIM S.A. Answering for it is answering about an
+    unrelated issuer, so the match is dropped and the question is not resolved
+    (AMBIGUOUS: "please name a company"). Only one-token matches are dropped: a
+    two-token company ("Jack Henry") is matched whole, longest first, before
+    this is asked.
+    """
+    if n != 1 or start + 1 >= len(tokens):
+        return False
+    first, last = tokens[start], tokens[start + 1]
+    return (
+        first.lower() in _GIVEN_NAMES
+        and _is_capitalized(first)
+        and _is_capitalized(last)
+        and last.isalpha()
+        and len(last) >= 3
+        and last.lower() not in _NAME_END_WORDS
+        and last.upper() not in FINANCIAL_STOP_WORDS
+    )
 
 
 def _inside_other_name(tokens: list[str], start: int, n: int, norm: str) -> bool:
@@ -532,7 +573,7 @@ class CompanyIndex:
             ticker = _normalize_ticker(cashtag.group(1))
             return Resolution(RESOLVED, self._by_ticker.get(ticker), ticker=ticker, matched=cashtag.group(0))
 
-        tokens = _TOKEN_RE.findall(_POSSESSIVE_RE.sub("", text))
+        tokens = _TOKEN_RE.findall(_POSSESSIVE_RE.sub("", _FORM_PLURAL_RE.sub(r"\1-\2", text)))
         stop = [t.upper() in FINANCIAL_STOP_WORDS for t in tokens]
         contested: Optional[Resolution] = None
         for n in range(min(_MAX_NAME_TOKENS, len(tokens)), 0, -1):
@@ -554,6 +595,8 @@ class CompanyIndex:
                     continue
                 outcome = self._outcome(records, " ".join(span))
                 if outcome.status == RESOLVED and _inside_other_name(tokens, start, n, norm):
+                    continue
+                if outcome.status == RESOLVED and _is_person_name(tokens, start, n):
                     continue
                 if outcome.status == RESOLVED:
                     rank = self._rank.get(outcome.company.cik, len(self._rank))

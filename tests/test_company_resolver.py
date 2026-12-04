@@ -492,3 +492,47 @@ class TestLongerUnknownCompanyName(unittest.TestCase):
     def test_unknown_holdings_name_does_not_resolve_to_its_first_word(self):
         res = self.index.find_in_text("What are the risk factors of Apple Banana Holdings?")
         self.assertIsNone(res.company)
+
+
+class TestPersonNamesAndFormPlurals(unittest.TestCase):
+    """A person's name or a form type is not a company (ticket 16).
+
+    "Which 8-K concerns Tim Cook?" named no company, yet "Tim" is an exact match
+    for TIM S.A.; "8-Ks" tokenised to "8" + "Ks", which prefix-matches KS
+    Bancorp. Both used to start a cold-start fetch for an unrelated issuer.
+    """
+
+    def setUp(self):
+        self.index = CompanyIndex.from_sec_payload({
+            "0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."},
+            "1": {"cik_str": 1826168, "ticker": "TIMB", "title": "TIM S.A."},
+            "2": {"cik_str": 1000, "ticker": "KSBI", "title": "KS BANCORP INC"},
+            "3": {"cik_str": 2000, "ticker": "JKHY", "title": "Jack Henry & Associates, Inc."},
+            "4": {"cik_str": 3000, "ticker": "TSLA", "title": "Tesla, Inc."},
+        })
+
+    def test_a_given_name_and_surname_is_not_the_company_of_the_same_first_name(self):
+        for q in ("Which 8-K filing concerns the transition of Tim Cook?", "What did Tim Cook say?",
+                  "Tim Cook's retirement plans"):
+            self.assertEqual(self.index.find_in_text(q).status, "not_found", q)
+
+    def test_the_real_company_in_the_same_question_still_wins(self):
+        self.assertEqual(self.index.find_in_text("What did Tim Cook say about Apple's revenue?").ticker, "AAPL")
+        self.assertEqual(self.index.find_in_text("If Tim Cook leaves Apple").ticker, "AAPL")
+
+    def test_the_company_itself_still_resolves(self):
+        self.assertEqual(self.index.find_in_text("Tim results").ticker, "TIMB")      # lowercase: not a surname
+        self.assertEqual(self.index.find_in_text("What is TIM S.A. revenue?").ticker, "TIMB")
+        self.assertEqual(self.index.find_in_text("What is Jack Henry's revenue?").ticker, "JKHY")  # two-token name
+
+    def test_only_given_names_are_treated_as_people(self):
+        # "Apple Watch" and "Tesla Motors" are a company followed by a product or a noun.
+        self.assertEqual(self.index.find_in_text("How is Apple Watch selling?").ticker, "AAPL")
+        self.assertEqual(self.index.find_in_text("How is Tesla Energy doing?").ticker, "TSLA")
+
+    def test_a_plural_form_type_is_not_a_company(self):
+        for q in ("How many 8-Ks did Zorblax file?", "How many 10-Qs are in the corpus?", "List the 8-ks"):
+            self.assertEqual(self.index.find_in_text(q).status, "not_found", q)
+        self.assertEqual(self.index.find_in_text("How many 8-Ks did Apple file?").ticker, "AAPL")
+        # A company really called KS Bancorp still resolves.
+        self.assertEqual(self.index.find_in_text("What is KS Bancorp's revenue?").ticker, "KSBI")
