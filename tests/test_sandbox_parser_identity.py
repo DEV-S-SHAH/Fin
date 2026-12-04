@@ -14,9 +14,9 @@ Run with::
 from __future__ import annotations
 
 import shutil
-from unittest import mock
 import tempfile
 import unittest
+from unittest import mock
 
 import pandas as pd
 from pathlib import Path
