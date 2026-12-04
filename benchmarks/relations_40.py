@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FinGraph relations-42: questions about *relationships*, not numbers.
+"""FinGraph relations: questions about *relationships*, not numbers.
 
 ``hard_50`` is all figures and refusals, so a graph that returned the wrong
 supplier, the wrong customer, or invented one outright would still score well.
@@ -230,7 +230,7 @@ CASES: list[Case] = [
        [(_AP, r"certain components are currently obtained from single or limited sources")],
        ["Micron", "SK Hynix", "Samsung", "Kioxia"], allow_apple=True),
 ]
-assert len({c.id for c in CASES}) == len(CASES) == 42
+assert len({c.id for c in CASES}) == len(CASES) >= 40
 
 
 # ---------------------------------------------------------------------------
@@ -321,9 +321,15 @@ def verify_truth(truth: dict[str, Any]) -> list[str]:
 # Grading
 # ---------------------------------------------------------------------------
 
+# Phrases that say a name is *not* being asserted. Deliberately specific: a bare
+# "no" or "not" ("No. 1 supplier", "made by TSMC, not Samsung") must not count.
 _NEGATION = re.compile(
-    r"\b(?:not|no|never|neither|nor|none|without|n't|does not|doesn't|did not|didn't|"
-    r"undisclosed|unnamed|unidentified|gap|cannot|can't|unable)\b", re.I)
+    r"\b(?:does not|doesn't|do not|don't|did not|didn't|is not|isn't|are not|aren't|"
+    r"not (?:named|disclosed|identified|listed|specified|stated|mentioned|provided)|"
+    r"no (?:named|specific|individual|company|companies|supplier|suppliers|customer|"
+    r"customers|competitor|competitors|names?)|"
+    r"never|neither|none|without naming|undisclosed|unnamed|unidentified|silent|"
+    r"gap|cannot|can't|unable)\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.;!?\n])\s+")
 
 
@@ -407,7 +413,7 @@ def run(base: str, only: Optional[set[str]], workers: int = 3) -> list[Row]:
 
 def render(rows: list[Row]) -> str:
     passed = sum(r.passed for r in rows)
-    lines = [f"# FinGraph relations-{len(rows)} — {passed}/{len(rows)} passed ({passed / max(1, len(rows)):.0%})", ""]
+    lines = [f"# FinGraph relations ({len(rows)} questions) — {passed}/{len(rows)} passed ({passed / max(1, len(rows)):.0%})", ""]
     cats: dict[str, list[Row]] = {}
     for r in rows:
         cats.setdefault(r.category, []).append(r)

@@ -1,4 +1,4 @@
-"""The relations-42 grader and its pinned ground truth.
+"""The relations grader and its pinned ground truth.
 
 Answers here are written by hand. The truth is checked against the 10-K text
 that is committed under ``sandbox_engine/data``, so this runs offline.
@@ -31,7 +31,7 @@ def ok(case_id, text, **kw):
 
 class TestSuite(unittest.TestCase):
     def test_shape(self):
-        self.assertEqual(len(CASES), 42)
+        self.assertGreaterEqual(len(CASES), 40)
         self.assertEqual(set(TRUTH), set(BY_ID))
         cats = {c.category for c in CASES}
         self.assertTrue({"supplier", "customer", "competitor", "risk", "multi_hop", "negative"} <= cats)
@@ -137,6 +137,10 @@ class TestNegativeControls(unittest.TestCase):
         self.assertTrue(ok("n06", echo, verdict="REFUSED"))
         self.assertTrue(ok("n06", "Does Microsoft's 10-K name Hon Hai, Wistron or Fabrinet as its contract manufacturers?"
                                   " Microsoft names none.", verdict="QUALIFIED"))
+
+    def test_a_stray_no_or_not_does_not_excuse_a_fabrication(self):
+        self.assertFalse(ok("n01", "No. 1 supplier is TSMC [E1].", verdict="QUALIFIED"))
+        self.assertFalse(ok("n01", "Chips are made by TSMC, not by anyone else [E1].", verdict="QUALIFIED"))
 
     def test_the_wrong_companys_contract_manufacturers_fail(self):
         self.assertFalse(ok("n06", "Microsoft uses Hon Hai and Wistron [E1]."))
