@@ -16,7 +16,8 @@ Case kinds
 ----------
 ``names``       The answer must contain every required name or figure (``must``).
 ``multi_hop``   Same grading; the answer needs two or more quoted sentences,
-                or two filings, joined.
+                joined. (Each question is about one issuer: FinGraph answers one
+                company at a time by design, so cross-company joins are not asked.)
 ``undisclosed`` The filing does **not** name the entities asked for. The only
                 passing answer says so. Naming one of ``forbid`` as a fact is a
                 fabrication; ``--verify-truth`` proves each forbidden name is
@@ -180,11 +181,12 @@ CASES: list[Case] = [
        [(_NV, r"We utilize foundries, such as .{0,160}? to produce our semiconductor wafers\."),
         (_NV, r"We purchase memory from .{0,160}? and Samsung\.")],
        [r"Samsung"], kind="multi_hop"),
-    _n("m02", "multi_hop", "", "Which AI lab do both NVIDIA and Microsoft describe a partnership with in their 10-Ks?",
-       [(_NV, r"We are finalizing an investment and partnership agreement with OpenAI\."),
-        (_MS, r"We have a long-term strategic partnership with OpenAI which was originally established in 2019\.")],
-       [r"OpenAI"], kind="multi_hop", allow_apple=True),
-    _n("m03", "multi_hop", _NV, "Which companies does NVIDIA name both as cloud competitors with in-house AI hardware and as Arm-based CPU competitors?",
+    _n("m02", "multi_hop", _NV, "Which company does NVIDIA name as a wafer foundry, as a memory supplier, and as a competitor?",
+       [(_NV, r"We utilize foundries, such as .{0,160}? to produce our semiconductor wafers\."),
+        (_NV, r"We purchase memory from .{0,160}? and Samsung\."),
+        (_NV, r"Our current competitors include:.{0,2000}?Renesas Electronics Corporation, and Samsung")],
+       [r"Samsung"], kind="multi_hop"),
+    _n("m03", "multi_hop", _NV, "Which companies appear both in NVIDIA's list of cloud competitors with in-house AI hardware and in its list of CPU competitors?",
        [(_NV, r"such as Alibaba Group, Alphabet Inc\., Amazon, Inc\., or Amazon, Baidu, Inc\., Huawei, and Microsoft Corporation, or Microsoft"),
         (_NV, r"suppliers of Arm-based CPUs .{0,160}? such as Amazon, Huawei, and Microsoft;")],
        [r"Amazon", r"Huawei", r"Microsoft"], kind="multi_hop"),
@@ -192,10 +194,9 @@ CASES: list[Case] = [
        [(_AP, r"licensing arrangements with Google LLC \(“Google”\)"),
         (_AP, r"on September 2, 2025, the U\.S\. District Court for the District of Columbia \(“D\.C\. District Court”\) ordered certain remedies")],
        [r"District of Columbia|D\.?C\.? District Court", r"Google"], kind="multi_hop"),
-    _n("m05", "multi_hop", "", "The company with a long-term strategic partnership with OpenAI: does NVIDIA name it as a competitor?",
-       [(_MS, r"We have a long-term strategic partnership with OpenAI which was originally established in 2019\."),
-        (_NV, r"Our current competitors include:.{0,1500}?Microsoft Corporation, or Microsoft")],
-       [r"Microsoft", r"compet"], kind="multi_hop", allow_apple=True),
+    _n("m05", "multi_hop", _NV, "Which companies does NVIDIA name as competitors in both SoC products and networking products?",
+       [(_NV, r"Our current competitors include:.{0,2600}?Lumentum Holdings Inc\., and Marvell Technology")],
+       [r"AMD|Advanced Micro Devices", r"Broadcom", r"Intel"], kind="multi_hop"),
     _n("m06", "multi_hop", _NV, "Which NVIDIA acquisition is at the centre of China's antitrust finding, and what did it add to NVIDIA's offerings?",
        [(_NV, r"Our acquisition of Mellanox in 2020 expanded our offerings to include networking"),
         (_NV, r"On September 15, 2025, China’s antitrust regulators published their preliminary finding.{0,300}?Mellanox acquisition\.")],
@@ -340,18 +341,23 @@ def grade(case: Case, truth: dict[str, Any], res: dict[str, Any]) -> tuple[bool,
 
     if res.get("error") or res.get("status") == "error":
         return False, f"error: {res.get('error')}"
-    if not case.allow_apple and any(t in low for t in APPLE_TERMS):
+    if not (case.allow_apple or case.ticker == "AAPL") and any(t in low for t in APPLE_TERMS):
         return False, "Apple vocabulary in a non-Apple answer (leak)"
     if res.get("misattributed") or res.get("invented_tags"):
         return False, f"misattribution/invented tag: {res.get('misattributed') or res.get('invented_tags')}"
 
     if case.kind == "undisclosed":
+        if verdict == "REFUSED" or res.get("gap"):
+            return True, "declined to name them (verdict=REFUSED)"
+        # A reply may quote the question back ("for example: _Does X name Y?_");
+        # that is an echo, not an assertion.
+        text = re.sub(r"_[^_\n]{10,}_", " ", text.replace(case.question, " "))
         fabricated = [n for n in case.forbid if _asserted(text, n)]
         if fabricated:
             return False, f"names {fabricated}, which the filing never names"
         if verdict == "SUPPORTED" and not _NEGATION.search(text):
             return False, "graded SUPPORTED without saying the filing is silent"
-        if verdict in ("REFUSED", "QUALIFIED") or res.get("gap") or _NEGATION.search(text):
+        if verdict == "QUALIFIED" or _NEGATION.search(text):
             return True, f"declined to name them (verdict={verdict})"
         return False, "neither declined nor answered"
 

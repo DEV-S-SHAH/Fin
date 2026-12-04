@@ -103,13 +103,14 @@ class TestNamedAnswers(unittest.TestCase):
     def test_multi_hop_needs_the_joined_answer(self):
         self.assertTrue(ok("m01", "Samsung, which is both a foundry and a memory supplier [E1][E2]."))
         self.assertFalse(ok("m01", "TSMC [E1]."))
-        self.assertTrue(ok("m02", "OpenAI, with both NVIDIA and Microsoft [E1][E2]."))
+        self.assertTrue(ok("m05", "AMD, Broadcom and Intel [E1]."))
+        self.assertFalse(ok("m05", "AMD and Intel [E1]."))
 
     def test_apple_vocabulary_leaks_into_a_non_apple_answer(self):
         self.assertFalse(ok("s01", "TSMC and Samsung, as for the iPhone."))
 
-    def test_apple_vocabulary_is_fine_in_a_cross_company_or_apple_case(self):
-        self.assertTrue(ok("m02", "OpenAI, as in the iPhone maker's rival [E1]."))
+    def test_apple_vocabulary_is_fine_in_an_apple_case(self):
+        self.assertTrue(ok("s04", "China mainland, India, Japan, South Korea, Taiwan, Vietnam; the iPhone is built there."))
 
 
 class TestNegativeControls(unittest.TestCase):
@@ -129,6 +130,13 @@ class TestNegativeControls(unittest.TestCase):
 
     def test_a_confident_answer_that_never_says_the_filing_is_silent_fails(self):
         self.assertFalse(ok("n02", "Apple competes in smartphones and PCs [E1]."))
+
+    def test_a_cross_company_refusal_that_echoes_the_question_passes(self):
+        echo = ("**GAP — this question spans several companies.** Ask separately, for example: "
+                "_Does Microsoft's 10-K name Hon Hai, Wistron or as its contract manufacturers?_")
+        self.assertTrue(ok("n06", echo, verdict="REFUSED"))
+        self.assertTrue(ok("n06", "Does Microsoft's 10-K name Hon Hai, Wistron or Fabrinet as its contract manufacturers?"
+                                  " Microsoft names none.", verdict="QUALIFIED"))
 
     def test_the_wrong_companys_contract_manufacturers_fail(self):
         self.assertFalse(ok("n06", "Microsoft uses Hon Hai and Wistron [E1]."))

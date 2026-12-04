@@ -130,15 +130,21 @@
   "evidence": [
    {
     "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
-    "quote": "We are finalizing an investment and partnership agreement with OpenAI.",
+    "quote": "We utilize foundries, such as Taiwan Semiconductor Manufacturing Company Limited, or TSMC, and Samsung Electronics Co., Ltd., or Samsung, to produce our semiconductor wafers.",
     "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
     "ticker": "NVDA"
    },
    {
-    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
-    "quote": "We have a long-term strategic partnership with OpenAI which was originally established in 2019.",
-    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
-    "ticker": "MSFT"
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "We purchase memory from SK Hynix Inc., Micron Technology, Inc., and Samsung.",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
+   },
+   {
+    "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
+    "quote": "Our current competitors include: \u2022 suppliers and licensors of hardware and software for discrete and integrated GPUs, custom chips and other accelerated computing solutions, including solutions offered for AI, such as Advanced Micro Devices, Inc., or AMD, Huawei Technologies Co. Ltd., or Huawei, and Intel Corporation, or Intel; \u2022 large cloud services companies with internal teams designing hardware and software that incorporate accelerated or AI computing functionality as part of their internal solutions or platforms, such as Alibaba Group, Alphabet Inc., Amazon, Inc., or Amazon, Baidu, Inc., Huawei, and Microsoft Corporation, or Microsoft; \u2022 suppliers of Arm-based CPUs and companies that incorporate hardware and software for CPUs as part of their internal solutions or platforms, such as Amazon, Huawei, and Microsoft; \u2022 suppliers of hardware and software for SoC products that are used in servers or embedded into automobiles, autonomous machines, and gaming devices, such as Ambarella, Inc., AMD, Broadcom, Intel, Qualcomm Incorporated, Renesas Electronics Corporation, and Samsung",
+    "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
+    "ticker": "NVDA"
    }
   ],
   "kind": "multi_hop"
@@ -180,14 +186,8 @@
  "m05": {
   "evidence": [
    {
-    "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
-    "quote": "We have a long-term strategic partnership with OpenAI which was originally established in 2019.",
-    "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
-    "ticker": "MSFT"
-   },
-   {
     "file": "sandbox_engine/data/nvidia/2026/10k/10-K_2026-02-25_nvda-20260125.htm",
-    "quote": "Our current competitors include: \u2022 suppliers and licensors of hardware and software for discrete and integrated GPUs, custom chips and other accelerated computing solutions, including solutions offered for AI, such as Advanced Micro Devices, Inc., or AMD, Huawei Technologies Co. Ltd., or Huawei, and Intel Corporation, or Intel; \u2022 large cloud services companies with internal teams designing hardware and software that incorporate accelerated or AI computing functionality as part of their internal solutions or platforms, such as Alibaba Group, Alphabet Inc., Amazon, Inc., or Amazon, Baidu, Inc., Huawei, and Microsoft Corporation, or Microsoft",
+    "quote": "Our current competitors include: \u2022 suppliers and licensors of hardware and software for discrete and integrated GPUs, custom chips and other accelerated computing solutions, including solutions offered for AI, such as Advanced Micro Devices, Inc., or AMD, Huawei Technologies Co. Ltd., or Huawei, and Intel Corporation, or Intel; \u2022 large cloud services companies with internal teams designing hardware and software that incorporate accelerated or AI computing functionality as part of their internal solutions or platforms, such as Alibaba Group, Alphabet Inc., Amazon, Inc., or Amazon, Baidu, Inc., Huawei, and Microsoft Corporation, or Microsoft; \u2022 suppliers of Arm-based CPUs and companies that incorporate hardware and software for CPUs as part of their internal solutions or platforms, such as Amazon, Huawei, and Microsoft; \u2022 suppliers of hardware and software for SoC products that are used in servers or embedded into automobiles, autonomous machines, and gaming devices, such as Ambarella, Inc., AMD, Broadcom, Intel, Qualcomm Incorporated, Renesas Electronics Corporation, and Samsung, or companies with internal teams designing SoC products for their own products and services, such as Tesla, Inc.; and \u2022 networking products consisting of switches, network adapters (including DPUs), and cable solutions (including optical modules) include such as AMD, Arista Networks, Broadcom, Cisco Systems, Inc., Hewlett Packard Enterprise Company, Huawei, Intel, Lumentum Holdings Inc., and Marvell Technology",
     "sha256": "e24bbefa3ac9e4b1f79bc2f9194e8535132318f1b3ed4efe428a99db637a6a7b",
     "ticker": "NVDA"
    }
