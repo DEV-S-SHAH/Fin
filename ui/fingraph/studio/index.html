@@ -100,6 +100,7 @@
           </button>
           <kbd id="history-search-kbd" class="hsearch__kbd" aria-hidden="true">⌘K</kbd>
         </div>
+        <div id="history-account" class="history__account" hidden></div>
         <p class="history__foot">Chats are saved in this browser only.</p>
       </div>
     </aside>
@@ -144,10 +145,21 @@
       <div class="graph-toolbar" role="toolbar" aria-label="Graph view controls">
         <button id="g-zoom-out" class="graph-toolbar__btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
         <button id="g-zoom-in" class="graph-toolbar__btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-        <button id="g-fit" class="graph-toolbar__btn" type="button" title="Fit the graph to the screen">Fit</button>
+        <button id="g-fit" class="graph-toolbar__btn" type="button" title="Fit the whole graph in view">Fit</button>
+        <button id="g-reset" class="graph-toolbar__btn" type="button" title="Reset filters and view">Reset</button>
+        <span class="graph-toolbar__sep" aria-hidden="true"></span>
+        <button id="g-connected" class="graph-toolbar__btn" type="button" aria-pressed="false" title="Show only the selected node and what it connects to directly">Connected</button>
+        <button id="g-legend-toggle" class="graph-toolbar__btn" type="button" aria-pressed="false" title="Explain node and edge styles">Legend</button>
+        <button id="g-search" class="graph-toolbar__btn" type="button" title="Search the graph (/)" aria-label="Search the graph">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
+        </button>
       </div>
 
-      <div id="legend" hidden></div>
+      <div id="legend" class="graph-legend-card" hidden></div>
+      <div class="graph-state" id="graph-state" role="status" aria-live="polite">
+        <div class="graph-state__spinner" aria-hidden="true"></div>
+        <p class="graph-state__title">Loading graph…</p>
+      </div>
       <span class="chip chip--primary chip--dot graph-cited" id="graph-cited" hidden
         title="Highlighted nodes are the ones this answer cites.">Cited in answer</span>
       <span class="chip graph-count" id="graph-count">0 nodes</span>
@@ -225,6 +237,22 @@
             </select>
           </div>
 
+          <!-- Document type, reporting period, neighbourhood -->
+          <div class="side-panel-section">
+            <div class="side-panel-section-title">Document type</div>
+            <select id="side-doc-select" class="select select--sm"><option value="ALL">All documents</option></select>
+          </div>
+          <div class="side-panel-section">
+            <div class="side-panel-section-title">Reporting period</div>
+            <select id="side-period-select" class="select select--sm"><option value="ALL">All periods</option></select>
+          </div>
+          <div class="side-panel-section">
+            <label class="side-panel-check">
+              <input type="checkbox" id="side-connected-toggle">
+              <span class="side-panel-label">Only directly connected to selection</span>
+            </label>
+          </div>
+
           <!-- Node Types -->
           <div class="side-panel-section">
             <div class="side-panel-section-title">Node types</div>
@@ -243,12 +271,12 @@
             
             <div class="side-slider-row">
               <span>Node size</span>
-              <input type="range" id="side-node-size" min="0.7" max="1.4" step="0.1" value="1">
+              <input type="range" id="side-node-size" aria-label="Node size" min="0.7" max="1.4" step="0.1" value="1">
             </div>
 
             <div class="side-slider-row">
               <span>Link width</span>
-              <input type="range" id="side-link-size" min="0.5" max="2.0" step="0.2" value="1">
+              <input type="range" id="side-link-size" aria-label="Link width" min="0.5" max="2.0" step="0.2" value="1">
             </div>
 
             <div class="side-slider-row">
@@ -274,25 +302,25 @@
               <span>Repulsion</span>
               <span class="side-slider-val" id="phys-repulsion-val">-240</span>
             </div>
-            <input type="range" id="side-phys-repulsion" min="-600" max="0" step="10" value="-240">
+            <input type="range" id="side-phys-repulsion" aria-label="Repulsion" min="-600" max="0" step="10" value="-240">
 
             <div class="side-slider-row">
               <span>Gravity</span>
               <span class="side-slider-val" id="phys-gravity-val">0.06</span>
             </div>
-            <input type="range" id="side-phys-gravity" min="0" max="0.5" step="0.01" value="0.06">
+            <input type="range" id="side-phys-gravity" aria-label="Gravity" min="0" max="0.5" step="0.01" value="0.06">
 
             <div class="side-slider-row">
               <span>Link distance</span>
               <span class="side-slider-val" id="phys-link-val">70</span>
             </div>
-            <input type="range" id="side-phys-link" min="30" max="200" step="5" value="70">
+            <input type="range" id="side-phys-link" aria-label="Link distance" min="30" max="200" step="5" value="70">
 
             <div class="side-slider-row">
               <span>Collision</span>
               <span class="side-slider-val" id="phys-collision-val">1.1</span>
             </div>
-            <input type="range" id="side-phys-collision" min="0.5" max="2.5" step="0.1" value="1.1">
+            <input type="range" id="side-phys-collision" aria-label="Collision" min="0.5" max="2.5" step="0.1" value="1.1">
 
             <button class="btn btn--ghost btn--sm" id="side-phys-reset-btn">Reset physics</button>
           </details>

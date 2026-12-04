@@ -210,3 +210,6 @@ svg { display: block; }
 @keyframes pt-blink { to { opacity: 0.2; } }
 
 @keyframes answer-in { from { opacity: 0; } }
+
+@keyframes graph-spin { to { transform: rotate(360deg); } }
+@keyframes working-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }

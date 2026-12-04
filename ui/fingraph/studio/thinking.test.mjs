@@ -41,7 +41,7 @@ test("progress reads as tasks done out of planned", () => {
 
 test("a direct answer plans no graph search", () => {
   assert.deepEqual(planFor("GENERAL"), ["routing", "synthesis"]);
-  assert.equal(taskTitle("synthesis", { route: "GENERAL" }), "Answering directly — no graph search needed");
+  assert.equal(taskTitle("synthesis", { route: "GENERAL" }), "Answering directly, no graph search needed");
 });
 
 test("stages read as tool calls, naming the company once it is known", () => {

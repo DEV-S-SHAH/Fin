@@ -10,7 +10,7 @@
    --------------------------------------------------------------------------
    Every app page (studio, answer, graph, provenance, compare, company) takes
    its look from the landing page: black, hairline borders, pill controls, one
-   orange-red accent, mono eyebrow labels. Kept last so it settles conflicts
+   orange-red accent, no decorative kicker labels. Kept last so it settles conflicts
    with the earlier layers instead of fighting them rule by rule.
    ══════════════════════════════════════════════════════════════════════════ */
 
@@ -93,7 +93,7 @@ a.btn:hover { text-decoration: none; color: var(--text); }
   box-shadow: 0 0 0 3px rgba(255, 60, 0, 0.12);
 }
 
-/* section labels read as the landing page's mono eyebrow */
+/* panel and field titles are data labels in mono caps */
 
 .field__label,
 .panel__title,
@@ -132,18 +132,6 @@ a.btn:hover { text-decoration: none; color: var(--text); }
   box-shadow: var(--shadow-3);
 }
 
-.keygate__eyebrow {
-  display: inline-block;
-  margin-bottom: 16px;
-  padding: 5px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-full);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
 
 .keygate__title { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 8px; }
 
@@ -387,3 +375,143 @@ a.brand:hover .brand__name { color: var(--text); }
 /* question: right-aligned bubble, text inside it reads left */
 
 .turn { gap: var(--chat-gap); min-width: 0; }
+
+@media (max-width: 859px) {
+  .topbar__collapse { width: 44px; height: 44px; min-height: 44px; }
+  .topbar .brand { min-height: 44px; }
+}
+
+/* Glass dose cap (R-10). Blur earns its place only where a surface floats over
+   moving content: the graph toolbar and reopen button over the canvas, and the
+   scrim behind a dialog. Everything else sits on a solid hairline surface, which
+   is what DESIGN.md's Hairline Rule asks for. Blur on a near-opaque fill showed
+   nothing and cost a compositing layer per panel. */
+.qa-header,
+.qa-header__box,
+.keypanel,
+.drawer__head,
+.search--compact,
+.toast,
+.loading-overlay,
+.side-search__panel,
+.graph-hint,
+.graph-count,
+.graph-inspector,
+.graph-side-panel,
+.graph-empty,
+.graph-kb-hint,
+.mobile-nav {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* The translucent fills relied on the blur to stay legible over the graph or a
+   scrolling answer; without it they need to be solid. */
+.qa-header,
+.drawer__head,
+.search--compact,
+.side-search__panel,
+.graph-hint,
+.graph-count,
+.graph-empty,
+.graph-kb-hint,
+.graph-side-panel,
+.graph-inspector,
+.mobile-nav {
+  background: var(--surface-1);
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   17. Plexo layer — type, shape, motion
+   --------------------------------------------------------------------------
+   Sizing and motion taken from getplexo.app, colours left as FinGraph's own:
+   Geist body / Archivo display / Geist Mono eyebrows; pill buttons with an
+   embossed ("3D") primary that lifts on hover; 12-28px card radii; hairline
+   borders at 7% white; links that draw an underline from the left; a 2px
+   focus ring with a 5px offset. Last in the file so it wins the cascade.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+html { scroll-behavior: smooth; }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+h1, h2, h3, .keygate__title, .company-hero__name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+/* field and panel titles: 11px mono caps. Data labels only, never a kicker above a heading. */
+.field__label, .panel__title, .qa-label, .ask__label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--eyebrow-ls);
+  text-transform: uppercase;
+}
+
+/* primary button: solid accent, embossed, lifts on hover, presses on active */
+.btn--primary {
+  color: #fff;
+  background: linear-gradient(180deg, var(--accent-strong), var(--accent));
+  background-color: var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  text-shadow: 0 1px 1px rgba(80, 25, 0, 0.35);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 10px 30px -12px rgba(255, 60, 0, 0.55);
+  transition: transform var(--dur) ease, box-shadow var(--dur) ease, filter var(--dur) ease;
+}
+.btn--primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--accent-strong), var(--accent));
+  background-color: var(--accent-strong);
+  border-color: rgba(255, 255, 255, 0.16);
+  transform: translateY(-2px);
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 14px 40px -12px rgba(255, 60, 0, 0.7);
+}
+.btn--primary:active:not(:disabled) { transform: translateY(1px); filter: brightness(0.97); }
+.btn { min-height: 40px; padding: 0 20px; font-size: 14px; }
+.btn--sm { min-height: 32px; padding: 0 14px; font-size: 13px; }
+.btn--icon { width: 40px; padding: 0; }
+.btn--sm.btn--icon { width: 32px; }
+
+/* inputs and cards take Plexo's radii */
+.input, .textarea { border-radius: var(--r-md); }
+.select { border-radius: var(--r-full); }
+.panel, .card, .keygate__card, .bubble { border-radius: var(--r-xl); }
+.table-wrap, .codeblock { border-radius: var(--r-lg); }
+.keygate__card { border-radius: var(--r-2xl); }
+
+/* text links: underline draws in from the left */
+.keygate__text a, .prose a, .answer a:not(.btn):not(.cite) {
+  text-decoration: none;
+  background: linear-gradient(currentColor, currentColor) left calc(100% - 1px) / 0 1px no-repeat;
+  transition: color var(--dur), background-size 0.25s ease;
+}
+.keygate__text a:hover, .prose a:hover, .answer a:not(.btn):not(.cite):hover {
+  color: var(--accent);
+  background-size: 100% 1px;
+}
+
+/* focus ring: 2px, offset 5px */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 5px;
+}
+.cite:focus-visible { outline-offset: 2px; }
+
+/* topbar: 56px, frosted */
+.topbar { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn--primary, .btn--primary:hover:not(:disabled) { transform: none; transition: none; }
+}

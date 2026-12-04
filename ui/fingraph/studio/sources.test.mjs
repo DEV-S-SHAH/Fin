@@ -64,3 +64,36 @@ test("only http(s) links are followed", () => {
   assert.equal(hostOf(""), "");
   assert.deepEqual(groupSources(null), []);
 });
+
+import { provenanceSummary, formLabel, isReported } from "./sources.js";
+
+test("a filing source carries its form name and reporting period", () => {
+  const [card] = groupSources([filing("E1", "x", { fiscal_year: "2025", fiscal_period: "FY" })]);
+  assert.equal(card.formLabel, "Annual report");
+  assert.equal(card.period, "FY2025");
+  assert.equal(card.filed, "2026-02-17");
+  const [q] = groupSources([filing("E2", "y", { form: "10-Q", fiscal_year: "2025", fiscal_period: "Q3" })]);
+  assert.equal(q.period, "Q3 FY2025");
+  assert.equal(formLabel("zzz"), "ZZZ");
+});
+
+test("reported means STATED; derived and inferred are worked out", () => {
+  assert.equal(isReported("STATED"), true);
+  assert.equal(isReported("DERIVED"), false);
+});
+
+test("provenance summary tells the four kinds of answer apart", () => {
+  const one = groupSources([filing("E1", "a")]);
+  const two = groupSources([filing("E1", "a"), filing("E2", "b", { form: "10-Q", url: "https://www.sec.gov/q-index.htm" })]);
+  assert.equal(provenanceSummary({ route: "GENERAL" }, []).kind, "general");
+  assert.equal(provenanceSummary({ route: "KNOWN", provenance_mix: { STATED: 2 } }, one).kind, "filing");
+  assert.equal(provenanceSummary({ route: "KNOWN", provenance_mix: { STATED: 2 } }, two).kind, "multi");
+  const calc = provenanceSummary({ route: "KNOWN", provenance_mix: { STATED: 2, DERIVED: 1 } }, two);
+  assert.equal(calc.kind, "calculated");
+  assert.equal(calc.docs, 2);
+  assert.equal(calc.calculated, 1);
+});
+
+test("a graph answer that cited no filing is not presented as filing-based", () => {
+  assert.equal(provenanceSummary({ route: "KNOWN", provenance_mix: {} }, []).kind, "general");
+});

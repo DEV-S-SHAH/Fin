@@ -142,6 +142,15 @@ The benchmark is `python -m benchmarks.hard_50` (50 hard US-company questions; g
 
 ---
 
+## 7a. UI DESIGN RULES
+
+Every page (landing, auth, studio, answer, graph, provenance, compare, company) follows the **UI rules in `DESIGN.md`**. The ones agents most often break:
+- **No eyebrow, kicker, overline or pill label above a heading.** The heading names its section.
+- Mono uppercase is for data (tags, verdicts, tickers, figures), never to introduce a heading.
+- 8px spacing grid, one accent (`#FF3C00`), hairline borders, no card inside a card.
+- Landing figures come from the live graph (`/api/landing/snapshot`), never hardcoded. A missing value is shown as a gap.
+- Do not change the palette, the provenance colours or the allow-listed asset set without review.
+
 ## 8. SECURITY & PERFORMANCE
 
 ### Security

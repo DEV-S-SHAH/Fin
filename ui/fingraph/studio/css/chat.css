@@ -305,7 +305,6 @@
   height: 6px;
   border-radius: 50%;
   background: var(--primary);
-  animation: status-pulse 1.5s ease-in-out infinite;
 }
 
 @media (max-width: 520px) {
@@ -1408,7 +1407,6 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 
 .think__spark svg { width: 16px; height: 16px; }
 
-.think.is-running .think__spark svg { animation: think-twinkle 1.6s ease-in-out infinite; }
 
 .think.is-stopped .think__spark { color: var(--red, #e5484d); }
 
@@ -1990,8 +1988,6 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 .msg__answer .prose h4,
 .msg__answer .prose h5 {
   margin-top: 1.4em;
-  padding-left: 10px;
-  border-left: 3px solid var(--accent);
   font-size: 1.02em;
   font-weight: 650;
   line-height: 1.35;
@@ -2003,23 +1999,23 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 
 .msg__answer .prose li { padding-left: 0.2em; }
 
-.msg__answer .prose li::marker { color: var(--accent); font-weight: 700; }
+.msg__answer .prose li::marker { color: var(--text-muted); }
 
 .msg__answer .prose blockquote {
   margin-left: 0;
   padding: 10px 14px;
-  border-left: 3px solid var(--accent);
+  border-left: 2px solid var(--border-strong);
   border-radius: 0 10px 10px 0;
-  background: rgba(255, 60, 0, 0.05);
+  background: var(--surface-2);
   color: var(--text-muted);
   font-style: normal;
 }
 
-.msg__answer .prose hr { border-top-color: rgba(255, 60, 0, 0.25); }
+.msg__answer .prose hr { border-top-color: var(--border); }
 
 .msg__answer .prose code { background: var(--surface-3); border: 1px solid var(--border); border-radius: 6px; padding: 0.1em 0.4em; font-size: 0.88em; }
 
-.msg__answer .prose .math--display { border-left: 3px solid var(--accent); background: rgba(255, 60, 0, 0.04); }
+.msg__answer .prose .math--display { border-left: 0; background: var(--surface-2); }
 
 .msg__answer .prose .table-wrap { border-color: rgba(255, 255, 255, 0.1); background: #050505; }
 
@@ -2062,7 +2058,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
   transition: border-color 200ms var(--ease-out, ease), box-shadow 200ms var(--ease-out, ease);
 }
 
-.composer:focus-within { border-color: var(--border-strong); box-shadow: none; }
+.composer:focus-within { border-color: var(--border-focus); box-shadow: 0 0 0 3px var(--accent-ring); }
 
 .composer__input {
   flex: 1 1 auto;
@@ -2272,4 +2268,605 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 .chatbar__input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
 
 /* working state: solid text that breathes, replacing the gradient sweeps */
-@keyframes working-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+/* Phone touch targets: 44px minimum (R-03). Desktop sizes are unchanged. */
+@media (max-width: 859px) {
+  .composer__send { width: 44px; height: 44px; }
+  .chatbar__more { width: 44px; height: 44px; }
+}
+
+/* ==========================================================================
+   Answer flow, the way a chat assistant reads
+   --------------------------------------------------------------------------
+   Process line (quiet, expandable)  ->  answer prose  ->  verdict  ->
+   sources  ->  next questions  ->  actions. Presentation only: the markup,
+   the verdict text, the tags and the citations are untouched.
+
+   Why each choice:
+   - The process is a text line plus a rail of small dots, not a bordered card
+     with numbered circles. It is the least important thing on screen once the
+     answer lands, so it stops competing with it.
+   - A SUPPORTED verdict is a compact line under the answer. QUALIFIED,
+     REFUSED and ungraded keep their tinted card ABOVE the answer: those are the
+     verdicts a reader must see before relying on a figure.
+   - Orange stays on interaction (hover, focus, citations). The step markers,
+     timer and list glyphs were decoration, so they are neutral now.
+   ========================================================================== */
+
+/* the question: one flat surface, no gradient */
+
+.msg--user .bubble {
+  background: var(--surface-3);
+  border: 0;
+  border-radius: 18px;
+}
+
+/* --- process: a line, then a rail ----------------------------------------- */
+
+.think.pt {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+  margin-bottom: 0;
+}
+
+.think.pt .think__head { padding: 4px 8px 4px 0; min-height: 32px; border-radius: 8px; }
+
+.think.pt .think__label { font-weight: 500; }
+
+.think.pt.is-running .think__label { color: var(--text); }
+
+.think.pt .think__time,
+.think.pt.is-running .think__time {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.think.pt .think__now { color: var(--text-muted); }
+
+/* the dot only exists while something is running, or when the run stopped */
+.think.pt .pt-status { display: none; }
+.think.pt.is-running .pt-status,
+.think.pt.is-stopped .pt-status { display: block; width: 7px; height: 7px; }
+
+.think.pt .think__body {
+  margin: 2px 0 6px 4px;
+  padding: 6px 0 0 18px;
+  border-top: 0;
+  border-left: 1px solid var(--border);
+}
+
+.pt-steps { margin: 0; }
+
+.pt-step { display: block; padding-bottom: 14px; }
+
+.pt-step:last-child { padding-bottom: 2px; }
+
+/* the body's own left border is the rail, so the per-step connector goes */
+.pt-step:not(:last-child)::before,
+.pt-step[data-state="done"]:not(:last-child)::before { display: none; }
+
+.pt-marker {
+  position: absolute;
+  left: -23px;
+  top: 6px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-1);
+}
+
+.pt-marker::before { content: none; }
+
+.pt-step[data-state="active"] .pt-marker {
+  border-color: var(--accent);
+  border-right-color: transparent;
+}
+
+.pt-step[data-state="done"] .pt-marker { border-color: var(--text-faint); background: var(--text-faint); }
+
+.pt-step[data-state="done"] .pt-marker::before,
+.pt-step[data-state="failed"] .pt-marker::before { content: none; }
+
+.pt-step[data-state="failed"] .pt-marker { border-color: var(--red); background: var(--red); }
+
+.pt-step[data-state="pending"] { opacity: 0.55; }
+
+.pt-name { font-weight: 500; }
+
+.pt-ev { border-color: var(--border); background: none; }
+
+/* --- answer text ---------------------------------------------------------- */
+
+.msg__answer .prose { font-size: 16px; line-height: 1.7; }
+
+/* --- verdict: compact when it only confirms, a card when it needs attention - */
+
+.msg__answer .verdict--SUPPORTED {
+  order: 3;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  gap: 6px;
+}
+
+.msg__answer .verdict--SUPPORTED .verdict__icon { width: 16px; height: 16px; }
+
+.msg__answer .verdict--SUPPORTED .verdict__icon svg { width: 10px; height: 10px; }
+
+.msg__answer .verdict--SUPPORTED .verdict__label { font-size: 13.5px; font-weight: 600; }
+
+.msg__answer .verdict--SUPPORTED .verdict__desc { font-size: 12.5px; }
+
+.msg__answer .verdict--SUPPORTED .mixbar { max-width: 120px; height: 3px; margin-top: 2px; }
+
+.msg__answer .verdict--QUALIFIED,
+.msg__answer .verdict--REFUSED,
+.msg__answer .verdict--SYNTHESISED { order: 0; padding: 10px 14px; border-radius: 12px; }
+
+/* --- sources: a quiet label and small cards ------------------------------- */
+
+.srcfoot { padding-top: 0; border-top: 0; }
+
+.srcfoot__title,
+.followups__title {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-muted);
+}
+
+.srccard { padding: 6px 10px; border-radius: 10px; background: none; }
+
+/* --- next questions: plain rows with hairlines, not pills ------------------ */
+
+.followups__list { flex-direction: column; flex-wrap: nowrap; gap: 0; }
+
+.followup {
+  width: 100%;
+  padding: 10px 2px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: var(--text-muted);
+}
+
+.followup::before { content: none; }
+
+.followup:hover,
+.followup:focus-visible { background: none; color: var(--text); }
+
+.followup:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-ring); border-radius: 8px; }
+
+/* --- actions under the answer (they had no styling at all) ----------------- */
+
+.msg__actions { display: flex; align-items: center; gap: 2px; margin-top: -4px; }
+
+.msg__actions[hidden] { display: none; }
+
+.msg__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.msg__btn:hover,
+.msg__btn[aria-expanded="true"] { border: 0; background: var(--surface-2); color: var(--text); }
+
+.msg__btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+
+.msg__btn--icon { width: 32px; padding: 0; }
+
+.msg__btn--icon svg { width: 16px; height: 16px; }
+
+.msg__n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.msg__n:empty { display: none; }
+
+.msg__meta { margin-left: auto; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 859px) {
+  .msg__btn { min-height: 44px; padding: 0 12px; }
+  .msg__btn--icon { width: 44px; }
+  .followup { padding: 13px 2px; }
+  .think.pt .think__head { min-height: 44px; }
+}
+
+/* A gap explanation is information, not a fault. The verdict card above it already
+   carries the red, so repeating it here made one refusal read as two alarms.
+   Real errors keep .notice--bad. */
+.notice--note { border-color: var(--border); background: none; color: var(--text-muted); }
+
+/* ==========================================================================
+   After the answer: grade, sources, provenance
+   --------------------------------------------------------------------------
+   The reader's next question is "can I rely on this figure, and where is it
+   from?" So the order is: the grade (one line), the sources (one row per
+   document, its quoted lines folded under it), then the Provenance ledger on
+   request. Why each choice:
+   - The grade is one line because a confirmed grade is one fact. Four stacked
+     parts (icon, sentence, bar, legend) said it four times. The tag-mix bar
+     only draws when there is a mix to compare.
+   - Sources are ruled rows, not boxed cards: a document has a name, a date and
+     a host, which is a list, not a set of tiles.
+   - The ledger keeps DESIGN.md's tag colour on the left edge, because that edge
+     carries the tag. Everything else about a row (box, fill, pill) is gone.
+   ========================================================================== */
+
+/* --- grade line ----------------------------------------------------------- */
+
+.msg__answer .verdict--SUPPORTED {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+
+.msg__answer .verdict--SUPPORTED .verdict__top { flex: 0 0 auto; }
+
+.msg__answer .verdict--SUPPORTED .verdict__desc { flex: 1 1 240px; margin: 0; }
+
+.msg__answer .verdict--SUPPORTED .mix-legend { flex: 0 0 auto; }
+
+.msg__answer .verdict--SUPPORTED .mixbar { order: 9; flex: none; width: 160px; max-width: 100%; }
+
+/* --- sources: ruled rows -------------------------------------------------- */
+
+.srcfoot { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
+
+.srcrows { list-style: none; margin: 4px 0 0; padding: 0; }
+
+.srcrow { padding: 9px 0; }
+
+.srcrow + .srcrow { border-top: 1px solid var(--border); }
+
+.srcrow__main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: 8px;
+}
+
+a.srcrow__main::after {
+  /* marks a link that leaves the studio, so it is the one arrow on the row */
+  content: "\2197";
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+a.srcrow__main:hover .srcrow__title { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--accent); }
+
+a.srcrow__main:hover::after { color: var(--text); }
+
+a.srcrow__main:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+
+.srcrow__text { display: flex; flex-direction: column; min-width: 0; line-height: 1.4; }
+
+.srcrow__title { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+
+.srcrow__meta { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the quoted lines hang under their own document, aligned with its title */
+.srcrow .srcfoot__quotes { margin: 6px 0 0 30px; }
+
+.srcrow .srcfoot__quotes > summary { font-size: 12.5px; padding: 2px 0; }
+
+.srcrow .srcfoot__list { gap: 10px; }
+
+.srcrow .srcfoot__quote { font-size: 13.5px; line-height: 1.55; color: var(--text); quotes: none; }
+
+/* --- provenance ledger: one row per graded sentence ------------------------ */
+
+.msg__detail .meta-row { margin: 4px 0 8px; gap: 4px 14px; }
+
+.msg--bot > .msg__detail .meta-row .chip:not(.chip--bad) {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.prov-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 0 14px;
+  padding: 11px 0 11px 14px;
+  border: 0;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0;
+  background: none;
+}
+
+.prov-row + .prov-row {
+  margin-top: 0;
+  background-image: linear-gradient(var(--border), var(--border));
+  background-size: calc(100% - 14px) 1px;
+  background-position: right top;
+  background-repeat: no-repeat;
+}
+
+.prov-badge {
+  padding: 1px 0 0;
+  border-radius: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* the edge carries the tag (DESIGN.md), set after the .prov-row shorthand above */
+.prov-row--STATED { border-left-color: var(--green); }
+.prov-row--DERIVED { border-left-color: var(--primary); }
+.prov-row--INFERRED { border-left-color: var(--amber); }
+.prov-row--EXTERNAL { border-left-color: var(--violet); }
+.prov-row--GAP { border-left-color: var(--red); }
+
+.prov-row--STATED .prov-badge { color: var(--green); }
+.prov-row--DERIVED .prov-badge { color: var(--primary); }
+.prov-row--INFERRED .prov-badge { color: var(--amber); }
+.prov-row--EXTERNAL .prov-badge { color: var(--violet); }
+.prov-row--GAP .prov-badge { color: var(--red); }
+
+.prov-row__text { font-size: 14px; line-height: 1.6; color: var(--text); white-space: pre-line; }
+
+.prov-row__reason { margin-top: 6px; font-size: 12.5px; }
+
+.prov-row__flags { margin-top: 8px; gap: 6px; align-items: center; }
+
+.prov-row__flags .flag { padding: 0; background: none; }
+
+/* --- trace ----------------------------------------------------------------- */
+
+.msg__detail .trace {
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+@media (max-width: 859px) {
+  .prov-row { grid-template-columns: 64px minmax(0, 1fr); gap: 0 10px; }
+  .srcrow { padding: 4px 0; }
+  .srcrow__main { min-height: 44px; }
+  .srcrow .srcfoot__quotes { margin-left: 0; }
+  .srcrow .srcfoot__quotes > summary { min-height: 44px; display: flex; align-items: center; }
+}
+
+/* ==========================================================================
+   Answer area: reading, provenance line, sources
+   --------------------------------------------------------------------------
+   Presentation only. The provenance line replaces the verdict card: it says
+   where the answer came from in one row and opens for the detail. Colour is
+   kept for what needs a second look (not backed by filings, qualified,
+   refused); a plain filing answer stays neutral.
+   ========================================================================== */
+
+/* --- reading: one heading scale, comfortable measure, figures that line up -- */
+
+.msg__answer .prose { max-width: none; font-variant-numeric: tabular-nums; }
+
+.msg__answer .prose > p,
+.msg__answer .prose > ul,
+.msg__answer .prose > ol,
+.msg__answer .prose > blockquote { max-width: 70ch; }
+
+.msg__answer .prose h3,
+.msg__answer .prose h4,
+.msg__answer .prose h5 {
+  margin: 1.6em 0 0.45em;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+.msg__answer .prose > h3:first-child,
+.msg__answer .prose > h4:first-child,
+.msg__answer .prose > h5:first-child { margin-top: 0; }
+
+.msg__answer .prose h3 + *,
+.msg__answer .prose h4 + *,
+.msg__answer .prose h5 + * { margin-top: 0; }
+
+/* the numbers an investor looks for first */
+.msg__answer .prose .metric { color: var(--text); font-weight: 650; }
+
+.msg__answer .prose strong.metric { background: var(--surface-3); border-radius: 4px; padding: 0 4px; margin: 0 -1px; }
+
+.msg__answer .prose td.metric,
+.msg__answer .prose th.metric { font-weight: 650; }
+
+.msg__answer .prose .table-wrap { max-width: 100%; overflow-x: auto; border-radius: 10px; }
+
+.msg__answer .prose td:not(:first-child),
+.msg__answer .prose th:not(:first-child) { font-variant-numeric: tabular-nums; }
+
+/* --- provenance line ------------------------------------------------------- */
+
+.provline { order: 3; font-size: 13px; color: var(--text-muted); }
+
+.provline--warn,
+.provline--bad { order: 0; }
+
+.provline__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 32px;
+  padding: 4px 4px 4px 0;
+  list-style: none;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.provline__head::-webkit-details-marker { display: none; }
+
+.provline__head:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+
+.provline__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); flex: none; }
+
+.provline--ok .provline__dot { background: var(--green); }
+
+.provline--warn .provline__dot { background: var(--amber); }
+
+.provline--bad .provline__dot { background: var(--red); }
+
+.provline__eyebrow { color: var(--text-faint); font-size: 12px; }
+
+.provline__label { color: var(--text); font-weight: 600; font-size: 13.5px; }
+
+.provline__chip {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* the only tinted text: a status the reader should not skim past */
+.provline--warn .provline__chip--status { color: var(--amber); border-color: rgba(255, 176, 32, 0.35); }
+
+.provline--bad .provline__chip--status,
+.provline__chip--bad { color: var(--red); border-color: rgba(248, 113, 113, 0.35); }
+
+.provline__chev { margin-left: auto; display: inline-flex; color: var(--text-faint); transition: transform var(--dur-fast) var(--ease); }
+
+.provline__chev svg { width: 14px; height: 14px; }
+
+.provline[open] .provline__chev { transform: rotate(180deg); }
+
+.provline__head:hover .provline__chev { color: var(--text); }
+
+.provline__body {
+  display: grid;
+  gap: 8px;
+  margin: 2px 0 4px 15px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.provline__body p { margin: 0; line-height: 1.55; }
+
+.provline__note { color: var(--text); }
+
+.provline__fact { font-weight: 600; color: var(--text); }
+
+.provline__verdict { color: var(--text-muted); }
+
+.provline__verdict strong { color: var(--text); font-weight: 600; }
+
+.provline .mixbar { max-width: 220px; height: 4px; }
+
+/* --- sources: collapsed by default, organised when open -------------------- */
+
+.srcfoot { order: 5; margin-top: 0; padding-top: 0; border-top: 0; }
+
+.srcfoot__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  list-style: none;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.srcfoot__head::-webkit-details-marker { display: none; }
+
+.srcfoot__head:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+
+.srcfoot__head .srcfoot__title { font-size: 13px; font-weight: 600; color: var(--text); }
+
+.srcfoot__count { font-size: 12.5px; color: var(--text-muted); }
+
+.srcfoot__chev { display: inline-flex; color: var(--text-faint); transition: transform var(--dur-fast) var(--ease); }
+
+.srcfoot__chev svg { width: 14px; height: 14px; }
+
+.srcfoot[open] > .srcfoot__head .srcfoot__chev { transform: rotate(180deg); }
+
+.srcfoot__head:hover .srcfoot__chev { color: var(--text); }
+
+.srcfoot .srcrows {
+  margin: 6px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-1);
+}
+
+.srcfoot .srcrow { padding: 10px 14px; }
+
+.srcrow__meta { display: flex; flex-wrap: wrap; gap: 0 6px; white-space: normal; overflow: visible; }
+
+.srcrow__fact + .srcrow__fact::before { content: "\00b7"; margin-right: 6px; color: var(--text-faint); }
+
+.srcrow__where { font-size: 12px; color: var(--text-faint); }
+
+a.srcrow__main:hover { background: var(--surface-2); }
+
+/* evidence chain */
+
+.srcrow .chain { margin: 8px 0 0 30px; }
+
+.chain > summary { cursor: pointer; color: var(--text-muted); font-size: 12.5px; padding: 2px 0; }
+
+.chain > summary:hover { color: var(--text); }
+
+.chain__group { margin-top: 8px; }
+
+.chain__label { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--text); }
+
+.chain__hint { font-weight: 400; color: var(--text-faint); }
+
+.chain__tag { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+
+.chain .srcfoot__body { flex-direction: column; }
+
+/* the provenance panel's own explanation of its count */
+.prov-explain { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--text-muted); }
+
+.prov-explain strong { color: var(--text); font-weight: 600; }
+
+/* Provenance and Trace: buttons a reader can see, not bare text */
+.msg__btn--detail { border: 1px solid var(--border); background: var(--surface-1); color: var(--text); }
+
+.msg__btn--detail:hover { border: 1px solid var(--border-strong); }
+
+.msg__btn--detail[aria-expanded="true"] { border: 1px solid var(--border-strong); background: var(--surface-3); }
+
+.msg__actions { gap: 6px; }

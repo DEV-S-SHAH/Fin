@@ -5,6 +5,8 @@ The Studio-family pages (`/app`, `/company/:ticker`, `/answer`, `/graph`,
 edit anywhere in it could break every page, and every page downloaded every
 rule. Each page now links only the modules it uses.
 
+> **Design rules:** every module follows the UI rules in `/DESIGN.md`. No eyebrow, kicker or pill label above a heading; mono uppercase is for data only.
+
 ## Modules, in cascade order
 
 | # | File | Owns | Pages |

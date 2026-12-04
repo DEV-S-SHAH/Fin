@@ -1,42 +1,60 @@
-/* FinGraph Answer View — dedicated GraphRAG answer experience.
- *
- * Reuses the same collaborators as the Studio: api.js, graph.js, answer.js,
- * reports.js, runDetails.js, store.js, util.js — but with an answer-first
- * layout and automatic question execution from the URL.
- */
-
+// GENERATED from ui/src/answer/app.ts - edit the .ts, then run `npm run build` in ui/.
 import {
-  askStream, fetchCompanies, fetchEntities, fetchGraph,
-  fetchRoute, fetchStats, saveRagState,
+  askStream,
+  fetchCompanies,
+  fetchEntities,
+  fetchGraph,
+  fetchRoute,
+  fetchStats,
+  saveRagState
 } from "/static/api.js";
 import { AnswerView } from "/static/answer.js";
 import { GraphView } from "/static/graph.js";
 import { ReportsPanel } from "/static/reports.js";
 import { RunDetailsPanel } from "/static/runDetails.js";
 import { ExecutionCard } from "/static/executionCard.js";
-
 import { set, setCollection, state, subscribe } from "/static/store.js";
 import {
-  $, announce, clear, debounce, el, fmtNumber, loadPref, prettyType,
-  savePref, toast, typeColor, stampLogos,
+  $,
+  announce,
+  clear,
+  debounce,
+  el,
+  fmtNumber,
+  loadPref,
+  prettyType,
+  savePref,
+  toast,
+  typeColor,
+  stampLogos
 } from "/static/util.js";
-
 const processOk = true;
 const processNote = "";
 const currentTrace = null;
 const currentRoute = "KNOWN";
 const currentTicker = null;
-
 const PROCESS_PLANS = {
   KNOWN: ["routing", "traversal", "synthesis"],
-  COLD_START: ["routing", "fetching", "extraction", "stitching", "traversal", "synthesis"],
+  COLD_START: ["routing", "fetching", "extraction", "stitching", "traversal", "synthesis"]
 };
-
 const processPlan = (route) => PROCESS_PLANS[route] || PROCESS_PLANS.KNOWN;
-
-const ROUTE_PROBE_MS = 1000;
-
+const ROUTE_PROBE_MS = 1e3;
 class AnswerApp {
+  abort;
+  answer;
+  currentRoute;
+  currentTicker;
+  currentTrace;
+  entityTerm;
+  executionCard;
+  graph;
+  phaseMessage;
+  processNote;
+  processOk;
+  reports;
+  runDetails;
+  timer;
+  timerStarted;
   constructor() {
     this.graph = new GraphView($("graph-canvas"), {
       onSelect: (node) => {
@@ -46,10 +64,10 @@ class AnswerApp {
       tooltip: $("graph-tooltip"),
       tooltipHost: $("graph-panel"),
       inspector: $("graph-inspector"),
-      sidePanel: $("graph-side-panel"),
+      sidePanel: $("graph-side-panel")
     });
     this.answer = new AnswerView({
-      onCite: (id) => this.focusCitation(id),
+      onCite: (id) => this.focusCitation(id)
     });
     this.reports = new ReportsPanel();
     this.runDetails = new RunDetailsPanel();
@@ -60,7 +78,6 @@ class AnswerApp {
     this.currentRoute = "KNOWN";
     this.currentTicker = null;
   }
-
   async #checkAuth() {
     try {
       const res = await fetch("/api/reports", { credentials: "include", cache: "no-store" });
@@ -69,7 +86,6 @@ class AnswerApp {
       return false;
     }
   }
-
   async start() {
     stampLogos();
     this.#restorePreferences();
@@ -78,9 +94,7 @@ class AnswerApp {
     this.#wireStore();
     this.answer.empty();
     this.#renderSamples(this.sampleQuestions([]));
-
     this.#renderGraphState();
-
     const [stats, companies] = await Promise.allSettled([fetchStats(), fetchCompanies()]);
     if (stats.status === "fulfilled") this.#applyStats(stats.value);
     else this.#statsFailed(stats.reason);
@@ -89,22 +103,18 @@ class AnswerApp {
       this.#renderIssuers();
       this.#renderSamples(this.sampleQuestions(companies.value.companies || []));
     }
-
     await this.showWholeGraph();
-
     const shared = new URLSearchParams(location.search).get("q");
     if (shared) {
       $("qa-input").value = shared;
       await this.ask();
     }
   }
-
   #renderIssuers() {
     const count = state.companies?.length || state.stats?.companies || 0;
-    const el = $("stat-issuers");
-    if (el) el.textContent = count ? fmtNumber(count) : "—";
+    const el2 = $("stat-issuers");
+    if (el2) el2.textContent = count ? fmtNumber(count) : "\u2014";
   }
-
   #applyStats(stats) {
     set({ stats, rag: stats });
     this.#renderIssuers();
@@ -121,15 +131,13 @@ class AnswerApp {
     this.#renderLegend();
     this.applyRagState(stats);
   }
-
   #statsFailed(error) {
     const nodes = $("stat-nodes");
-    if (nodes) nodes.textContent = "—";
+    if (nodes) nodes.textContent = "\u2014";
     const edges = $("stat-edges");
-    if (edges) edges.textContent = "—";
+    if (edges) edges.textContent = "\u2014";
     toast(`could not read the graph stats: ${error.message}`, "bad");
   }
-
   toggleType(key) {
     const hidden = new Set(state.hiddenTypes);
     if (hidden.has(key)) hidden.delete(key);
@@ -138,48 +146,36 @@ class AnswerApp {
     this.graph.setHiddenTypes(hidden);
     this.#syncTypeControls();
   }
-
   #syncTypeControls() {
     for (const row of $("legend").querySelectorAll(".legend-row")) {
       row.setAttribute("aria-pressed", state.hiddenTypes.has(row.dataset.type) ? "false" : "true");
     }
   }
-
   applyRagState(state_) {
     const backend = state_?.rag_backend || "";
     const model = state_?.rag_model || "";
     const where = { nvidia: "NVIDIA NIM", ollama: "local Ollama" }[backend];
-    const label = where ? `${model} · ${where}` : "no model available";
-
+    const label = where ? `${model} \xB7 ${where}` : "no model available";
     const chip = $("model-chip-inline");
-    chip.textContent = where ? `${shortModel(model)} · ${where}` : "answering disabled";
+    chip.textContent = where ? `${shortModel(model)} \xB7 ${where}` : "answering disabled";
     chip.className = `chip chip--dot ${where ? "" : "chip--bad"}`;
     chip.title = state_?.rag_reason || "";
-
     set({ rag: state_ });
-
     const blocked = backend === "none" || state_?.rag_stored_key_rejected;
     $("ask-btn").disabled = blocked;
-    $("qa-input").placeholder = blocked
-      ? "Answering is off until a model is available — see the note below."
-      : "e.g. What was Apple's total net sales in fiscal 2025, and how much came from the Americas segment?";
+    $("qa-input").placeholder = blocked ? "Answering is off until a model is available \u2014 see the note below." : "e.g. What was Apple's total net sales in fiscal 2025, and how much came from the Americas segment?";
     $("keypanel").hidden = !blocked;
     if (!blocked) return;
-
     const bits = [];
     if (state_.rag_reason) bits.push(state_.rag_reason);
     if (state_.rag_stored_key_rejected) bits.push("Paste a different key below, or start the local model.");
     else bits.push("Get a key at https://build.nvidia.com and paste it below.");
-    if (!state_.rag_ollama_reachable) bits.push("Or run `ollama serve` then `ollama pull llama3.2` and press “use local model”.");
-    else bits.push((state_.rag_ollama_models || []).length
-      ? `The local server is up with ${state_.rag_ollama_models.join(", ")}.`
-      : "The local server is up but has no models pulled yet.");
-
+    if (!state_.rag_ollama_reachable) bits.push("Or run `ollama serve` then `ollama pull llama3.2` and press \u201Cuse local model\u201D.");
+    else bits.push((state_.rag_ollama_models || []).length ? `The local server is up with ${state_.rag_ollama_models.join(", ")}.` : "The local server is up but has no models pulled yet.");
     $("key-note").textContent = bits.join(" ");
     $("use-local").hidden = !state_.rag_ollama_reachable;
     $("key-forget").hidden = state_.rag_key_source !== "browser";
   }
-
   async #postRag(body) {
     try {
       this.applyRagState(await saveRagState(body));
@@ -187,7 +183,6 @@ class AnswerApp {
       $("key-note").textContent = error.message;
     }
   }
-
   async loadEntities() {
     const term = this.entityTerm || "";
     try {
@@ -198,7 +193,6 @@ class AnswerApp {
       toast(`entity search failed: ${error.message}`, "bad");
     }
   }
-
   openSearch() {
     this.graph?.openSidePanel?.();
     const results = $("entity-results");
@@ -207,7 +201,6 @@ class AnswerApp {
     $("side-panel-search")?.classList.add("is-expanded");
     this.#renderEntities();
   }
-
   closeSearch({ keepTerm = true } = {}) {
     const results = $("entity-results");
     if (results) results.hidden = true;
@@ -215,32 +208,23 @@ class AnswerApp {
     $("side-panel-search")?.classList.remove("is-expanded");
     if (!keepTerm) this.#clearFilter();
   }
-
   #renderEntities() {
     const host = clear($("entity-list"));
     const term = (this.entityTerm || "").toLowerCase();
     const rows = state.entities.filter((entity) => {
       if (!term) return true;
-      return [entity.name, entity.entity_type, entity.description]
-        .some((value) => String(value ?? "").toLowerCase().includes(term));
+      return [entity.name, entity.entity_type, entity.description].some((value) => String(value ?? "").toLowerCase().includes(term));
     });
-
-    $("entity-count").textContent = term
-      ? `${fmtNumber(rows.length)} ${rows.length === 1 ? "match" : "matches"}`
-      : `Type to search ${fmtNumber(state.stats?.nodes ?? 0)} entities`;
-
+    $("entity-count").textContent = term ? `${fmtNumber(rows.length)} ${rows.length === 1 ? "match" : "matches"}` : `Type to search ${fmtNumber(state.stats?.nodes ?? 0)} entities`;
     if (!rows.length) {
-      host.append(el("li", {}, el("div", { class: "empty", text: term
-        ? "No matching entities — try a different term"
-        : `Type to search ${fmtNumber(state.stats?.nodes ?? 0)} entities (companies, filings, segments, metrics, events)` })));
+      host.append(el("li", {}, el("div", { class: "empty", text: term ? "No matching entities \u2014 try a different term" : `Type to search ${fmtNumber(state.stats?.nodes ?? 0)} entities (companies, filings, segments, metrics, events)` })));
       return;
     }
-
     const fragment = document.createDocumentFragment();
     for (const entity of rows) {
       const type = entity.entity_type || "";
       const isSelected = state.selected === entity.id;
-      const labelHint = entity.label_hint ? ` · ${entity.label_hint}` : "";
+      const labelHint = entity.label_hint ? ` \xB7 ${entity.label_hint}` : "";
       const item = el("li", {}, el("button", {
         class: "entity",
         type: "button",
@@ -249,24 +233,23 @@ class AnswerApp {
         "aria-selected": isSelected ? "true" : "false",
         "aria-current": isSelected ? "true" : "false",
         title: entity.description || entity.name,
-        onclick: () => this.#chooseEntity(entity.id),
+        onclick: () => this.#chooseEntity(entity.id)
       }, [
         el("span", { class: "entity__dot", style: `background:${typeColor(type)}` }),
         el("span", { class: "entity__name", html: highlightTerm(entity.name, term) }),
-        el("span", { class: "entity__type", text: prettyType(type) + labelHint }),
+        el("span", { class: "entity__type", text: prettyType(type) + labelHint })
       ]));
       fragment.append(item);
     }
     host.append(fragment);
   }
-
   async showWholeGraph() {
     set({ graphLoading: true });
     try {
       const payload = await fetchGraph({ hops: state.hops, limit: Number(state.graphLimit) });
       set({ graph: payload, selected: null });
       const counts = this.graph.setData(payload, { fresh: true });
-      $("graph-count").textContent = `${fmtNumber(counts.nodes)} nodes · ${fmtNumber(counts.links)} links`;
+      $("graph-count").textContent = `${fmtNumber(counts.nodes)} nodes \xB7 ${fmtNumber(counts.links)} links`;
       this.#showCitationBadge();
     } catch (error) {
       toast(`graph query failed: ${error.message}`, "bad");
@@ -274,7 +257,6 @@ class AnswerApp {
       set({ graphLoading: false });
     }
   }
-
   async focusEntity(id) {
     set({ selected: id });
     this.#renderEntities();
@@ -283,13 +265,12 @@ class AnswerApp {
       const payload = await fetchGraph({ seed: id, hops: state.hops, limit: Number(state.graphLimit) });
       set({ graph: payload });
       const counts = this.graph.setData(payload, { fresh: true });
-      $("graph-count").textContent = `${fmtNumber(counts.nodes)} nodes · ${fmtNumber(counts.links)} links`;
+      $("graph-count").textContent = `${fmtNumber(counts.nodes)} nodes \xB7 ${fmtNumber(counts.links)} links`;
       this.#showCitationBadge();
     } catch (error) {
       toast(`graph query failed: ${error.message}`, "bad");
     }
   }
-
   #chooseEntity(id) {
     this.closeSearch();
     if (!this.graph.focus(id)) {
@@ -299,7 +280,6 @@ class AnswerApp {
       this.#renderEntities();
     }
   }
-
   focusCitation(id) {
     if (this.graph.focus(id)) {
       set({ selected: id });
@@ -307,23 +287,18 @@ class AnswerApp {
       if (window.matchMedia("(max-width: 859px)").matches) this.setView("graph");
       return;
     }
-    toast("that entity is not in the current view — loading its neighbourhood", "");
+    toast("that entity is not in the current view \u2014 loading its neighbourhood", "");
     this.focusEntity(id);
   }
-
   #renderGraphState() {
     const count = state.graph?.nodes?.length ?? 0;
-    $("graph-count").textContent = count
-      ? `${fmtNumber(count)} nodes · ${fmtNumber(state.graph?.edges?.length ?? 0)} links`
-      : "0 nodes";
+    $("graph-count").textContent = count ? `${fmtNumber(count)} nodes \xB7 ${fmtNumber(state.graph?.edges?.length ?? 0)} links` : "0 nodes";
   }
-
   #wireStore() {
     subscribe((_, keys) => {
       if (keys.includes("graph")) this.#renderGraphState();
     });
   }
-
   #renderLegend() {
     const host = clear($("legend"));
     const types = state.stats?.entity_types || [];
@@ -336,15 +311,14 @@ class AnswerApp {
         dataset: { type: key },
         "aria-pressed": state.hiddenTypes.has(key) ? "false" : "true",
         title: `Show or hide ${prettyType(type)}`,
-        onclick: () => this.toggleType(key),
+        onclick: () => this.toggleType(key)
       }, [
         el("span", { class: "legend-row__dot" }),
         el("span", { text: prettyType(type) }),
-        el("span", { class: "legend-row__n", text: fmtNumber(state.stats.table_counts?.[type] ?? "") }),
+        el("span", { class: "legend-row__n", text: fmtNumber(state.stats.table_counts?.[type] ?? "") })
       ]));
     }
   }
-
   async ask() {
     const question = $("qa-input").value.trim();
     if (!question) {
@@ -356,18 +330,14 @@ class AnswerApp {
       toast("a question is already running", "bad");
       return;
     }
-
-    // Check authentication before asking
     const authed = await this.#checkAuth();
     if (!authed) {
       const returnUrl = encodeURIComponent(location.pathname + location.search);
       location.assign(`/auth?return=${returnUrl}`);
       return;
     }
-
     let route = "KNOWN";
     let ticker = null;
-
     set({ busy: true, question, streaming: "" });
     try {
       savePref("lastQuestion", question);
@@ -375,7 +345,6 @@ class AnswerApp {
       this.#setAskLabel(true);
       $("ask-btn").disabled = true;
       this.#startTimer();
-
       const probeCtl = new AbortController();
       const probeTimer = setTimeout(() => probeCtl.abort(), ROUTE_PROBE_MS);
       try {
@@ -386,20 +355,16 @@ class AnswerApp {
       } finally {
         clearTimeout(probeTimer);
       }
-
       this.currentRoute = route;
       this.currentTicker = ticker;
-
       this.answer.pending(question);
-
       if (!this.executionCard) {
         this.executionCard = new ExecutionCard();
       }
-      this.executionCard.show(question, route, ticker, () => { });
-
+      this.executionCard.show(question, route, ticker, () => {
+      });
       await this.#askStreaming(question);
     } catch (error) {
-      // Handle authentication error - redirect to auth page
       if (error.message && error.message.includes("401")) {
         const returnUrl = encodeURIComponent(location.pathname + location.search);
         location.assign(`/auth?return=${returnUrl}`);
@@ -425,21 +390,17 @@ class AnswerApp {
       this.#setAskLabel(false);
       $("ask-btn").disabled = state.rag?.rag_backend === "none";
     }
-
     if (route === "COLD_START" && ticker) {
-      toast(`nothing stored for ${ticker} — answered from a filing fetched just now, and a full ingest is queued in the background`, "");
+      toast(`nothing stored for ${ticker} \u2014 answered from a filing fetched just now, and a full ingest is queued in the background`, "");
     }
   }
-
   async #askStreaming(question) {
     this.abort = new AbortController();
     await askStream(question, (event) => this.#onStreamEvent(event), { signal: this.abort.signal });
     this.abort = null;
   }
-
   #onStreamEvent(event) {
     const { type, data } = event;
-
     if (type === "status") {
       if (data.step === "start") {
         return;
@@ -447,9 +408,7 @@ class AnswerApp {
       if (data.step === "ambiguous") {
         return;
       }
-
       if (data.message) this.#setTimerLabel(data.message);
-
       this.executionCard?.handleStatusEvent(data);
       return;
     }
@@ -468,7 +427,6 @@ class AnswerApp {
       return;
     }
     if (type !== "done") return;
-
     if (data.status === "error") {
       this.answer.error(data.error || "the server reported an error");
       this.executionCard?.handleError();
@@ -477,68 +435,55 @@ class AnswerApp {
     }
     if (data.degraded) {
     }
-
     this.#finish({
       ...data,
       question: state.question,
       text: data.answer || state.streaming,
       answer: data.answer || state.streaming,
-      route: data.route || "COLD_START",
+      route: data.route || "COLD_START"
     });
   }
-
   #finish(result) {
     set({ answer: result, streaming: "" });
     this.answer.render(result);
-
     if (result.rag) this.applyRagState(result.rag);
-    if (result.rag_backend) set({ rag: { ...(state.rag || {}), rag_backend: result.rag_backend } });
-
+    if (result.rag_backend) set({ rag: { ...state.rag || {}, rag_backend: result.rag_backend } });
     const cited = (result.used_tags || []).map((tag) => result.tag_map?.[tag]).filter(Boolean);
     setCollection("cited", new Set(cited));
     this.graph.highlightAnswer(result);
     this.#showCitationBadge();
-
     const trace = this.#buildExecutionTrace(result);
     this.currentTrace = trace;
-
     this.executionCard?.handleDoneEvent(result);
     this.executionCard?.hide();
-
-    announce(["answer", result.verdict?.toLowerCase() || result.route?.toLowerCase() || "returned",
+    announce([
+      "answer",
+      result.verdict?.toLowerCase() || result.route?.toLowerCase() || "returned",
       ...Object.entries(result.provenance_mix || {}).map(([key, value]) => `${key} ${value}`),
-      ...(result.violations || [])].filter(Boolean).join(". "));
+      ...result.violations || []
+    ].filter(Boolean).join(". "));
   }
-
   #buildExecutionTrace(result) {
     if (!result) return null;
-
     const now = Date.now();
     const startedAt = now - (result.latency_ms || 0);
-
     const stageMap = {
-      routing: 'routing',
-      fetching: 'fetching',
-      extracting: 'extraction',
-      stitching: 'stitching',
-      traversing: 'traversal',
-      traversal: 'traversal',
-      synthesis: 'synthesis'
+      routing: "routing",
+      fetching: "fetching",
+      extracting: "extraction",
+      stitching: "stitching",
+      traversing: "traversal",
+      traversal: "traversal",
+      synthesis: "synthesis"
     };
-
     const steps = [];
     const stageLatencies = result.stage_latencies_ms || {};
-
-    const isColdStart = result.route === 'COLD_START';
-    const routeStages = isColdStart
-      ? ['routing', 'fetching', 'extraction', 'stitching', 'traversal', 'synthesis']
-      : ['routing', 'traversal', 'synthesis'];
-
+    const isColdStart = result.route === "COLD_START";
+    const routeStages = isColdStart ? ["routing", "fetching", "extraction", "stitching", "traversal", "synthesis"] : ["routing", "traversal", "synthesis"];
     for (const stage of routeStages) {
       const latency = stageLatencies[stage] || 0;
       const stepKey = stageMap[stage] || stage;
-      const status = latency > 0 ? 'completed' : 'pending';
-
+      const status = latency > 0 ? "completed" : "pending";
       steps.push({
         id: stepKey,
         name: this.#getStepLabel(stepKey),
@@ -551,23 +496,21 @@ class AnswerApp {
         children: this.#getStepChildren(stepKey, result)
       });
     }
-
     if (result.answer && steps.length > 0) {
       const lastStep = steps[steps.length - 1];
-      if (lastStep.status === 'pending') {
-        lastStep.status = 'completed';
+      if (lastStep.status === "pending") {
+        lastStep.status = "completed";
         lastStep.startedAt = startedAt + (result.latency_ms || 0) - 100;
         lastStep.completedAt = now;
         lastStep.durationMs = 100;
       }
     }
-
     return {
       runId: `run-${startedAt}-${Math.random().toString(36).slice(2, 9)}`,
-      question: result.question || state.question || '',
+      question: result.question || state.question || "",
       ticker: result.ticker,
       company: result.ticker,
-      status: result.status === 'error' ? 'failed' : 'success',
+      status: result.status === "error" ? "failed" : "success",
       startedAt,
       completedAt: now,
       durationMs: result.latency_ms,
@@ -579,52 +522,47 @@ class AnswerApp {
       error: result.error
     };
   }
-
   #getStepLabel(stepKey) {
     const labels = {
-      routing: 'Entity Resolution',
-      fetching: 'Filing Acquisition',
-      extraction: 'Fact Extraction',
-      stitching: 'Graph Stitching',
-      traversal: 'Graph Retrieval',
-      synthesis: 'Answer Synthesis'
+      routing: "Entity Resolution",
+      fetching: "Filing Acquisition",
+      extraction: "Fact Extraction",
+      stitching: "Graph Stitching",
+      traversal: "Graph Retrieval",
+      synthesis: "Answer Synthesis"
     };
     return labels[stepKey] || stepKey;
   }
-
   #getStepMessage(stepKey) {
     const messages = {
-      routing: 'Matching the question to a known entity in the graph',
-      fetching: 'Fetching the latest SEC filing from EDGAR',
-      extraction: 'Extracting financial facts and relationships from the filing',
-      stitching: 'Stitching extracted facts onto the knowledge graph',
-      traversal: 'Traversing the graph to retrieve relevant context',
-      synthesis: 'Composing the final answer from retrieved evidence'
+      routing: "Matching the question to a known entity in the graph",
+      fetching: "Fetching the latest SEC filing from EDGAR",
+      extraction: "Extracting financial facts and relationships from the filing",
+      stitching: "Stitching extracted facts onto the knowledge graph",
+      traversal: "Traversing the graph to retrieve relevant context",
+      synthesis: "Composing the final answer from retrieved evidence"
     };
-    return messages[stepKey] || '';
+    return messages[stepKey] || "";
   }
-
   #getStepDetails(stepKey, result) {
     const details = {};
     const stageLatencies = result.stage_latencies_ms || {};
     const latency = stageLatencies[stepKey];
     if (latency) {
-      details['Latency'] = `${latency}ms`;
+      details["Latency"] = `${latency}ms`;
     }
     return details;
   }
-
   #getStepChildren(stepKey, result) {
     const children = [];
     const stageLatencies = result.stage_latencies_ms || {};
-
     switch (stepKey) {
-      case 'routing':
+      case "routing":
         if (result.ticker) {
           children.push({
-            id: 'routing-company',
-            name: 'Company Resolved',
-            status: 'completed',
+            id: "routing-company",
+            name: "Company Resolved",
+            status: "completed",
             startedAt: null,
             completedAt: null,
             durationMs: 0,
@@ -633,64 +571,60 @@ class AnswerApp {
           });
         }
         break;
-
-      case 'traversal':
+      case "traversal":
         if (result.graph_metrics) {
           children.push({
-            id: 'traversal-graph',
-            name: '2-Hop Graph Traversal',
-            status: 'completed',
+            id: "traversal-graph",
+            name: "2-Hop Graph Traversal",
+            status: "completed",
             startedAt: null,
             completedAt: null,
             durationMs: stageLatencies?.traversal || 0,
             message: `Retrieved ${result.graph_metrics.nodesRetrieved} nodes, ${result.graph_metrics.edgesTraversed} edges`,
             details: {
-              'Max Hop Depth': result.graph_metrics.maxHopDepth,
-              'Nodes Retrieved': result.graph_metrics.nodesRetrieved,
-              'Edges Traversed': result.graph_metrics.edgesTraversed
+              "Max Hop Depth": result.graph_metrics.maxHopDepth,
+              "Nodes Retrieved": result.graph_metrics.nodesRetrieved,
+              "Edges Traversed": result.graph_metrics.edgesTraversed
             }
           });
         }
         break;
-
-      case 'synthesis':
+      case "synthesis":
         if (result.provenance) {
           children.push({
-            id: 'synthesis-context',
-            name: 'Context Assembly',
-            status: 'completed',
+            id: "synthesis-context",
+            name: "Context Assembly",
+            status: "completed",
             startedAt: null,
             completedAt: null,
             durationMs: 0,
             message: `Assembled context from ${result.provenance.length} evidence sources`,
             details: {
-              'Evidence Sources': result.provenance.length,
-              'Graph Facts': result.graph_metrics?.nodesRetrieved || '—'
+              "Evidence Sources": result.provenance.length,
+              "Graph Facts": result.graph_metrics?.nodesRetrieved || "\u2014"
             }
           });
         }
         if (result.stage_latencies_ms?.synthesis) {
           children.push({
-            id: 'synthesis-llm',
-            name: 'LLM Answer Generation',
-            status: 'completed',
+            id: "synthesis-llm",
+            name: "LLM Answer Generation",
+            status: "completed",
             startedAt: null,
             completedAt: null,
             durationMs: result.stage_latencies_ms.synthesis,
-            message: 'Generated answer with citations',
+            message: "Generated answer with citations",
             details: {
-              'Model': 'Nemotron-3-Ultra',
-              'Latency': `${result.stage_latencies_ms.synthesis}ms`,
-              'Citations': result.provenance?.length || 0
+              "Model": "Nemotron-3-Ultra",
+              "Latency": `${result.stage_latencies_ms.synthesis}ms`,
+              "Citations": result.provenance?.length || 0
             }
           });
         }
         break;
     }
-
-    return children.length > 0 ? children : undefined;
+    return children.length > 0 ? children : void 0;
   }
-
   #showCitationBadge() {
     const badge = $("graph-cited");
     if (!badge) return;
@@ -698,45 +632,39 @@ class AnswerApp {
     badge.hidden = nodes === 0;
     $("clear-focus").hidden = nodes === 0;
     if (!nodes) return;
-    badge.textContent = `${nodes} cited · ${edges} link${edges === 1 ? "" : "s"}`;
+    badge.textContent = `${nodes} cited \xB7 ${edges} link${edges === 1 ? "" : "s"}`;
   }
-
   #startTimer() {
     const chip = $("wait-timer");
     chip.hidden = false;
     this.timerStarted = Date.now();
     this.phaseMessage = "Composing";
     clearInterval(this.timer);
-    this.timer = setInterval(() => this.#tickTimer(), 1000);
+    this.timer = setInterval(() => this.#tickTimer(), 1e3);
     this.#tickTimer();
   }
-
   #tickTimer() {
     $("wait-timer").textContent = "Composing";
   }
-
   #setTimerLabel(message) {
     const base = message || "Composing";
     this.phaseMessage = String(base).replace(/…$/, "");
     this.#tickTimer();
   }
-
   #stopTimer() {
     clearInterval(this.timer);
     $("wait-timer").hidden = true;
   }
-
   #setAskLabel(busy) {
-    $("ask-label").textContent = busy ? "Asking…" : "Ask";
+    $("ask-label").textContent = busy ? "Asking\u2026" : "Ask";
   }
-
   sampleQuestions(companies) {
     if (!companies.length) {
       return [
         "What was Apple's total net sales in fiscal 2026?",
         "What did Apple report for gross profit, operating income and R&D in fiscal 2026?",
         "How does Apple's revenue break down across its product and geographic segments?",
-        "What was Microsoft's revenue growth in the latest period?",
+        "What was Microsoft's revenue growth in the latest period?"
       ];
     }
     const out = [];
@@ -751,7 +679,6 @@ class AnswerApp {
     }
     return out.slice(0, 8);
   }
-
   #renderSamples(questions) {
     const host = clear($("samples"));
     for (const question of questions) {
@@ -762,43 +689,35 @@ class AnswerApp {
         onclick: () => {
           $("qa-input").value = question;
           this.ask();
-        },
+        }
       }));
     }
   }
-
   #restorePreferences() {
     const root = document.documentElement;
-
     const qaWidth = loadPref("qaWidth", null);
     if (qaWidth) root.style.setProperty("--w-qa", `${qaWidth}px`);
-
     $("hops").value = String(state.hops);
     $("qa-input").value = state.lastQuestion || "";
     this.setView(state.view === "ask" ? "ask" : "graph");
     this.graph.setLabels(state.showLabels);
   }
-
   #wireChrome() {
     const input = $("entity-search");
     const loadingEl = $("entity-search-loading");
-
     const search = debounce(async (term) => {
       this.entityTerm = term;
       loadingEl.hidden = false;
       await this.loadEntities();
       loadingEl.hidden = true;
     }, 180);
-
     input.addEventListener("focus", () => this.openSearch());
     input.addEventListener("input", () => {
       this.openSearch();
       search(input.value.trim().toLowerCase());
     });
-
     input.addEventListener("keydown", (event) => {
       const rows = [...$("entity-list").querySelectorAll(".entity")];
-
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (!rows.length) return;
         event.preventDefault();
@@ -816,20 +735,18 @@ class AnswerApp {
         input.blur();
       }
     });
-
     document.addEventListener("pointerdown", (event) => {
       const results = $("entity-results");
       if (!results || results.hidden) return;
       const searchBox = $("side-panel-search") || $("graph-side-panel");
       if (searchBox && !searchBox.contains(event.target)) this.closeSearch();
     });
-
     $("show-all").addEventListener("click", () => {
       this.closeSearch();
       this.showWholeGraph();
     });
     $("clear-focus").addEventListener("click", () => {
-      setCollection("cited", new Set());
+      setCollection("cited", /* @__PURE__ */ new Set());
       this.graph.clearAnswerHighlight();
       this.#showCitationBadge();
     });
@@ -847,12 +764,11 @@ class AnswerApp {
       if (state.selected) this.focusEntity(state.selected);
       else this.showWholeGraph();
     });
-
     $("g-relayout")?.addEventListener("click", () => this.graph.relayout());
     $("g-fit")?.addEventListener("click", () => this.graph.fit());
     $("g-zoom-in")?.addEventListener("click", () => this.graph.zoomBy(1.25));
     $("g-zoom-out")?.addEventListener("click", () => this.graph.zoomBy(1 / 1.25));
-    $("g-labels")?.addEventEventListener("click", (event) => {
+    $("g-labels")?.addEventListener("click", (event) => {
       const on = event.currentTarget.getAttribute("aria-pressed") !== "true";
       event.currentTarget.setAttribute("aria-pressed", on ? "true" : "false");
       set({ showLabels: on });
@@ -871,12 +787,11 @@ class AnswerApp {
     });
     $("graph-canvas").addEventListener("click", (event) => {
       if (event.target === $("graph-canvas")) {
-        setCollection("cited", new Set());
+        setCollection("cited", /* @__PURE__ */ new Set());
         this.graph.setCited([]);
         this.#showCitationBadge();
       }
     });
-
     $("composer").addEventListener("submit", (event) => {
       event.preventDefault();
       this.ask();
@@ -905,7 +820,6 @@ class AnswerApp {
         toast("the browser blocked clipboard access", "bad");
       }
     });
-
     $("key-save").addEventListener("click", () => {
       const key = $("key-input").value.trim();
       if (!key) {
@@ -919,9 +833,7 @@ class AnswerApp {
     });
     $("key-forget").addEventListener("click", () => this.#postRag({ key: "", backend: "auto" }));
     $("use-local").addEventListener("click", () => this.#postRag({ backend: "ollama" }));
-
     $("theme-btn").addEventListener("click", () => this.toggleTheme());
-
     for (const tab of document.querySelectorAll(".tab[data-tab]")) {
       tab.addEventListener("click", () => this.showTab(tab.dataset.tab));
       tab.addEventListener("keydown", (event) => {
@@ -938,13 +850,10 @@ class AnswerApp {
         this.showTab(tabs[next].dataset.tab);
       });
     }
-
     for (const button of $("mobile-nav").querySelectorAll("button")) {
       button.addEventListener("click", () => this.setView(button.dataset.view));
     }
-
     $("palette-btn").addEventListener("click", () => this.palette.open());
-
     document.addEventListener("keydown", (event) => {
       if (event.key === "/" && event.target.tagName !== "INPUT" && event.target.tagName !== "TEXTAREA" && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
@@ -954,23 +863,18 @@ class AnswerApp {
       }
     });
   }
-
   #clearFilter() {
     $("entity-search").value = "";
     this.entityTerm = "";
     $("entity-search-loading").hidden = true;
     this.loadEntities();
   }
-
   toggleTheme() {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = next;
     savePref("theme", next);
-    $("theme-icon").innerHTML = next === "light"
-      ? `<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>`
-      : `<path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/>`;
+    $("theme-icon").innerHTML = next === "light" ? `<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>` : `<path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/>`;
   }
-
   showTab(name) {
     set({ tab: name });
     for (const tab of document.querySelectorAll(".tab[data-tab]")) {
@@ -982,7 +886,6 @@ class AnswerApp {
     }
     $("tabpanels").scrollTop = 0;
   }
-
   setView(view) {
     set({ view });
     savePref("view", view);
@@ -991,45 +894,36 @@ class AnswerApp {
       button.setAttribute("aria-selected", button.dataset.view === view ? "true" : "false");
     }
   }
-
   resizePanel(delta) {
     this.setPanelWidth("right", $("qa").getBoundingClientRect().width + delta);
     this.graph.fit();
   }
-
   #graphFloor() {
     const width = window.innerWidth;
     if (width < 860) return 0;
     if (width < 1180) return 320;
     return 360;
   }
-
   #liveWidth() {
     if ($("split-right").offsetParent === null) return 0;
     return $("qa").getBoundingClientRect().width;
   }
-
   #splitGutter() {
     return $("split-right").offsetParent === null ? 0 : 1;
   }
-
   #fitPanel(wanted, fair = false) {
     if ($("split-right").offsetParent === null) return null;
-
     const budget = Math.max(0, window.innerWidth - this.#graphFloor() - this.#splitGutter());
     const cap = 960;
     const prefMin = 320;
     let mine = Math.max(0, Math.min(cap, Math.round(wanted)));
-
     if (fair) {
       if (mine > budget) mine = budget;
     } else {
       mine = Math.max(Math.min(prefMin, budget), Math.min(cap, budget, mine));
     }
-
     return mine;
   }
-
   setPanelWidth(_which, width, fair = false) {
     const clamped = this.#fitPanel(width, fair);
     if (clamped === null) return null;
@@ -1042,14 +936,12 @@ class AnswerApp {
     element.setAttribute("aria-valuetext", `${clamped} pixels`);
     return clamped;
   }
-
   #wireSplitters() {
     const DEFAULT = 520;
     const apply = (width) => this.setPanelWidth("right", width);
     const element = $("split-right");
     const pane = () => $("qa");
     this.setPanelWidth("right", pane().getBoundingClientRect().width);
-
     let startX = 0;
     let startWidth = 0;
     element.addEventListener("pointerdown", (event) => {
@@ -1061,20 +953,20 @@ class AnswerApp {
       startX = event.clientX;
       startWidth = rect.width;
     });
-
     element.addEventListener("pointermove", (event) => {
       if (!element.hasPointerCapture(event.pointerId)) return;
       apply(startWidth + (startX - event.clientX));
     });
-
     const end = (event) => {
       element.classList.remove("is-dragging");
-      try { element.releasePointerCapture(event.pointerId); } catch { }
+      try {
+        element.releasePointerCapture(event.pointerId);
+      } catch {
+      }
       this.graph.fit();
     };
     element.addEventListener("pointerup", end);
     element.addEventListener("pointercancel", end);
-
     element.addEventListener("keydown", (event) => {
       const step = event.shiftKey ? 64 : 16;
       const current = pane().getBoundingClientRect().width;
@@ -1087,12 +979,10 @@ class AnswerApp {
       apply(next);
       this.graph.fit();
     });
-
     element.addEventListener("dblclick", () => {
       apply(DEFAULT);
       this.graph.fit();
     });
-
     let pending = 0;
     window.addEventListener("resize", () => {
       if (pending) cancelAnimationFrame(pending);
@@ -1104,7 +994,6 @@ class AnswerApp {
       });
     });
   }
-
   palette = {
     open() {
       $("palette-scrim").hidden = false;
@@ -1118,38 +1007,19 @@ class AnswerApp {
     }
   };
 }
-
 function shortModel(model) {
-  return model
-    .replace(/^nvidia\//, "")
-    .replace(/^meta-llama\//, "")
-    .replace(/-instruct$/, "")
-    .replace(/:.*$/, "");
+  return model.replace(/^nvidia\//, "").replace(/^meta-llama\//, "").replace(/-instruct$/, "").replace(/:.*$/, "");
 }
-
 function shortCompany(name) {
-  return name
-    .replace(/ Inc\.$/, "")
-    .replace(/ Corporation$/, "")
-    .replace(/ Corp\.$/, "")
-    .replace(/ Ltd\.$/, "")
-    .replace(/ Limited$/, "");
+  return name.replace(/ Inc\.$/, "").replace(/ Corporation$/, "").replace(/ Corp\.$/, "").replace(/ Ltd\.$/, "").replace(/ Limited$/, "");
 }
-
 function highlightTerm(text, term) {
   if (!term) return escapeHtml(text);
   const parts = text.split(new RegExp(`(${escapeHtml(term)})`, "gi"));
   return parts.map((p, i) => i % 2 ? `<mark>${p}</mark>` : escapeHtml(p)).join("");
 }
-
 function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
 }
-
 const app = new AnswerApp();
 app.start();

@@ -4,6 +4,10 @@
    ultra-thin borders, glass surfaces) over a dark moon/space backdrop.
  ==========================================================================*/
 
+@font-face { font-family: "Geist"; src: url("/vendor/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/vendor/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Archivo"; src: url("/vendor/Archivo-Variable.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+
 /* ---------------------------------- tokens -------------------------------- */
 :root {
   --bg:        #030303;
@@ -18,9 +22,10 @@
   --primary-2: #FF551C;
   --accent-2:  #FF6B35;
 
-  --font:    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-             "Helvetica Neue", Arial, "Inter", "Geist", sans-serif;
-  --mono:    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+  --font:    "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+             "Helvetica Neue", Arial, sans-serif;
+  --display: "Archivo", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --mono:    "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
              "Liberation Mono", monospace;
 
   --r-sm: 12px;
@@ -397,3 +402,15 @@ img, svg, canvas { display: block; }
     transition: none !important;
   }
 }
+
+
+/* Plexo layer: Archivo headings, 28px card, embossed primary, 2px focus ring. */
+.auth__title { font-family: var(--display); font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; font-size: clamp(1.5rem, 3vw, 2.25rem); }
+.auth__card { border-radius: 28px; padding: clamp(24px, 5vw, 40px); border-color: rgba(255, 255, 255, 0.07); }
+.auth__back, .auth__providers .btn, .auth__providers button, .auth__providers a { border-radius: 999px; }
+.auth__providers button, .auth__providers a { min-height: 48px; transition: transform 0.2s ease, border-color 0.2s, box-shadow 0.2s; }
+.auth__providers button:hover, .auth__providers a:hover { transform: translateY(-1px); }
+a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-2); outline-offset: 5px; }
+@media (prefers-reduced-motion: reduce) { .auth__providers button:hover, .auth__providers a:hover { transform: none; } }
+
+.auth__dev[hidden] { display: none; }

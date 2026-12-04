@@ -1,15 +1,13 @@
-/* Application wiring: the only module that knows the page.
- *
- * Everything below is glue between five collaborators that each own one thing —
- * `api.js` talks to the server, `graph.js` draws the canvas, `answer.js`
- * renders an answer, `reports.js` owns the drawer, `store.js` holds the state —
- * and this file decides what happens when the reader does something.
- */
-
+// GENERATED from ui/src/studio/app.ts - edit the .ts, then run `npm run build` in ui/.
 import {
-  askStream, fetchCompanies, fetchEntities, fetchGraph,
-  fetchRoute, fetchStats, saveRagState,
-  toRagState,
+  askStream,
+  fetchCompanies,
+  fetchEntities,
+  fetchGraph,
+  fetchRoute,
+  fetchStats,
+  saveRagState,
+  toRagState
 } from "./api.js";
 import { ChatView } from "./chat.js";
 import { pickSampleQuestions } from "./samples.js";
@@ -19,42 +17,55 @@ import { GraphView } from "./graph.js";
 import { ReportsPanel } from "./reports.js";
 import { RunDetailsPanel } from "./runDetails.js";
 import { ThinkingView } from "./thinking.js";
-
 import { set, setCollection, state, subscribe } from "./store.js";
 import {
-  $, announce, clear, debounce, el, fmtNumber, loadPref, prettyType,
-  savePref, toast, typeColor, stampLogos,
+  $,
+  announce,
+  clear,
+  debounce,
+  el,
+  fmtNumber,
+  loadPref,
+  prettyType,
+  savePref,
+  toast,
+  typeColor,
+  stampLogos
 } from "./util.js";
-
-/* ── Thinking panel: live pipeline steps above each answer ────────────────── */
-/* Imported from ./thinking.js; it keeps the old ExecutionCard interface. */
-
 const processOk = true;
 const processNote = "";
 const currentTrace = null;
 const currentRoute = "KNOWN";
 const currentTicker = null;
-
-/* The server sends its own plan before any work starts, and the strip uses
- * that. These are the fallbacks for the window between asking and the plan
- * landing, and for a probe that never came back: a known entity is already in
- * the graph, so it skips the cold start's fetch, extract and stitch. */
 const PROCESS_PLANS = {
   KNOWN: ["routing", "traversal", "synthesis"],
-  COLD_START: ["routing", "fetching", "extraction", "stitching", "traversal", "synthesis"],
+  COLD_START: ["routing", "fetching", "extraction", "stitching", "traversal", "synthesis"]
 };
-
 const processPlan = (route) => PROCESS_PLANS[route] || PROCESS_PLANS.KNOWN;
-
-/* How long the route probe may take before it is given up on. It resolves in
- * about ten milliseconds -- one local graph query, no model call -- so this is
- * generous by two orders of magnitude. It exists because the probe runs while
- * the page is already flagged as busy: an unbounded probe would leave the flag
- * set with no request behind it, and the next question would be refused as
- * "already running" when nothing was. */
-const ROUTE_PROBE_MS = 1000;
-
+const ROUTE_PROBE_MS = 1e3;
 class App {
+  abort;
+  answer;
+  currentRoute;
+  currentTicker;
+  currentTrace;
+  entityTerm;
+  executionCard;
+  failedQuestion;
+  finished;
+  graph;
+  graphStatus;
+  heldFollowups;
+  history;
+  palette;
+  phaseMessage;
+  processNote;
+  processOk;
+  reports;
+  reveal;
+  runDetails;
+  timer;
+  timerStarted;
   constructor() {
     this.graph = new GraphView($("graph-canvas"), {
       onSelect: (node) => {
@@ -65,33 +76,35 @@ class App {
       tooltipHost: $("graph-panel"),
       inspector: $("graph-inspector"),
       sidePanel: $("graph-side-panel"),
+      onStatus: (status) => this.#renderGraphStatus(status),
+      onExpand: (id) => fetchGraph({ seed: id, hops: 1, limit: Number(state.graphLimit) })
     });
     this.answer = new ChatView($("chat-scroll"), {
       onCite: (id) => this.focusCitation(id),
       onPick: (question) => {
-        // Never overwrite a draft for a question that would be refused anyway.
-        if (state.busy) { toast("wait for the current answer, then ask again", "bad"); return; }
+        if (state.busy) {
+          toast("wait for the current answer, then ask again", "bad");
+          return;
+        }
         $("qa-input").value = question;
         this.ask();
-      },
+      }
     });
     this.history = new ChatHistory($("history-list"), {
       onOpen: (chat) => this.#openChat(chat),
       onDelete: () => this.#resetChat(),
       onNewChat: () => this.#resetChat(),
-      onReveal: () => this.#setHistoryCollapsed(false),
+      onReveal: () => this.#setHistoryCollapsed(false)
     });
     this.history.attachChatBar($("chat-bar"));
     this.reports = new ReportsPanel();
     this.runDetails = new RunDetailsPanel();
-    this.executionCard = null; // the current turn's thinking panel (created per ask)
+    this.executionCard = null;
     this.abort = null;
     this.timer = null;
     this.entityTerm = "";
   }
-
   /* ── boot ────────────────────────────────────────────────────────────── */
-
   async start() {
     stampLogos();
     this.#restorePreferences();
@@ -100,12 +113,8 @@ class App {
     this.#wireStore();
     this.answer.empty();
     this.#renderSamples(this.sampleQuestions([]));
-
+    set({ graphLoading: true });
     this.#renderGraphState();
-
-    // Three independent reads, run together. The graph is the slow one, so it
-    // is not awaited behind the two that are instant: the page fills in as each
-    // answer arrives instead of appearing all at once when the slowest lands.
     const [stats, companies] = await Promise.allSettled([fetchStats(), fetchCompanies()]);
     if (stats.status === "fulfilled") this.#applyStats(stats.value);
     else this.#statsFailed(stats.reason);
@@ -114,36 +123,23 @@ class App {
       this.#renderIssuers();
       this.#renderSamples(this.sampleQuestions(companies.value.companies || []));
     }
-
-    /* The search box is collapsed on load, so there is nothing to fill. The
-     * canvas is the thing a reader looks at first and it is fetched on its own
-     * rather than behind a list nobody has asked for yet. */
     await this.showWholeGraph();
-
-    /* ?q=... re-runs a question on load, so a link to a question is a link to
-     * the answer. The question is stored in the URL rather than the answer:
-     * an answer is only as good as the graph it was graded against, and that
-     * changes when the next filing lands. Re-running says what the evidence
-     * supports today rather than what it supported when the link was made. */
     const shared = new URLSearchParams(location.search).get("q");
     if (shared) {
       $("qa-input").value = shared;
       await this.ask();
     }
   }
-
   /* ── header, stats, model chip ───────────────────────────────────────── */
-
   /** The header leads with three counts. Two come from /api/stats; the issuer
    *  count is a count of distinct tickers, which only /api/companies knows. The
    *  two requests finish independently, so both call this rather than the
    *  second one depending on the order they land in. */
   #renderIssuers() {
     const count = state.companies?.length || state.stats?.companies || 0;
-    const el = $("stat-issuers");
-    if (el) el.textContent = count ? fmtNumber(count) : "—";
+    const el2 = $("stat-issuers");
+    if (el2) el2.textContent = count ? fmtNumber(count) : "n/a";
   }
-
   #applyStats(stats) {
     set({ stats, rag: stats });
     this.#renderIssuers();
@@ -160,15 +156,13 @@ class App {
     this.#renderLegend();
     this.applyRagState(stats);
   }
-
   #statsFailed(error) {
     const nodes = $("stat-nodes");
-    if (nodes) nodes.textContent = "—";
+    if (nodes) nodes.textContent = "n/a";
     const edges = $("stat-edges");
-    if (edges) edges.textContent = "—";
+    if (edges) edges.textContent = "n/a";
     toast(`could not read the graph stats: ${error.message}`, "bad");
   }
-
   /* Hiding a type is a legend action: the legend is already a list of the types
    * in the graph with their counts, so clicking one toggles it. There used to be
    * a second row of facet pills in the explorer doing the same job, and the two
@@ -181,56 +175,36 @@ class App {
     this.graph.setHiddenTypes(hidden);
     this.#syncTypeControls();
   }
-
   #syncTypeControls() {
     for (const row of $("legend").querySelectorAll(".legend-row")) {
       row.setAttribute("aria-pressed", state.hiddenTypes.has(row.dataset.type) ? "false" : "true");
     }
   }
-
   applyRagState(state_) {
     const backend = state_?.rag_backend || "";
     const model = state_?.rag_model || "";
     const where = { nvidia: "NVIDIA NIM", ollama: "local Ollama" }[backend];
-    const label = where ? `${model} · ${where}` : "no model available";
-
+    const label = where ? `${model} \xB7 ${where}` : "no model available";
     const chip = $("model-chip-inline");
-    chip.textContent = where ? `${shortModel(model)} · ${where}` : "no model · filings only";
+    chip.textContent = where ? `${shortModel(model)} \xB7 ${where}` : "no model \xB7 filings only";
     chip.className = where ? "" : "is-bad";
     chip.title = state_?.rag_reason || "";
-
     set({ rag: state_ });
-
-    /* The key panel appears only when there is a decision to make: nothing to
-     * phrase answers with, or a key that was refused. A reader with a working
-     * key never sees it. */
     const blocked = backend === "none" || state_?.rag_stored_key_rejected;
-    /* Asking stays on without a model. Exact figures (the fact resolver), any
-     * listed company's own description (quoted from its filing), concepts and
-     * the company list need no model; a question that does need one says so.
-     * Disabling the button here used to turn the whole studio off the moment
-     * a stored key was refused. */
     $("ask-btn").disabled = false;
-    $("qa-input").placeholder = blocked
-      ? "No model key — figures, company profiles and concepts still work"
-      : "Ask about a company's filings — e.g. Apple's net sales in fiscal 2025";
+    $("qa-input").placeholder = blocked ? "No model key: figures, company profiles and concepts still work" : "Ask about a company's filings, e.g. Apple's net sales in fiscal 2025";
     $("keypanel").hidden = !blocked;
     if (!blocked) return;
-
     const bits = [];
     if (state_.rag_reason) bits.push(state_.rag_reason);
     if (state_.rag_stored_key_rejected) bits.push("Paste a different key below, or start the local model.");
     else bits.push("Get a key at https://build.nvidia.com and paste it below.");
-    if (!state_.rag_ollama_reachable) bits.push("Or run `ollama serve` then `ollama pull llama3.2` and press “use local model”.");
-    else bits.push((state_.rag_ollama_models || []).length
-      ? `The local server is up with ${state_.rag_ollama_models.join(", ")}.`
-      : "The local server is up but has no models pulled yet.");
-
+    if (!state_.rag_ollama_reachable) bits.push("Or run `ollama serve` then `ollama pull llama3.2` and press \u201Cuse local model\u201D.");
+    else bits.push((state_.rag_ollama_models || []).length ? `The local server is up with ${state_.rag_ollama_models.join(", ")}.` : "The local server is up but has no models pulled yet.");
     $("key-note").textContent = bits.join(" ");
     $("use-local").hidden = !state_.rag_ollama_reachable;
     $("key-forget").hidden = state_.rag_key_source !== "browser";
   }
-
   async #postRag(body) {
     try {
       this.applyRagState(await saveRagState(body));
@@ -240,7 +214,6 @@ class App {
       return false;
     }
   }
-
   /* ── entity search ────────────────────────────────────────────────────────
    *
    * The search is a box floating over the graph, so this is the only place an
@@ -248,13 +221,9 @@ class App {
    * asking: that entity's neighbourhood, centred in the canvas. The matches are
    * a transient dropdown, not a panel, so nothing stays over the graph once the
    * reader has what they came for. */
-
   async loadEntities() {
     const term = this.entityTerm || "";
     try {
-      /* An empty term would fetch the whole entity table to fill a dropdown
-       * nobody is reading, so the box asks for matches rather than for
-       * everything. */
       const data = await fetchEntities(term, 60);
       set({ entities: data.entities || [] });
       this.#renderEntities();
@@ -262,7 +231,6 @@ class App {
       toast(`entity search failed: ${error.message}`, "bad");
     }
   }
-
   openSearch() {
     this.graph?.openSidePanel?.();
     const results = $("entity-results");
@@ -271,7 +239,6 @@ class App {
     $("side-panel-search")?.classList.add("is-expanded");
     this.#renderEntities();
   }
-
   closeSearch({ keepTerm = true } = {}) {
     const results = $("entity-results");
     if (results) results.hidden = true;
@@ -279,35 +246,23 @@ class App {
     $("side-panel-search")?.classList.remove("is-expanded");
     if (!keepTerm) this.#clearFilter();
   }
-
   #renderEntities() {
     const host = clear($("entity-list"));
     const term = (this.entityTerm || "").toLowerCase();
-    /* The server already filtered on `term`; this is a second, local pass so
-     * the highlighting and the count reflect what is actually on screen, and so
-     * a stale response cannot leave a row that does not match the box. */
     const rows = state.entities.filter((entity) => {
       if (!term) return true;
-      return [entity.name, entity.entity_type, entity.description]
-        .some((value) => String(value ?? "").toLowerCase().includes(term));
+      return [entity.name, entity.entity_type, entity.description].some((value) => String(value ?? "").toLowerCase().includes(term));
     });
-
-    $("entity-count").textContent = term
-      ? `${fmtNumber(rows.length)} ${rows.length === 1 ? "match" : "matches"}`
-      : `Type to search ${fmtNumber(state.stats?.nodes ?? 0)} entities`;
-
+    $("entity-count").textContent = term ? `${fmtNumber(rows.length)} ${rows.length === 1 ? "match" : "matches"}` : `Type to search ${fmtNumber(state.stats?.nodes ?? 0)} entities`;
     if (!rows.length) {
-      host.append(el("li", {}, el("div", { class: "empty", text: term
-        ? "No matching entities — try a different term"
-        : `Type to search ${fmtNumber(state.stats?.nodes ?? 0)} entities (companies, filings, segments, metrics, events)` })));
+      host.append(el("li", {}, el("div", { class: "empty", text: term ? "No matching entities. Try a different term" : `Type to search ${fmtNumber(state.stats?.nodes ?? 0)} entities (companies, filings, segments, metrics, events)` })));
       return;
     }
-
     const fragment = document.createDocumentFragment();
     for (const entity of rows) {
       const type = entity.entity_type || "";
       const isSelected = state.selected === entity.id;
-      const labelHint = entity.label_hint ? ` · ${entity.label_hint}` : "";
+      const labelHint = entity.label_hint ? ` \xB7 ${entity.label_hint}` : "";
       const item = el("li", {}, el("button", {
         class: "entity",
         type: "button",
@@ -316,26 +271,23 @@ class App {
         "aria-selected": isSelected ? "true" : "false",
         "aria-current": isSelected ? "true" : "false",
         title: entity.description || entity.name,
-        onclick: () => this.#chooseEntity(entity.id),
+        onclick: () => this.#chooseEntity(entity.id)
       }, [
         el("span", { class: "entity__dot", style: `background:${typeColor(type)}` }),
         el("span", { class: "entity__name", html: highlightTerm(entity.name, term) }),
-        el("span", { class: "entity__type", text: prettyType(type) + labelHint }),
+        el("span", { class: "entity__type", text: prettyType(type) + labelHint })
       ]));
       fragment.append(item);
     }
     host.append(fragment);
   }
-
   /* ── graph ───────────────────────────────────────────────────────────── */
-
   async showWholeGraph() {
     set({ graphLoading: true });
     try {
       const payload = await fetchGraph({ hops: state.hops, limit: Number(state.graphLimit) });
       set({ graph: payload, selected: null });
-      const counts = this.graph.setData(payload, { fresh: true });
-      $("graph-count").textContent = `${fmtNumber(counts.nodes)} nodes · ${fmtNumber(counts.links)} links`;
+      this.graph.setData(payload, { fresh: true });
       this.#showCitationBadge();
     } catch (error) {
       toast(`graph query failed: ${error.message}`, "bad");
@@ -343,7 +295,6 @@ class App {
       set({ graphLoading: false });
     }
   }
-
   async focusEntity(id) {
     set({ selected: id });
     this.#renderEntities();
@@ -351,14 +302,12 @@ class App {
     try {
       const payload = await fetchGraph({ seed: id, hops: state.hops, limit: Number(state.graphLimit) });
       set({ graph: payload });
-      const counts = this.graph.setData(payload, { fresh: true });
-      $("graph-count").textContent = `${fmtNumber(counts.nodes)} nodes · ${fmtNumber(counts.links)} links`;
+      this.graph.setData(payload, { fresh: true });
       this.#showCitationBadge();
     } catch (error) {
       toast(`graph query failed: ${error.message}`, "bad");
     }
   }
-
   /** An entity was picked from the search box. The dropdown has done its job,
    *  so it goes away and the graph centres on it without refetching if already present. */
   #chooseEntity(id) {
@@ -370,35 +319,60 @@ class App {
       this.#renderEntities();
     }
   }
-
   /** Follow a citation. The node is usually already on screen, so this centres
    *  on it rather than refetching — and says so if it is not. */
   focusCitation(id) {
     if (this.graph.focus(id)) {
       set({ selected: id });
       this.#renderEntities();
-      // Below the two-column breakpoint the graph is its own view, so focusing a
-      // citation has to move the reader there or it happens off-screen.
       if (window.matchMedia("(max-width: 859px)").matches) this.setView("graph");
       return;
     }
-    toast("that entity is not in the current view — loading its neighbourhood", "");
+    toast("that entity is not in the current view, loading its neighbourhood", "");
     this.focusEntity(id);
   }
-
   #renderGraphState() {
-    const count = state.graph?.nodes?.length ?? 0;
-    $("graph-count").textContent = count
-      ? `${fmtNumber(count)} nodes · ${fmtNumber(state.graph?.edges?.length ?? 0)} links`
-      : "0 nodes";
+    this.graph.emitStatus();
   }
-
+  /* The chip under the canvas, the loading / empty overlay and the toolbar's
+   * "Connected" toggle all read one status object from the graph view, so the
+   * three can never disagree about what is on screen. */
+  #renderGraphStatus(status) {
+    this.graphStatus = status;
+    const parts = [
+      status.filtered ? `${fmtNumber(status.nodes)} of ${fmtNumber(status.totalNodes)} nodes` : `${fmtNumber(status.nodes)} nodes`,
+      `${fmtNumber(status.links)} relationships`
+    ];
+    if (status.totalNodes) parts.push(status.company);
+    if (status.period) parts.push(status.period);
+    const chip = $("graph-count");
+    chip.textContent = parts.join(" \xB7 ");
+    chip.title = status.selectedName ? `Selected: ${status.selectedName}` : "";
+    $("g-connected")?.setAttribute("aria-pressed", status.connectedOnly ? "true" : "false");
+    this.#renderGraphOverlay();
+  }
+  #renderGraphOverlay() {
+    const host = $("graph-state");
+    if (!host) return;
+    const status = this.graphStatus;
+    const loading = state.graphLoading || !status;
+    const total = status?.totalNodes ?? 0;
+    const empty = !loading && (total === 0 || status.nodes === 0);
+    host.hidden = !(loading || empty);
+    host.classList.toggle("is-loading", loading);
+    if (loading) {
+      host.innerHTML = `<div class="graph-state__spinner" aria-hidden="true"></div><p class="graph-state__title">Loading graph\u2026</p>`;
+    } else if (empty) {
+      host.innerHTML = total === 0 ? `<p class="graph-state__title">No graph data yet</p><p class="graph-state__hint">Ask a question about a company, or search for one, and the filings and figures behind it appear here.</p>` : `<p class="graph-state__title">Nothing matches these filters</p><p class="graph-state__hint">Every node is hidden by the current filters.</p><button class="btn btn--ghost btn--sm" id="graph-state-reset" type="button">Reset filters</button>`;
+      $("graph-state-reset")?.addEventListener("click", () => this.graph.reset());
+    }
+  }
   #wireStore() {
     subscribe((_, keys) => {
       if (keys.includes("graph")) this.#renderGraphState();
+      if (keys.includes("graphLoading")) this.#renderGraphOverlay();
     });
   }
-
   #renderLegend() {
     const host = clear($("legend"));
     const types = state.stats?.entity_types || [];
@@ -411,28 +385,34 @@ class App {
         dataset: { type: key },
         "aria-pressed": state.hiddenTypes.has(key) ? "false" : "true",
         title: `Show or hide ${prettyType(type)}`,
-        onclick: () => this.toggleType(key),
+        onclick: () => this.toggleType(key)
       }, [
-        el("span", { class: "legend-row__dot" }),
+        el("span", { class: `legend-row__dot${type === "Filing" ? " is-square" : ""}` }),
         el("span", { text: prettyType(type) }),
-        el("span", { class: "legend-row__n", text: fmtNumber(state.stats.table_counts?.[type] ?? "") }),
+        el("span", { class: "legend-row__n", text: fmtNumber(state.stats.table_counts?.[type] ?? "") })
       ]));
     }
+    host.append(el("div", { class: "legend-sep", text: "Relationships" }));
+    for (const [cls, label] of [["solid", "Company \u2192 filing (submitted)"], ["dotted", "Filing \u2192 figure (reports)"]]) {
+      host.append(el("div", { class: "legend-edge" }, [
+        el("span", { class: `legend-edge__line is-${cls}` }),
+        el("span", { text: label })
+      ]));
+    }
+    host.append(el("div", { class: "legend-note", text: "Squares are filings. Larger nodes have more connections. Arrows point from source to target." }));
   }
-
   /* ── asking ──────────────────────────────────────────────────────────── */
-
-/**
-   * Two transports, chosen from the route rather than guessed at.
-   *
-   * `COLD_START` fetches a filing from EDGAR and synthesises it through a
-   * generator, so the server really does emit tokens as it goes and SSE is worth
-   * reading. `KNOWN` is one blocking call to a model that returns the whole
-   * answer at once — the old page's SSE handler "streams" it by splitting the
-   * finished string into words, which looks like progress and costs a second
-   * full request to recover the grading the stream never carried. So the known
-   * route goes down the plain JSON path: one request, complete payload.
-   */
+  /**
+     * Two transports, chosen from the route rather than guessed at.
+     *
+     * `COLD_START` fetches a filing from EDGAR and synthesises it through a
+     * generator, so the server really does emit tokens as it goes and SSE is worth
+     * reading. `KNOWN` is one blocking call to a model that returns the whole
+     * answer at once — the old page's SSE handler "streams" it by splitting the
+     * finished string into words, which looks like progress and costs a second
+     * full request to recover the grading the stream never carried. So the known
+     * route goes down the plain JSON path: one request, complete payload.
+     */
   async ask() {
     const question = $("qa-input").value.trim();
     if (!question) {
@@ -446,19 +426,8 @@ class App {
     }
     $("qa-input").value = "";
     this.#autosize();
-
     let route = "KNOWN";
     let ticker = null;
-
-    /* The try starts here, one line after `busy` is set, and that placement is
-     * the whole fix. The setup between those two lines used to sit outside the
-     * try, so a throw or a hang in any of it -- a missing element, a route
-     * probe that never came back -- left `busy` true for good. The page then
-     * refused every later question with "a question is already running" while
-     * nothing was on the wire: the Ask button disabled, the label stuck on
-     * "Asking.", the elapsed timer still climbing, the spinner still turning.
-     * The one `finally` below is now the only way out, and it runs on every
-     * ending -- answered, refused, errored, cancelled, or blown up in setup. */
     this.failedQuestion = null;
     this.finished = false;
     this.heldFollowups = null;
@@ -467,11 +436,6 @@ class App {
       savePref("lastQuestion", question);
       this.#setAskLabel(true);
       this.#startTimer();
-
-      /* Bounded, because this probe is what the flag waits on. It is one local
-       * graph query, measured at ~10 ms, so a second of silence is a fault
-       * rather than slowness -- and an unbounded one leaves the page claiming a
-       * question is running with no request behind it. */
       const probeCtl = new AbortController();
       const probeTimer = setTimeout(() => probeCtl.abort(), ROUTE_PROBE_MS);
       try {
@@ -479,32 +443,17 @@ class App {
         route = probe.route || "KNOWN";
         ticker = probe.ticker;
       } catch {
-        // A failed or slow probe is not a failed question: fall through to the
-        // route that always works rather than refusing to answer.
       } finally {
         clearTimeout(probeTimer);
       }
-
-      // Store route and ticker for SSE handler
       this.currentRoute = route;
       this.currentTicker = ticker;
-
       this.answer.pending(question);
-
-      /* The working line lives in the chat, under the answer it is writing. */
       this.executionCard = new ThinkingView(this.answer.workingSlot());
       this.executionCard.show(question, route, ticker, () => {
-        // Card auto-hides, answer UI is already rendered
       });
-      
-      /* Both routes stream now. The known path used to post to /api/ask and wait
-       * on a silent socket, which is the wait people described as a hang -- the
-       * retrieval is quick and then the model says nothing for a minute. Its
-       * stream carries the same stages as the cold start's, so one timeline in
-       * the client serves both and neither route is the one that goes blank. */
       await this.#askStreaming(question);
     } catch (error) {
-      // Handle authentication error - redirect to auth page
       if (error.message && error.message.includes("401")) {
         const returnUrl = encodeURIComponent(location.pathname + location.search);
         location.assign(`/auth?return=${returnUrl}`);
@@ -524,8 +473,6 @@ class App {
         this.executionCard?.hide();
       }
     } finally {
-      // Cleared here as well as by the request finishing, so a superseded or
-      // abandoned controller cannot abort whatever runs next.
       this.abort = null;
       this.#stopTimer();
       set({ busy: false });
@@ -534,36 +481,35 @@ class App {
       this.#setAskLabel(false);
       $("ask-btn").disabled = false;
     }
-
     if (route === "COLD_START" && ticker) {
-      toast(`nothing stored for ${ticker} — answered from a filing fetched just now, and a full ingest is queued in the background`, "");
+      toast(`nothing stored for ${ticker}: answered from a filing fetched just now, and a full ingest is queued in the background`, "");
     }
   }
-
   async #askStreaming(question) {
     this.abort = new AbortController();
     const reveal = this.#newReveal();
     await askStream(question, (event) => this.#onStreamEvent(event), { signal: this.abort.signal });
     reveal.ended = true;
-    // The stream can end before the answer has finished appearing on screen;
-    // the request is not over until it has (and the final render has run).
     await reveal.settled;
     this.abort = null;
   }
-
   /* ── paced answer stream ─────────────────────────────────────────────────
    * Tokens are buffered and put on screen a few words per frame, starting only
    * once the thinking panel has played and folded -- so the reply appears after
    * the reasoning, the way chat assistants show it. A burst of tokens is
    * released faster, so a long answer never takes long to appear. */
-
   #newReveal() {
     if (this.reveal) this.reveal.cancelled = true;
-    this.reveal = { buffer: "", started: false, ended: false, cancelled: false,
-      idle: Promise.resolve(), settled: Promise.resolve() };
+    this.reveal = {
+      buffer: "",
+      started: false,
+      ended: false,
+      cancelled: false,
+      idle: Promise.resolve(),
+      settled: Promise.resolve()
+    };
     return this.reveal;
   }
-
   #queueToken(token) {
     const r = this.reveal || this.#newReveal();
     r.buffer += token;
@@ -572,7 +518,6 @@ class App {
     const gate = this.executionCard?.handleTokenEvent?.() || Promise.resolve();
     r.idle = Promise.resolve(gate).then(() => this.#pump(r));
   }
-
   #pump(r) {
     return new Promise((resolve) => {
       const frame = () => {
@@ -592,41 +537,28 @@ class App {
       requestAnimationFrame(frame);
     });
   }
-
   #onStreamEvent(event) {
     const { type, data } = event;
-
     if (type === "status") {
       if (data.step === "start") {
-        // The plan arrives before any work does, so the execution card
-        // already has the right shape from show(). Nothing to do here.
         return;
       }
       if (data.step === "ambiguous") {
-        // processOk handled elsewhere
         return;
       }
-      
       if (data.message) this.#setTimerLabel(data.message);
-      
-      // Forward to Execution Card for live step tracking
       this.executionCard?.handleStatusEvent(data);
       return;
     }
     if (type === "followups") {
-      // Sent after `done`, so the answer never waits on them. They may arrive
-      // before the paced reveal has rendered that answer; then they are held.
       this.#applyFollowups(data.followups || []);
       return;
     }
     if (type === "detail") {
-      // What a stage found (what routing matched, what the graph returned,
-      // which model is writing): lines under that step in the transcript.
       this.executionCard?.handleDetail?.(data);
       return;
     }
     if (type === "reasoning") {
-      // The model's thinking, sent before its answer: it types into the panel.
       this.executionCard?.handleReasoning?.(data.text, data.model);
       return;
     }
@@ -643,8 +575,6 @@ class App {
       return;
     }
     if (type !== "done") return;
-
-    // Render the final answer only after the paced stream has caught up.
     const r = this.reveal || this.#newReveal();
     r.ended = true;
     r.settled = r.idle.then(() => {
@@ -652,7 +582,6 @@ class App {
       this.#onDone(data);
     });
   }
-
   #onDone(data) {
     if (data.status === "error") {
       this.answer.error(data.error || "the server reported an error");
@@ -662,12 +591,7 @@ class App {
       return;
     }
     if (data.degraded) {
-      // processNote handled elsewhere
     }
-    /* The COLD_START stream carries the synthesis, the provenance ledger and the
-     * graph, but no grading — that path has nothing to grade, because the
-     * synthesis never went through the grader. */
-    
     this.#finish({
       ...data,
       // Read from the store, not from a local: this handler is called by the SSE
@@ -680,19 +604,20 @@ class App {
       question: state.question,
       text: data.answer || state.streaming,
       answer: data.answer || state.streaming,
-      route: data.route || "COLD_START",
+      route: data.route || "COLD_START"
     });
   }
-
   #applyFollowups(list) {
-    if (!this.finished) { this.heldFollowups = list; return; }
+    if (!this.finished) {
+      this.heldFollowups = list;
+      return;
+    }
     const result = state.answer;
     if (!result || !list.length) return;
     result.followups = list;
     this.answer.showFollowups(result);
     this.history.persist();
   }
-
   #finish(result) {
     set({ answer: result, streaming: "" });
     this.answer.render(result);
@@ -703,64 +628,44 @@ class App {
       this.heldFollowups = null;
       this.#applyFollowups(held);
     }
-
     if (result.rag) this.applyRagState(result.rag);
-    if (result.rag_backend) set({ rag: { ...(state.rag || {}), rag_backend: result.rag_backend } });
-
+    if (result.rag_backend) set({ rag: { ...state.rag || {}, rag_backend: result.rag_backend } });
     const cited = (result.used_tags || []).map((tag) => result.tag_map?.[tag]).filter(Boolean);
     setCollection("cited", new Set(cited));
     this.graph.highlightAnswer(result);
     this.#showCitationBadge();
-
-    // Build execution trace from result (for the RunDetailsPanel drawer)
     const trace = this.#buildExecutionTrace(result);
     this.currentTrace = trace;
-
-    // Complete the Execution Card with backend metrics from done event
     this.executionCard?.handleDoneEvent(result);
-
-    // Auto-hide the execution card when backend completes
     this.executionCard?.hide();
-
-    announce(["answer", result.verdict?.toLowerCase() || result.route?.toLowerCase() || "returned",
+    announce([
+      "answer",
+      result.verdict?.toLowerCase() || result.route?.toLowerCase() || "returned",
       ...Object.entries(result.provenance_mix || {}).map(([key, value]) => `${key} ${value}`),
-      ...(result.violations || [])].filter(Boolean).join(". "));
+      ...result.violations || []
+    ].filter(Boolean).join(". "));
   }
-
   #buildExecutionTrace(result) {
     if (!result) return null;
-    
     const now = Date.now();
     const startedAt = now - (result.latency_ms || 0);
-    
-    // Map server stages to our step keys
     const stageMap = {
-      routing: 'routing',
-      fetching: 'fetching',
-      extracting: 'extraction',
-      stitching: 'stitching',
-      traversing: 'traversal',
-      traversal: 'traversal',
-      synthesis: 'synthesis'
+      routing: "routing",
+      fetching: "fetching",
+      extracting: "extraction",
+      stitching: "stitching",
+      traversing: "traversal",
+      traversal: "traversal",
+      synthesis: "synthesis"
     };
-    
     const steps = [];
     const stageLatencies = result.stage_latencies_ms || {};
-    
-    // Determine route stages
-    const isColdStart = result.route === 'COLD_START';
-    // A direct answer never touches the graph, so it has no traversal step.
-    const routeStages = isColdStart
-      ? ['routing', 'fetching', 'extraction', 'stitching', 'traversal', 'synthesis']
-      : result.route === 'GENERAL'
-        ? ['routing', 'synthesis']
-        : ['routing', 'traversal', 'synthesis'];
-    
+    const isColdStart = result.route === "COLD_START";
+    const routeStages = isColdStart ? ["routing", "fetching", "extraction", "stitching", "traversal", "synthesis"] : result.route === "GENERAL" ? ["routing", "synthesis"] : ["routing", "traversal", "synthesis"];
     for (const stage of routeStages) {
       const latency = stageLatencies[stage] || 0;
       const stepKey = stageMap[stage] || stage;
-      const status = latency > 0 ? 'completed' : 'pending';
-      
+      const status = latency > 0 ? "completed" : "pending";
       steps.push({
         id: stepKey,
         name: this.#getStepLabel(stepKey),
@@ -773,24 +678,21 @@ class App {
         children: this.#getStepChildren(stepKey, result)
       });
     }
-    
-    // Mark the last step as completed if we have an answer
     if (result.answer && steps.length > 0) {
       const lastStep = steps[steps.length - 1];
-      if (lastStep.status === 'pending') {
-        lastStep.status = 'completed';
+      if (lastStep.status === "pending") {
+        lastStep.status = "completed";
         lastStep.startedAt = startedAt + (result.latency_ms || 0) - 100;
         lastStep.completedAt = now;
         lastStep.durationMs = 100;
       }
     }
-    
     return {
       runId: `run-${startedAt}-${Math.random().toString(36).slice(2, 9)}`,
-      question: result.question || state.question || '',
+      question: result.question || state.question || "",
       ticker: result.ticker,
       company: result.ticker,
-      status: result.status === 'error' ? 'failed' : 'success',
+      status: result.status === "error" ? "failed" : "success",
       startedAt,
       completedAt: now,
       durationMs: result.latency_ms,
@@ -802,52 +704,47 @@ class App {
       error: result.error
     };
   }
-
   #getStepLabel(stepKey) {
     const labels = {
-      routing: 'Entity Resolution',
-      fetching: 'Filing Acquisition',
-      extraction: 'Fact Extraction',
-      stitching: 'Graph Stitching',
-      traversal: 'Graph Retrieval',
-      synthesis: 'Answer Synthesis'
+      routing: "Entity Resolution",
+      fetching: "Filing Acquisition",
+      extraction: "Fact Extraction",
+      stitching: "Graph Stitching",
+      traversal: "Graph Retrieval",
+      synthesis: "Answer Synthesis"
     };
     return labels[stepKey] || stepKey;
   }
-
   #getStepMessage(stepKey) {
     const messages = {
-      routing: 'Matching the question to a known entity in the graph',
-      fetching: 'Fetching the latest SEC filing from EDGAR',
-      extraction: 'Extracting financial facts and relationships from the filing',
-      stitching: 'Stitching extracted facts onto the knowledge graph',
-      traversal: 'Traversing the graph to retrieve relevant context',
-      synthesis: 'Composing the final answer from retrieved evidence'
+      routing: "Matching the question to a known entity in the graph",
+      fetching: "Fetching the latest SEC filing from EDGAR",
+      extraction: "Extracting financial facts and relationships from the filing",
+      stitching: "Stitching extracted facts onto the knowledge graph",
+      traversal: "Traversing the graph to retrieve relevant context",
+      synthesis: "Composing the final answer from retrieved evidence"
     };
-    return messages[stepKey] || '';
+    return messages[stepKey] || "";
   }
-
   #getStepDetails(stepKey, result) {
     const details = {};
     const stageLatencies = result.stage_latencies_ms || {};
     const latency = stageLatencies[stepKey];
     if (latency) {
-      details['Latency'] = `${latency}ms`;
+      details["Latency"] = `${latency}ms`;
     }
     return details;
   }
-
   #getStepChildren(stepKey, result) {
     const children = [];
     const stageLatencies = result.stage_latencies_ms || {};
-    
     switch (stepKey) {
-      case 'routing':
+      case "routing":
         if (result.ticker) {
           children.push({
-            id: 'routing-company',
-            name: 'Company Resolved',
-            status: 'completed',
+            id: "routing-company",
+            name: "Company Resolved",
+            status: "completed",
             startedAt: null,
             completedAt: null,
             durationMs: 0,
@@ -856,64 +753,60 @@ class App {
           });
         }
         break;
-        
-      case 'traversal':
+      case "traversal":
         if (result.graph_metrics) {
           children.push({
-            id: 'traversal-graph',
-            name: '2-Hop Graph Traversal',
-            status: 'completed',
+            id: "traversal-graph",
+            name: "2-Hop Graph Traversal",
+            status: "completed",
             startedAt: null,
             completedAt: null,
             durationMs: stageLatencies?.traversal || 0,
             message: `Retrieved ${result.graph_metrics.nodesRetrieved} nodes, ${result.graph_metrics.edgesTraversed} edges`,
-            details: { 
-              'Max Hop Depth': result.graph_metrics.maxHopDepth,
-              'Nodes Retrieved': result.graph_metrics.nodesRetrieved,
-              'Edges Traversed': result.graph_metrics.edgesTraversed
+            details: {
+              "Max Hop Depth": result.graph_metrics.maxHopDepth,
+              "Nodes Retrieved": result.graph_metrics.nodesRetrieved,
+              "Edges Traversed": result.graph_metrics.edgesTraversed
             }
           });
         }
         break;
-        
-      case 'synthesis':
+      case "synthesis":
         if (result.provenance) {
           children.push({
-            id: 'synthesis-context',
-            name: 'Context Assembly',
-            status: 'completed',
+            id: "synthesis-context",
+            name: "Context Assembly",
+            status: "completed",
             startedAt: null,
             completedAt: null,
             durationMs: 0,
             message: `Assembled context from ${result.provenance.length} evidence sources`,
-            details: { 
-              'Evidence Sources': result.provenance.length,
-              'Graph Facts': result.graph_metrics?.nodesRetrieved || '—'
+            details: {
+              "Evidence Sources": result.provenance.length,
+              "Graph Facts": result.graph_metrics?.nodesRetrieved || "n/a"
             }
           });
         }
         if (result.stage_latencies_ms?.synthesis) {
           children.push({
-            id: 'synthesis-llm',
-            name: 'LLM Answer Generation',
-            status: 'completed',
+            id: "synthesis-llm",
+            name: "LLM Answer Generation",
+            status: "completed",
             startedAt: null,
             completedAt: null,
             durationMs: result.stage_latencies_ms.synthesis,
-            message: 'Generated answer with citations',
-            details: { 
-              'Model': 'Nemotron-3-Ultra',
-              'Latency': `${result.stage_latencies_ms.synthesis}ms`,
-              'Citations': result.provenance?.length || 0
+            message: "Generated answer with citations",
+            details: {
+              "Model": "Nemotron-3-Ultra",
+              "Latency": `${result.stage_latencies_ms.synthesis}ms`,
+              "Citations": result.provenance?.length || 0
             }
           });
         }
         break;
     }
-    
-    return children.length > 0 ? children : undefined;
+    return children.length > 0 ? children : void 0;
   }
-
   /* A caption for the glow. It names how much of the graph the answer leaned
    * on, because the question a reader has while staring at a graph with five
    * nodes lit out of ninety is "is that all it used?" — and the graph is
@@ -924,23 +817,19 @@ class App {
     if (!badge) return;
     const { nodes, edges } = this.graph.citationSpread;
     badge.hidden = nodes === 0;
-    /* The way out of a citation focus belongs next to the thing it undoes, and
-     * it is the only reason the dropdown needs a footer control at all. */
     $("clear-focus").hidden = nodes === 0;
     if (!nodes) return;
-    badge.textContent = `${nodes} cited · ${edges} link${edges === 1 ? "" : "s"}`;
+    badge.textContent = `${nodes} cited \xB7 ${edges} link${edges === 1 ? "" : "s"}`;
   }
-
   #startTimer() {
     this.timerStarted = Date.now();
     this.phaseMessage = "Composing";
     clearInterval(this.timer);
-    this.timer = setInterval(() => this.#tickTimer(), 1000);
+    this.timer = setInterval(() => this.#tickTimer(), 1e3);
     this.#tickTimer();
   }
-
-  #tickTimer() {}
-
+  #tickTimer() {
+  }
   /** A status line from the server replaces the generic label, so the reader
    *  sees which stage is slow instead of guessing. The elapsed count survives:
    *  a stage change is not a restart. */
@@ -949,88 +838,58 @@ class App {
     this.phaseMessage = String(base).replace(/…$/, "");
     this.#tickTimer();
   }
-
   #stopTimer() {
     clearInterval(this.timer);
   }
-
   #setAskLabel(busy) {
     const btn = $("ask-btn");
     btn.classList.toggle("is-busy", busy);
     btn.title = busy ? "Stop" : "Send (Enter)";
     btn.setAttribute("aria-label", busy ? "Stop" : "Send");
   }
-
   /** Grow the question box with its text, up to a cap, like a chat composer. */
   #autosize() {
     const box = $("qa-input");
     box.style.height = "auto";
     box.style.height = `${Math.min(box.scrollHeight, 180)}px`;
   }
-
-
   /* ── sample questions, built from the issuers actually in the graph ──── */
-
   sampleQuestions(companies) {
     return pickSampleQuestions(companies);
   }
-
   #renderSamples(questions) {
     this.answer.setSuggestions(questions);
   }
-
   /* ── chrome wiring ───────────────────────────────────────────────────── */
-
   #restorePreferences() {
     const root = document.documentElement;
-
     const qaWidth = loadPref("qaWidth", null);
     if (qaWidth) root.style.setProperty("--w-qa", `${qaWidth}px`);
-    // Below the three-column width the chat list is a drawer, closed on load;
-    // on a wide screen it comes back the way the reader left it.
     if (this.#historyIsDrawer() || loadPref("historyCollapsed", false)) this.#setHistoryCollapsed(true);
-    // Composer height is now fixed; the answer area scrolls instead.
-    // No need to restore --h-composer preference.
-
     $("hops").value = String(state.hops);
     $("g-labels")?.setAttribute("aria-pressed", state.showLabels ? "true" : "false");
     $("g-legend-toggle")?.setAttribute("aria-pressed", state.legendOpen ? "true" : "false");
-    if ($("legend")) $("legend").hidden = true;
+    if ($("legend")) $("legend").hidden = !state.legendOpen;
     $("qa-input").value = "";
-    /* "explore" was a view made of the entity panel beside the graph. That panel
-     * is gone, so a stored preference naming it would restore a view that has no
-     * panels to show and land the reader on an empty workspace. */
     this.setView(state.view === "ask" ? "ask" : "graph");
     this.graph.setLabels(state.showLabels);
   }
-
   #wireChrome() {
-    /* One search box, over the graph it searches. It is the only place an entity
-     * is named now, so there is no second input to keep in step with it. */
     const input = $("entity-search");
     const loadingEl = $("entity-search-loading");
-
     const search = debounce(async (term) => {
       this.entityTerm = term;
       loadingEl.hidden = false;
       await this.loadEntities();
       loadingEl.hidden = true;
     }, 180);
-
     input.addEventListener("focus", () => this.openSearch());
     input.addEventListener("input", () => {
       this.openSearch();
       search(input.value.trim().toLowerCase());
     });
-
-    /* Arrow keys walk the matches from inside the box, so the dropdown is
-     * reachable without a pointer. Enter takes the highlighted one, or the first
-     * when nothing is highlighted, which is what a reader who typed three letters
-     * and pressed Return meant. Escape puts the box away and gives the graph
-     * back. */
     input.addEventListener("keydown", (event) => {
       const rows = [...$("entity-list").querySelectorAll(".entity")];
-
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (!rows.length) return;
         event.preventDefault();
@@ -1048,22 +907,18 @@ class App {
         input.blur();
       }
     });
-
-    /* A click anywhere else closes the dropdown. Without this the matches stay
-     * over the graph after the reader has moved on to reading it. */
     document.addEventListener("pointerdown", (event) => {
       const results = $("entity-results");
       if (!results || results.hidden) return;
       const searchBox = $("side-panel-search") || $("graph-side-panel");
       if (searchBox && !searchBox.contains(event.target)) this.closeSearch();
     });
-
     $("show-all").addEventListener("click", () => {
       this.closeSearch();
       this.showWholeGraph();
     });
     $("clear-focus").addEventListener("click", () => {
-      setCollection("cited", new Set());
+      setCollection("cited", /* @__PURE__ */ new Set());
       this.graph.clearAnswerHighlight();
       this.#showCitationBadge();
     });
@@ -1081,10 +936,11 @@ class App {
       if (state.selected) this.focusEntity(state.selected);
       else this.showWholeGraph();
     });
-
-    /* graph controls */
     $("g-relayout")?.addEventListener("click", () => this.graph.relayout());
     $("g-fit")?.addEventListener("click", () => this.graph.fit());
+    $("g-reset")?.addEventListener("click", () => this.graph.reset());
+    $("g-connected")?.addEventListener("click", () => this.graph.setConnectedOnly(!this.graphStatus?.connectedOnly));
+    $("g-search")?.addEventListener("click", () => this.graph.openSidePanel() || this.graph.showSearchBox());
     $("g-zoom-in")?.addEventListener("click", () => this.graph.zoomBy(1.25));
     $("g-zoom-out")?.addEventListener("click", () => this.graph.zoomBy(1 / 1.25));
     $("g-labels")?.addEventListener("click", (event) => {
@@ -1106,14 +962,11 @@ class App {
     });
     $("graph-canvas").addEventListener("click", (event) => {
       if (event.target === $("graph-canvas")) {
-        setCollection("cited", new Set());
+        setCollection("cited", /* @__PURE__ */ new Set());
         this.graph.setCited([]);
         this.#showCitationBadge();
       }
     });
-
-    /* asking */
-    /* The send button doubles as stop while an answer is running. */
     $("composer").addEventListener("submit", (event) => {
       event.preventDefault();
       if (state.busy) {
@@ -1122,7 +975,6 @@ class App {
       }
       this.ask();
     });
-    /* Enter sends, Shift+Enter is a new line -- the chat convention. */
     $("qa-input").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -1133,19 +985,14 @@ class App {
     $("new-chat").addEventListener("click", () => {
       this.history.startNew();
       this.#resetChat();
-      // A new chat gets a fresh draw, not the same four questions again.
       this.#renderSamples(this.sampleQuestions(state.companies || []));
       $("qa-input").focus();
     });
-    /* Three buttons drive the sidebar: its own close button, the logo rail it
-     * shrinks to, and (drawer widths only) the topbar button. */
     document.querySelectorAll("[data-history-toggle]").forEach((btn) => btn.addEventListener("click", () => {
       const collapsed = !$("app").classList.contains("is-history-collapsed");
       this.#setHistoryCollapsed(collapsed);
       if (!this.#historyIsDrawer()) savePref("historyCollapsed", collapsed);
     }));
-    /* A tap on the dimmed backdrop (the workspace itself, behind the open
-     * drawer) or Escape closes the drawer. */
     $("workspace").addEventListener("pointerdown", (event) => {
       if (event.target === $("workspace") && this.#historyIsDrawer()) this.#setHistoryCollapsed(true);
     });
@@ -1154,8 +1001,6 @@ class App {
         this.#setHistoryCollapsed(true);
       }
     });
-    /* Crossing the breakpoint: a drawer left open must not cover the chat, and
-     * widening again restores the column the reader chose. */
     let wasDrawer = this.#historyIsDrawer();
     window.addEventListener("resize", () => {
       const drawer = this.#historyIsDrawer();
@@ -1163,17 +1008,16 @@ class App {
       wasDrawer = drawer;
       this.#setHistoryCollapsed(drawer ? true : loadPref("historyCollapsed", false));
     });
-
-    /* model key panel */
     $("key-save").addEventListener("click", () => {
       const key = $("key-input").value.trim();
       if (!key) {
         $("key-note").textContent = "Paste a key first.";
         return;
       }
-      this.#postRag({ key, backend: "nvidia" }).then((ok) => { if (ok) rememberKey(key); });
+      this.#postRag({ key, backend: "nvidia" }).then((ok) => {
+        if (ok) rememberKey(key);
+      });
     });
-    /* the entry key gate (keygate.js) reports a newly saved key */
     window.addEventListener("fingraph:rag", (event) => this.applyRagState(toRagState(event.detail)));
     $("key-input").addEventListener("keydown", (event) => {
       if (event.key === "Enter") $("key-save").click();
@@ -1183,8 +1027,6 @@ class App {
       this.#postRag({ key: "", backend: "auto" });
     });
     $("use-local").addEventListener("click", () => this.#postRag({ backend: "ollama" }));
-
-    /* tabs */
     for (const tab of document.querySelectorAll(".tab[data-tab]")) {
       tab.addEventListener("click", () => this.showTab(tab.dataset.tab));
       tab.addEventListener("keydown", (event) => {
@@ -1201,15 +1043,10 @@ class App {
         this.showTab(tabs[next].dataset.tab);
       });
     }
-
-    /* mobile view switch */
     for (const button of $("mobile-nav").querySelectorAll("button")) {
       button.addEventListener("click", () => this.setView(button.dataset.view));
     }
-
     $("palette-btn")?.addEventListener("click", () => this.palette.open());
-
-    /* Global shortcut: "/" focuses the entity search (when not typing in an input) */
     document.addEventListener("keydown", (event) => {
       if (event.key === "/" && event.target.tagName !== "INPUT" && event.target.tagName !== "TEXTAREA" && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
@@ -1219,23 +1056,18 @@ class App {
       }
     });
   }
-
   #clearFilter() {
     $("entity-search").value = "";
     this.entityTerm = "";
     $("entity-search-loading").hidden = true;
     this.loadEntities();
   }
-
   toggleTheme() {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = next;
     savePref("theme", next);
-    $("theme-icon").innerHTML = next === "light"
-      ? `<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>`
-      : `<path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/>`;
+    $("theme-icon").innerHTML = next === "light" ? `<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>` : `<path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/>`;
   }
-
   /** Open sources / provenance / trace on the latest answer ("answer" just
    *  scrolls the chat into view). Kept for the command palette. */
   showTab(name) {
@@ -1243,7 +1075,6 @@ class App {
     if (window.matchMedia("(max-width: 859px)").matches) this.setView("ask");
     if (name !== "answer") this.answer.openDetail(name);
   }
-
   setView(view) {
     set({ view });
     savePref("view", view);
@@ -1251,23 +1082,18 @@ class App {
     for (const button of $("mobile-nav").querySelectorAll("button")) {
       button.setAttribute("aria-selected", button.dataset.view === view ? "true" : "false");
     }
-    // A graph laid out while its tab was hidden had no size to fit to; fit it
-    // once it is on screen, or the nodes sit off the edge of a phone.
     if (view === "graph") requestAnimationFrame(() => requestAnimationFrame(() => this.graph.fit()));
   }
-
   /* ── chat history ────────────────────────────────────────────────────── */
-
   /** Clear the thread and the graph's answer highlight. */
   #resetChat() {
     if (state.busy) this.abort?.abort();
     if (this.reveal) this.reveal.cancelled = true;
     this.answer.empty();
-    setCollection("cited", new Set());
+    setCollection("cited", /* @__PURE__ */ new Set());
     this.graph.clearAnswerHighlight();
     this.#showCitationBadge();
   }
-
   /** Keep a question whose answer failed, once per question, so the chat list
    *  still shows it. */
   #recordFailure(message) {
@@ -1275,7 +1101,6 @@ class App {
     this.failedQuestion = state.question;
     this.history.record(state.question, { error: message });
   }
-
   /** Replay a saved chat through the same renderer, then light up the graph
    *  for its latest answer. */
   #openChat(chat) {
@@ -1300,20 +1125,16 @@ class App {
     if (this.#historyIsDrawer()) this.#setHistoryCollapsed(true);
     if (window.matchMedia("(max-width: 859px)").matches) this.setView("ask");
   }
-
   /** Below 1180px the chat list is a slide-over drawer, not a column. */
   #historyIsDrawer() {
     return window.matchMedia("(max-width: 1179px)").matches;
   }
-
   #setHistoryCollapsed(collapsed) {
     $("app").classList.toggle("is-history-collapsed", collapsed);
     document.querySelectorAll("[data-history-toggle]").forEach((btn) => btn.setAttribute("aria-expanded", collapsed ? "false" : "true"));
     requestAnimationFrame(() => this.graph.fit());
   }
-
   /* ── splitters ───────────────────────────────────────────────────────── */
-
   /** Nudge the answer panel's width, in pixels. The splitter is a 1px target on
    *  a wide screen, so the command palette offers the same resize to anyone who
    *  would rather not go looking for the handle. */
@@ -1321,7 +1142,6 @@ class App {
     this.setPanelWidth("right", $("qa").getBoundingClientRect().width + delta);
     this.graph.fit();
   }
-
   /** The width the graph must keep, or 0 when it has the window to itself.
    *
    *  Below 860px the panels are stacked tabs, so the canvas has the row. Above
@@ -1333,21 +1153,18 @@ class App {
     if (width < 1180) return 320;
     return 360;
   }
-
   /** The answer panel's current width, or 0 when it is out of flow. A stacked tab
    *  is not in the row, so it takes no width from the canvas. */
   #liveWidth() {
     if ($("split-right").offsetParent === null) return 0;
     return $("qa").getBoundingClientRect().width;
   }
-
   /** The width the live splitter occupies in the grid row. It is a 1px column
    *  and it comes out of the same row as the graph, so leaving it out of the
    *  budget is what put the canvas a couple of pixels under its floor. */
   #splitGutter() {
     return $("split-right").offsetParent === null ? 0 : 1;
   }
-
   /** Resolve the answer panel's width against the shared budget, or null when it
    *  is out of flow.
    *
@@ -1358,26 +1175,19 @@ class App {
    *  no owner and simply gives the canvas its floor back. */
   #fitPanel(wanted, fair = false) {
     if ($("split-right").offsetParent === null) return null;
-
     const history = $("history");
-    const historyWidth = history && history.offsetParent !== null && getComputedStyle(history).position !== "absolute"
-      ? history.getBoundingClientRect().width : 0;
+    const historyWidth = history && history.offsetParent !== null && getComputedStyle(history).position !== "absolute" ? history.getBoundingClientRect().width : 0;
     const budget = Math.max(0, window.innerWidth - historyWidth - this.#graphFloor() - this.#splitGutter());
     const cap = 960;
     const prefMin = 320;
     let mine = Math.max(0, Math.min(cap, Math.round(wanted)));
-
     if (fair) {
       if (mine > budget) mine = budget;
     } else {
-      // A preferred minimum that does not fit is not a minimum. The canvas floor
-      // is the one size this layout does not go below.
       mine = Math.max(Math.min(prefMin, budget), Math.min(cap, budget, mine));
     }
-
     return mine;
   }
-
   /** The one place the panel width is set: clamped to the shared budget, written
    *  to the grid variable, remembered, and reflected in the splitter's ARIA
    *  values so a screen reader announces the new size. */
@@ -1393,25 +1203,16 @@ class App {
     element.setAttribute("aria-valuetext", `${clamped} pixels`);
     return clamped;
   }
-
   #wireSplitters() {
-    /* The same number the stylesheet starts from, so a double-click, a Home key
-     * and a cleared preference all land in the same place. */
     const DEFAULT = 600;
     const apply = (width) => this.setPanelWidth("right", width);
-
     const element = $("split-right");
     const pane = () => $("qa");
-    // Announce the width the pane actually has, which is the restored
-    // preference on a reload rather than the stylesheet default.
     this.setPanelWidth("right", pane().getBoundingClientRect().width);
-
     let startX = 0;
     let startWidth = 0;
     element.addEventListener("pointerdown", (event) => {
       const rect = pane().getBoundingClientRect();
-      // The grid owns the width, so the drag has to start from what is on
-      // screen rather than from the stylesheet default.
       if (rect.width < 10) return;
       event.preventDefault();
       element.setPointerCapture(event.pointerId);
@@ -1419,24 +1220,20 @@ class App {
       startX = event.clientX;
       startWidth = rect.width;
     });
-
     element.addEventListener("pointermove", (event) => {
       if (!element.hasPointerCapture(event.pointerId)) return;
-      // The chat is to the left of the handle, so dragging right widens it.
       apply(startWidth + (event.clientX - startX));
     });
-
     const end = (event) => {
       element.classList.remove("is-dragging");
-      try { element.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+      try {
+        element.releasePointerCapture(event.pointerId);
+      } catch {
+      }
       this.graph.fit();
     };
     element.addEventListener("pointerup", end);
     element.addEventListener("pointercancel", end);
-
-    /* Keyboard, because a 1px target is a mouse-only affordance and because
-     * arrow keys are how anyone resizes a pane in an IDE. Home puts it back
-     * to the default width. */
     element.addEventListener("keydown", (event) => {
       const step = event.shiftKey ? 64 : 16;
       const current = pane().getBoundingClientRect().width;
@@ -1449,23 +1246,10 @@ class App {
       apply(next);
       this.graph.fit();
     });
-
     element.addEventListener("dblclick", () => {
       apply(DEFAULT);
       this.graph.fit();
     });
-
-
-    /* Re-derive the width when the window narrows. The graph's own
-     * ResizeObserver re-fits the zoom, but nothing was re-running the clamp: a
-     * layout arranged on a 2560px monitor kept its 520 when the window was
-     * dragged down to 1400 and the canvas was left with whatever was left over.
-     * Only the shrinking direction is applied -- widening the window back
-     * restores the width the user chose instead of preserving the squeeze they
-     * had to make to fit.
-     *
-     * The panel is measured before and after so a resize that changed no width
-     * does not trigger a re-fit, which would fight the user's own zoom. */
     let pending = 0;
     window.addEventListener("resize", () => {
       if (pending) cancelAnimationFrame(pending);
@@ -1477,8 +1261,6 @@ class App {
       });
     });
   }
-
-
   /* The horizontal divider between the question box and the answer.
    *
    * Kept apart from the two panel splitters because everything about it differs:
@@ -1489,30 +1271,31 @@ class App {
    * problem the divider exists to solve.
    */
 }
-
-/* ── command palette ─────────────────────────────────────────────────────── */
-
 const ICON_COMMAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h14M5 12h14M5 18h9"/></svg>`;
-
 class Palette {
-  constructor(app) {
-    this.app = app;
+  app;
+  at;
+  input;
+  items;
+  lastFocus;
+  list;
+  root;
+  scrim;
+  constructor(app2) {
+    this.app = app2;
     this.root = $("palette");
     this.scrim = $("palette-scrim");
     this.input = $("palette-input");
     this.list = $("palette-list");
     this.items = [];
     this.at = 0;
-
     this.input.addEventListener("input", () => this.#render(this.input.value));
     this.input.addEventListener("keydown", (event) => this.#onKey(event));
     this.scrim.addEventListener("click", () => this.close());
   }
-
   get isOpen() {
     return this.root.classList.contains("is-open");
   }
-
   open(prefill = "") {
     this.lastFocus = document.activeElement;
     this.root.hidden = false;
@@ -1525,7 +1308,6 @@ class Palette {
     this.#render(prefill);
     this.input.focus();
   }
-
   close() {
     this.root.classList.remove("is-open");
     this.scrim.classList.remove("is-open");
@@ -1535,51 +1317,53 @@ class Palette {
     }, 160);
     this.lastFocus?.focus?.();
   }
-
   toggle() {
     if (this.isOpen) this.close();
     else this.open();
   }
-
   #render(query) {
-    const app = this.app;
+    const app2 = this.app;
     const commands = [
-      { label: "Show the whole graph", group: "graph", run: () => app.showWholeGraph() },
-      { label: "Fit the graph to the view", group: "graph", keys: "F", run: () => app.graph.fit() },
-      { label: "Re-run the graph layout", group: "graph", keys: "R", run: () => app.graph.relayout() },
-      { label: app.graph.showLabels ? "Hide node labels" : "Show node labels", group: "graph", keys: "L", run: () => { const on = !state.showLabels; set({ showLabels: on }); savePref("labels", on); app.graph.setLabels(on); } },
+      { label: "Show the whole graph", group: "graph", run: () => app2.showWholeGraph() },
+      { label: "Fit the graph to the view", group: "graph", keys: "F", run: () => app2.graph.fit() },
+      { label: "Re-run the graph layout", group: "graph", keys: "R", run: () => app2.graph.relayout() },
+      { label: app2.graph.showLabels ? "Hide node labels" : "Show node labels", group: "graph", keys: "L", run: () => {
+        const on = !state.showLabels;
+        set({ showLabels: on });
+        savePref("labels", on);
+        app2.graph.setLabels(on);
+      } },
       { label: state.legendOpen ? "Hide the legend" : "Show the legend", group: "graph", run: () => $("g-legend-toggle").click() },
-      { label: "Open the financial summary", group: "view", keys: "", run: () => app.reports.open() },
-      { label: "Widen the answer panel", group: "view", keys: "⇧←", run: () => app.resizePanel(80) },
-      { label: "Narrow the answer panel", group: "view", keys: "⇧→", run: () => app.resizePanel(-80) },
-      { label: "Reset the answer panel width", group: "view", keys: "", run: () => { app.setPanelWidth("right", 520); app.graph.fit(); } },
-      { label: "Search the graph for an entity", group: "graph", keys: "/", run: () => { app.setView("graph"); app.graph.showSearchBox(); } },
-      { label: "Copy the last answer", group: "answer", run: () => navigator.clipboard?.writeText(app.answer.latestText()).then(() => toast("copied", "ok"), () => toast("the browser blocked clipboard access", "bad")) },
-      { label: "Show the answer", group: "answer", keys: "1", run: () => app.showTab("answer") },
-      { label: "Show the cited sources", group: "answer", keys: "2", run: () => app.showTab("sources") },
-      { label: "Show the retrieval trace", group: "answer", keys: "3", run: () => app.showTab("trace") },
-      { label: "Show the provenance ledger", group: "answer", keys: "4", run: () => app.showTab("provenance") },
-      { label: "Focus the question box", group: "ask", keys: "⌘↵", run: () => $("qa-input").focus() },
+      { label: "Open the financial summary", group: "view", keys: "", run: () => app2.reports.open() },
+      { label: "Widen the answer panel", group: "view", keys: "\u21E7\u2190", run: () => app2.resizePanel(80) },
+      { label: "Narrow the answer panel", group: "view", keys: "\u21E7\u2192", run: () => app2.resizePanel(-80) },
+      { label: "Reset the answer panel width", group: "view", keys: "", run: () => {
+        app2.setPanelWidth("right", 520);
+        app2.graph.fit();
+      } },
+      { label: "Search the graph for an entity", group: "graph", keys: "/", run: () => {
+        app2.setView("graph");
+        app2.graph.showSearchBox();
+      } },
+      { label: "Copy the last answer", group: "answer", run: () => navigator.clipboard?.writeText(app2.answer.latestText()).then(() => toast("copied", "ok"), () => toast("the browser blocked clipboard access", "bad")) },
+      { label: "Show the answer", group: "answer", keys: "1", run: () => app2.showTab("answer") },
+      { label: "Show the cited sources", group: "answer", keys: "2", run: () => app2.showTab("sources") },
+      { label: "Show the retrieval trace", group: "answer", keys: "3", run: () => app2.showTab("trace") },
+      { label: "Show the provenance ledger", group: "answer", keys: "4", run: () => app2.showTab("provenance") },
+      { label: "Focus the question box", group: "ask", keys: "\u2318\u21B5", run: () => $("qa-input").focus() }
     ];
-
-    /* One command per issuer and per sample question: the palette is the
-     * shortest path from "I have a ticker" to "I am looking at that issuer". */
     for (const company of state.companies || []) {
       commands.push({
-        label: `Focus ${company.ticker} — ${company.name}`,
+        label: `Focus ${company.ticker}: ${company.name}`,
         group: "issuer",
-        run: () => app.focusEntity(company.ticker),
+        run: () => app2.focusEntity(company.ticker)
       });
     }
-
     const term = query.trim().toLowerCase();
-    this.items = term
-      ? commands.filter((command) => `${command.label} ${command.group}`.toLowerCase().includes(term))
-      : commands.slice(0, 12);
+    this.items = term ? commands.filter((command) => `${command.label} ${command.group}`.toLowerCase().includes(term)) : commands.slice(0, 12);
     this.at = 0;
     this.#paint();
   }
-
   #paint() {
     const host = clear(this.list);
     if (!this.items.length) {
@@ -1595,15 +1379,14 @@ class Palette {
         onclick: () => {
           this.close();
           item.run();
-        },
+        }
       }, [
         el("span", { html: ICON_COMMAND }),
         el("span", { text: item.label }),
-        item.keys ? el("kbd", { class: "kbd", text: item.keys }) : el("span", { class: "palette__group", text: item.group }),
+        item.keys ? el("kbd", { class: "kbd", text: item.keys }) : el("span", { class: "palette__group", text: item.group })
       ])));
     });
   }
-
   #onKey(event) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -1621,17 +1404,12 @@ class Palette {
     }
   }
 }
-
-/* ── helpers ─────────────────────────────────────────────────────────────── */
-
 function shortModel(model) {
   return String(model || "").split("/").pop();
 }
-
 function shortCompany(name) {
   return String(name || "").replace(/\b(CORPORATION|INC|INCORPORATED|CORP|LTD|LLC|PLC)\b\.?/gi, "").trim() || name;
 }
-
 function highlightTerm(text, term) {
   const safe = document.createElement("span");
   safe.textContent = text ?? "";
@@ -1639,11 +1417,11 @@ function highlightTerm(text, term) {
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return safe.innerHTML.replace(new RegExp(escaped, "gi"), (hit) => `<mark class="hit">${hit}</mark>`);
 }
-
 const app = new App();
 app.start().catch((error) => {
   console.error(error);
   toast(`the UI failed to start: ${error.message}`, "bad");
 });
-
-export { app };
+export {
+  app
+};

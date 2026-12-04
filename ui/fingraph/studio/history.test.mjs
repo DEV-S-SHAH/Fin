@@ -43,3 +43,8 @@ test("every word must appear somewhere in the chat", () => {
   assert.deepEqual(searchChats(chats, "apple sales").map((h) => h.chat.id), ["a"]);
   assert.deepEqual(searchChats(chats, "apple tesla"), []);
 });
+
+test("archived chats stay searchable", () => {
+  const hits = searchChats([{ id: "a", title: "Apple capex", archived: true, updatedAt: 1, turns: [] }], "capex");
+  assert.equal(hits.length, 1);
+});

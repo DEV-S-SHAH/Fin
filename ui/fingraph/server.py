@@ -215,6 +215,8 @@ _LANDING_ASSETS: dict[str, str] = {
     "text-loop.js": "text/javascript; charset=utf-8",
     "hero-graph.js": "text/javascript; charset=utf-8",
     "markets.js": "text/javascript; charset=utf-8",
+    "hero-demo.js": "text/javascript; charset=utf-8",
+    "live-data.js": "text/javascript; charset=utf-8",
     "logo.png": "image/png",
     "fingraph-logo.png": "image/png",
 }
@@ -265,6 +267,10 @@ _VENDOR_ASSETS: dict[str, str] = {
     "gsap.min.js": "text/javascript; charset=utf-8",
     "d3.v7.min.js": "text/javascript; charset=utf-8",
     "chart.min.js": "text/javascript; charset=utf-8",
+    # Self-hosted variable fonts (OFL: Geist, Geist Mono, Archivo); see LICENSE-geist.txt.
+    "Geist-Variable.woff2": "font/woff2",
+    "GeistMono-Variable.woff2": "font/woff2",
+    "Archivo-Variable.woff2": "font/woff2",
 }
 
 _IMAGES_ASSETS: dict[str, str] = {
@@ -434,6 +440,8 @@ MARKET_TICKERS: tuple[str, ...] = (
 #: Thread-safe cache for market quotes with 60s TTL and bounded size.
 #: Caches the entire batch of quotes as a single entry.
 _markets_cache = _TTLCache(ttl_seconds=60.0, max_size=1)
+# The landing page's real-data snapshot changes only when the graph is rebuilt.
+_landing_snapshot_cache = _TTLCache(ttl_seconds=600.0, max_size=1)
 
 
 def _fetch_one(ticker: str) -> dict[str, Any] | None:
@@ -1547,6 +1555,16 @@ class _NextHandler(_legacy._Handler):
                 "query": query,
                 "results": company_search(self.kg, background, query, limit),
             })
+        if p == "/api/landing/snapshot":
+            # Public like /api/stats and /api/company: a narrow, read-only view
+            # (graph size + three headline lines per issuer) for the landing
+            # illustrations. Everything else stays behind /api/financial-summary.
+            snap = _landing_snapshot_cache.get("snap")
+            if snap is None:
+                from .landing_snapshot import build_snapshot
+                snap = build_snapshot(self.kg, companies(self.kg), self.kg.stats())
+                _landing_snapshot_cache.set("snap", snap)
+            return self._json(snap)
         if p == "/api/federated/dbs":
             return self._api_federated_dbs()
         if p == "/api/markets":

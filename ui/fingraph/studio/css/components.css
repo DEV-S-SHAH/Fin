@@ -24,7 +24,7 @@
   padding: var(--sp-2) var(--sp-4);
   border-radius: var(--r-md);
   background: var(--accent-strong);
-  color: var(--on-accent);
+  color: #030303;
   font-weight: 600;
   text-decoration: none;
   transition: translate var(--dur) var(--ease);
@@ -829,6 +829,7 @@ mark.hit {
 /* Gradient-bar floor (from landing) */
 
 .gradient-bars {
+  display: none;
   position: fixed;
   inset: 0;
   z-index: -1;
@@ -836,23 +837,9 @@ mark.hit {
   opacity: 0.8;
 }
 
-.gradient-mesh {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(90deg,
-      transparent 0%, transparent 12%,
-      rgba(255, 60, 0, 0.05) 13%, transparent 15%,
-      transparent 52%, rgba(255, 60, 0, 0.05) 53.5%,
-      transparent 55.5%, transparent 78%,
-      rgba(255, 107, 53, 0.04) 79.5%, transparent 82%,
-      transparent 100%),
-    linear-gradient(90deg, rgba(255, 60, 0, 0.04) 1px, transparent 1px),
-    linear-gradient(180deg, rgba(255, 60, 0, 0.04) 1px, transparent 1px);
-  background-size: 100% 560px, 56px 56px, 56px 56px;
-  animation: stream-drift 42s linear infinite;
-  pointer-events: none;
-}
+/* The company hero had a drifting 56px grid and orange bands behind it with no
+   job: removed. The page ground is the flat void. */
+.gradient-mesh { display: none; }
 
 .change-time {
   color: var(--text-muted);

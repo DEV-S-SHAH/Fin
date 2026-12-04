@@ -25,6 +25,13 @@
 </head>
 
 <body class="landing">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <symbol id="ic-filing" viewBox="-8 -8 16 16"><path d="M-4-6h5l3 3v9h-8z M1-6v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="ic-metric" viewBox="-8 -8 16 16"><path d="M-4 5V0M0 5V-4M4 5V-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="ic-segment" viewBox="-8 -8 16 16"><circle r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M0 0V-5M0 0l4 3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="ic-event" viewBox="-8 -8 16 16"><path d="M1-6l-4 7h4l-1 6 4-8h-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="ic-chunk" viewBox="-8 -8 16 16"><path d="M-5-5h10v10h-10z M-2.5-1.5h5 M-2.5 1.5h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</defs></svg>
 <a class="skip-link" href="#intro">Skip to content</a>
 
 <div class="page" id="page">
@@ -34,7 +41,7 @@
 
   <!-- ── floating navigation ─────────────────────────────────────────────── -->
   <header class="nav-wrap" id="nav-wrap">
-    <nav class="nav" id="nav" aria-label="Primary">
+    <nav class="nav" id="nav" aria-label="Main">
 
       <a class="nav__brand" href="#top" aria-label="FinGraph — home">
         <img class="logo" data-logo src="/landing/fingraph-logo.png" alt="FinGraph" width="28" height="28" style="border-radius: 6px;">
@@ -44,17 +51,16 @@
       <div class="nav__links" id="nav-links" role="list">
         <a role="listitem" class="nav__link" href="#features" data-scroll>Features</a>
         <a role="listitem" class="nav__link" href="#how-it-works" data-scroll>How it works</a>
+        <a role="listitem" class="nav__link" href="#faq" data-scroll>FAQ</a>
       </div>
 
       <div class="nav__actions">
-        <a class="btn btn--ghost btn--sm" href="/auth">Sign in</a>
+        <a class="nav__gh" href="https://github.com/DEV-S-SHAH/Fin/" target="_blank" rel="noopener noreferrer" aria-label="FinGraph on GitHub (opens in a new tab)"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M12 2.4a9.6 9.6 0 0 0-3.04 18.71c.48.09.66-.21.66-.46v-1.87c-2.69.58-3.25-1.14-3.25-1.14-.44-1.12-1.08-1.42-1.08-1.42-.88-.6.07-.59.07-.59.97.07 1.48 1 1.48 1 .87 1.48 2.27 1.05 2.82.8.09-.62.34-1.05.61-1.29-2.14-.24-4.4-1.07-4.4-4.75 0-1.05.38-1.91 1-2.58-.1-.24-.43-1.22.09-2.54 0 0 .81-.26 2.64.98A9.2 9.2 0 0 1 12 6.93c.82 0 1.63.11 2.4.32 1.83-1.24 2.64-.98 2.64-.98.52 1.32.19 2.3.09 2.54.62.67 1 1.53 1 2.58 0 3.69-2.26 4.5-4.41 4.74.35.3.65.88.65 1.78v2.74c0 .25.18.55.66.46A9.6 9.6 0 0 0 12 2.4Z"/></svg></a>
+        <button class="nav__toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-panel" aria-label="Open the menu">
+          <span class="nav__toggle-bar"></span>
+          <span class="nav__toggle-bar"></span>
+        </button>
       </div>
-
-      <button class="nav__toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-panel" aria-label="Open the menu">
-        <span class="nav__toggle-bar"></span>
-        <span class="nav__toggle-bar"></span>
-        <span class="nav__toggle-bar"></span>
-      </button>
     </nav>
 
     <!-- mobile panel -->
@@ -62,9 +68,10 @@
       <div class="nav-panel__links" role="list">
         <a role="listitem" class="nav-panel__link" href="#features" data-scroll>Features</a>
         <a role="listitem" class="nav-panel__link" href="#how-it-works" data-scroll>How it works</a>
+        <a role="listitem" class="nav-panel__link" href="#faq" data-scroll>FAQ</a>
       </div>
       <div class="nav-panel__actions">
-        <a class="btn btn--ghost" href="/auth">Sign in</a>
+        <a class="btn btn--ghost" href="https://github.com/DEV-S-SHAH/Fin/" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2.4a9.6 9.6 0 0 0-3.04 18.71c.48.09.66-.21.66-.46v-1.87c-2.69.58-3.25-1.14-3.25-1.14-.44-1.12-1.08-1.42-1.08-1.42-.88-.6.07-.59.07-.59.97.07 1.48 1 1.48 1 .87 1.48 2.27 1.05 2.82.8.09-.62.34-1.05.61-1.29-2.14-.24-4.4-1.07-4.4-4.75 0-1.05.38-1.91 1-2.58-.1-.24-.43-1.22.09-2.54 0 0 .81-.26 2.64.98A9.2 9.2 0 0 1 12 6.93c.82 0 1.63.11 2.4.32 1.83-1.24 2.64-.98 2.64-.98.52 1.32.19 2.3.09 2.54.62.67 1 1.53 1 2.58 0 3.69-2.26 4.5-4.41 4.74.35.3.65.88.65 1.78v2.74c0 .25.18.55.66.46A9.6 9.6 0 0 0 12 2.4Z"/></svg><span>GitHub</span></a>
       </div>
     </div>
   </header>
@@ -76,8 +83,6 @@
       <div class="hero__bg" aria-hidden="true"></div>
 
       <div class="hero__content">
-        <p class="eyebrow">Financial intelligence&nbsp;/&nbsp;GraphRAG</p>
-
         <h1 class="hero__title" id="hero-title" aria-label="See the connections behind the numbers.">
           <span class="hero__title-line hero__title-line--top">
             <span class="hero__title-prefix">See the</span>
@@ -93,7 +98,7 @@
 
         <div class="hero__cta">
           <a class="btn btn--primary btn--lg" href="/app">
-            <span class="btn__label">Start asking →</span>
+            <span class="btn__label">Start asking</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </a>
           <a class="btn btn--ghost btn--lg" href="#how-it-works" data-scroll>
@@ -101,99 +106,200 @@
             <span class="btn__label">See how it works</span>
           </a>
         </div>
+
+        <!-- animated product demo: question -> graph traversal -> graded answer -->
+        <div class="demo-wrap" id="hero-demo" role="group" aria-label="Animated example: a question is routed, the graph is traversed, evidence is gathered and each sentence is graded">
+          <div class="demo">
+            <div class="demo__bar">
+              <span class="demo__brand" aria-hidden="true"><i></i>FinGraph</span>
+              <span class="demo__tabs" aria-hidden="true"><span class="is-on">Studio</span><span>Graph</span><span>Sources</span></span>
+              <span class="demo__status" id="demo-status" aria-hidden="true"><i></i><span>Ready</span></span>
+              <button class="demo__pause" id="demo-pause" type="button" aria-pressed="false" aria-label="Pause the demo">
+                <svg class="i-pause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+                <svg class="i-play" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+              </button>
+            </div>
+            <div class="demo__body" aria-hidden="true">
+              <div class="demo__main">
+                <div class="demo__user"><p><span id="demo-typed"></span><span class="demo__caret"></span></p></div>
+                <ol class="demo__timeline"><li class="demo__step" data-step="0"><span class="demo__ico"><i></i></span><span class="demo__t">Route<small>Issuer resolved</small></span></li><li class="demo__step" data-step="1"><span class="demo__ico"><i></i></span><span class="demo__t">Traverse<small>Walk the graph</small></span></li><li class="demo__step" data-step="2"><span class="demo__ico"><i></i></span><span class="demo__t">Evidence<small>Gather sources</small></span></li><li class="demo__step" data-step="3"><span class="demo__ico"><i></i></span><span class="demo__t">Grade<small>Check sentences</small></span></li></ol>
+                <div class="demo__answer">
+                  <div class="demo__ahead"><span>Answer</span><span class="demo__sum" id="demo-sum"><span class="chip chip--ok">2 supported</span><span class="chip chip--warn">1 qualified</span></span></div>
+                  <div class="demo__sent" data-sent="0"><span class="demo__lines"><b style="--w:94%"></b><b style="--w:62%"></b></span><span class="demo__meta"><span class="chip chip--ok">Supported</span><span class="cite">S1</span></span></div>
+                  <div class="demo__sent" data-sent="1"><span class="demo__lines"><b style="--w:88%"></b><b style="--w:48%"></b></span><span class="demo__meta"><span class="chip chip--ok">Supported</span><span class="cite">S2</span></span></div>
+                  <div class="demo__sent" data-sent="2"><span class="demo__lines"><b style="--w:76%"></b><b style="--w:34%"></b></span><span class="demo__meta"><span class="chip chip--warn">Qualified</span><span class="cite">S1</span></span></div>
+                </div>
+              </div>
+              <aside class="demo__graph">
+                <div class="demo__ghead"><span class="mono">Graph neighbourhood</span><span class="mono demo__lock"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>One issuer</span></div>
+                <svg viewBox="0 0 320 240" class="demo__svg" aria-hidden="true"><g class="g-edges" fill="none" stroke-linecap="round"><path class="g-edge" data-e="0" style="--k:0" pathLength="1" d="M160 120 Q105 78 52 52"/><path class="g-edge" data-e="1" style="--k:1" pathLength="1" d="M160 120 Q222 76 268 48"/><path class="g-edge" data-e="2" style="--k:2" pathLength="1" d="M160 120 Q96 160 46 178"/><path class="g-edge" data-e="3" style="--k:3" pathLength="1" d="M160 120 Q226 166 276 182"/><path class="g-edge" data-e="4" style="--k:4" pathLength="1" d="M160 120 Q150 170 160 214"/><path class="g-edge g-edge--leaf" data-e="5" style="--k:5" pathLength="1" d="M52 52 Q78 26 100 18"/><path class="g-edge g-edge--leaf" data-e="6" style="--k:6" pathLength="1" d="M268 48 Q296 66 304 100"/><path class="g-edge g-edge--leaf" data-e="7" style="--k:7" pathLength="1" d="M46 178 Q22 160 14 128"/><path class="g-edge g-edge--leaf" data-e="8" style="--k:8" pathLength="1" d="M276 182 Q298 200 300 228"/></g><g class="g-node g-node--c" data-n="c"><circle class="g-ring" cx="160" cy="120" r="38"/><circle cx="160" cy="120" r="26"/><text class="g-center" x="160" y="122.6" text-anchor="middle">COMPANY</text></g><g class="g-node" data-n="0" style="--k:0"><circle cx="52" cy="52" r="16"/><use href="#ic-filing" x="44" y="44" width="16" height="16"/><text x="52" y="80" text-anchor="middle">FILING</text></g><g class="g-node" data-n="1" style="--k:1"><circle cx="268" cy="48" r="16"/><use href="#ic-metric" x="260" y="40" width="16" height="16"/><text x="268" y="76" text-anchor="middle">METRIC</text></g><g class="g-node" data-n="2" style="--k:2"><circle cx="46" cy="178" r="16"/><use href="#ic-segment" x="38" y="170" width="16" height="16"/><text x="46" y="206" text-anchor="middle">SEGMENT</text></g><g class="g-node" data-n="3" style="--k:3"><circle cx="276" cy="182" r="16"/><use href="#ic-event" x="268" y="174" width="16" height="16"/><text x="276" y="210" text-anchor="middle">EVENT</text></g><g class="g-node" data-n="4" style="--k:4"><circle cx="160" cy="214" r="16"/><use href="#ic-chunk" x="152" y="206" width="16" height="16"/><text x="184" y="218" text-anchor="start">CHUNK</text></g><g class="g-node g-node--leaf" data-n="5" style="--k:5"><circle cx="100" cy="18" r="6.5"/></g><g class="g-node g-node--leaf" data-n="6" style="--k:6"><circle cx="304" cy="100" r="6.5"/></g><g class="g-node g-node--leaf" data-n="7" style="--k:7"><circle cx="14" cy="128" r="6.5"/></g><g class="g-node g-node--leaf" data-n="8" style="--k:8"><circle cx="300" cy="228" r="6.5"/></g></svg>
+                <div class="demo__insp" id="demo-insp"><span class="demo__insp-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg></span><span><b data-fill="insp-title">Form 10-K</b><small data-fill="insp-sub">Latest annual filing</small></span><span class="cite">S1</span></div>
+              </aside>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
+
+    <div class="hatch" aria-hidden="true"></div>
 
     <!-- ── features ────────────────────────────────────────────────────────── -->
     <section class="features" id="features" aria-labelledby="features-title">
       <div class="section-head">
-        <h2 class="section-head__title" id="features-title">
-          Built for how<br>analysts think.
-        </h2>
-        <p class="section-head__sub">
-          Every feature serves the workflow: question → evidence → answer → insight.
-        </p>
+        <h2 class="section-head__title" id="features-title"><span class="accent">Built for how</span> analysts think.</h2>
+        <p class="section-head__sub">One workflow, end to end: question, evidence, answer, insight.</p>
       </div>
-
-      <div class="features__grid">
-        <article class="feature">
-          <div class="feature__icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          </div>
-          <h3 class="feature__title">GraphRAG answers</h3>
-          <p class="feature__desc">Ask in natural language. Get answers grounded in SEC filings, with every sentence traced to its source document and figure.</p>
+      <div class="feat-list">
+      <article class="feat" data-inview>
+        <div class="feat__copy">
+          <h3 class="feat__title">Answers you can check</h3>
+          <p>Ask in plain language. Every sentence in the answer is traced to the filing and figure it came from.</p>
+          <ul class="feat__facts" data-facts="answers" hidden></ul>
           <a href="/app" class="feature__link">Try in Studio →</a>
-        </article>
-
-        <article class="feature">
-          <div class="feature__icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          </div>
-          <h3 class="feature__title">Knowledge graph</h3>
-          <p class="feature__desc">Explore 48K+ entities and 57K+ relationships — companies, filings, metrics, segments, events — all connected by real SEC data.</p>
-          <a href="/graph" class="feature__link">Explore graph →</a>
-        </article>
-
-        <article class="feature">
-          <div class="feature__icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          </div>
-          <h3 class="feature__title">Provenance & grading</h3>
-          <p class="feature__desc">Every answer is graded sentence-by-sentence: Supported, Qualified, or Refused. See the exact rule that judged each claim.</p>
+        </div>
+        <div class="feat__visual">
+            <div class="mock" role="group" aria-label="A question answered in Studio, with each sentence graded and cited">
+              <div class="win">
+                <div class="win__bar"><span class="win__ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg></span><span class="win__title">Studio</span><span class="mono win__tag" data-fill="studio-tag">One issuer</span></div>
+                <div class="win__body">
+                  <div class="bub">Why did gross margin change year over year?</div>
+                  <div class="sents" data-fill="answer"><div class="sent sent--ok"><span class="sent__lines"><i style="--w:94%"></i><i style="--w:62%"></i></span><span class="sent__meta"><span class="chip chip--ok">Supported</span><span class="cite">S1</span></span></div><div class="sent sent--ok"><span class="sent__lines"><i style="--w:88%"></i><i style="--w:48%"></i></span><span class="sent__meta"><span class="chip chip--ok">Supported</span><span class="cite">S2</span></span></div><div class="sent sent--warn"><span class="sent__lines"><i style="--w:76%"></i><i style="--w:34%"></i></span><span class="sent__meta"><span class="chip chip--warn">Qualified</span><span class="cite">S1</span></span></div></div>
+                </div>
+              </div>
+              <div class="srcs" data-fill="sources"><span class="src"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg><span><b>Form 10-K</b></span><em class="cite">S1</em></span></div>
+            </div>
+        </div>
+      </article>
+      <article class="feat feat--flip" data-inview>
+        <div class="feat__copy">
+          <h3 class="feat__title">A graph of the filings</h3>
+          <p>Companies, filings, metrics, segments and events, connected by relationships taken from the filings themselves. Retrieval walks the graph; it never guesses a link.</p>
+          <ul class="feat__facts" data-facts="graph" hidden></ul>
+          <a href="/graph" class="feature__link">Explore the graph →</a>
+        </div>
+        <div class="feat__visual">
+            <div class="mock" role="group" aria-label="A knowledge graph: one company linked to filings, metrics, segments, events and document chunks">
+              <div class="win">
+                <div class="win__bar"><span class="win__ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7l8 1M7 8l4 8M17 10l-4 6"/></svg></span><span class="win__title">Graph</span><span class="mono win__tag" data-fill="graph-tag">Neighbourhood</span></div>
+                <div class="win__body win__body--graph"><svg viewBox="0 0 360 224" class="gfeat" aria-hidden="true"><g class="g-edges" fill="none" stroke-linecap="round"><path class="g-edge" data-e="0" style="--k:0" pathLength="1" d="M180 108 Q112 80 64 52"/><path class="g-edge" data-e="1" style="--k:1" pathLength="1" d="M180 108 Q248 78 296 48"/><path class="g-edge" data-e="2" style="--k:2" pathLength="1" d="M180 108 Q108 150 58 168"/><path class="g-edge" data-e="3" style="--k:3" pathLength="1" d="M180 108 Q250 150 306 166"/><path class="g-edge" data-e="4" style="--k:4" pathLength="1" d="M180 108 Q172 160 180 194"/><path class="g-edge g-edge--leaf" data-e="5" style="--k:5" pathLength="1" d="M64 52 Q88 24 118 16"/><path class="g-edge g-edge--leaf" data-e="6" style="--k:6" pathLength="1" d="M296 48 Q330 62 340 96"/><path class="g-edge g-edge--leaf" data-e="7" style="--k:7" pathLength="1" d="M58 168 Q30 142 18 112"/><path class="g-edge g-edge--leaf" data-e="8" style="--k:8" pathLength="1" d="M306 166 Q332 184 338 208"/></g><g class="g-node g-node--c" data-n="c"><circle class="g-ring" cx="180" cy="108" r="38"/><circle cx="180" cy="108" r="26"/><text class="g-center" x="180" y="110.6" text-anchor="middle">COMPANY</text></g><g class="g-node is-hot" data-n="0" style="--k:0"><circle cx="64" cy="52" r="16"/><use href="#ic-filing" x="56" y="44" width="16" height="16"/><text x="64" y="80" text-anchor="middle">FILING</text></g><g class="g-node is-hot" data-n="1" style="--k:1"><circle cx="296" cy="48" r="16"/><use href="#ic-metric" x="288" y="40" width="16" height="16"/><text x="296" y="76" text-anchor="middle">METRIC</text></g><g class="g-node" data-n="2" style="--k:2"><circle cx="58" cy="168" r="16"/><use href="#ic-segment" x="50" y="160" width="16" height="16"/><text x="58" y="196" text-anchor="middle">SEGMENT</text></g><g class="g-node" data-n="3" style="--k:3"><circle cx="306" cy="166" r="16"/><use href="#ic-event" x="298" y="158" width="16" height="16"/><text x="306" y="194" text-anchor="middle">EVENT</text></g><g class="g-node" data-n="4" style="--k:4"><circle cx="180" cy="194" r="16"/><use href="#ic-chunk" x="172" y="186" width="16" height="16"/><text x="204" y="198" text-anchor="start">CHUNK</text></g><g class="g-node g-node--leaf" data-n="5" style="--k:5"><circle cx="118" cy="16" r="6.5"/></g><g class="g-node g-node--leaf" data-n="6" style="--k:6"><circle cx="340" cy="96" r="6.5"/></g><g class="g-node g-node--leaf" data-n="7" style="--k:7"><circle cx="18" cy="112" r="6.5"/></g><g class="g-node g-node--leaf" data-n="8" style="--k:8"><circle cx="338" cy="208" r="6.5"/></g></svg><div class="legend" data-fill="legend"></div></div>
+              </div>
+              <div class="rule"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Traversal never leaves the company you asked about</span></div>
+            </div>
+        </div>
+      </article>
+      <article class="feat" data-inview>
+        <div class="feat__copy">
+          <h3 class="feat__title">Every claim graded</h3>
+          <p>Each sentence is graded Supported, Qualified or Refused against the evidence it cites. The rule behind each verdict is always visible.</p>
+          <ul class="feat__facts" data-facts="grading" hidden></ul>
           <a href="/app" class="feature__link">See grading →</a>
-        </article>
-
-        <article class="feature">
-          <div class="feature__icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-          </div>
-          <h3 class="feature__title">Company deep-dives</h3>
-          <p class="feature__desc">Dedicated pages per issuer: technicals, fundamentals, news, filings, and the entity graph — all in one view.</p>
+        </div>
+        <div class="feat__visual">
+            <div class="mock" role="group" aria-label="The five provenance tags, set by retrieval, and the three verdicts a sentence can receive">
+              <div class="win">
+                <div class="win__bar"><span class="win__ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span><span class="win__title">Provenance</span><span class="mono win__tag">Set by retrieval</span></div>
+                <div class="win__body"><ul class="ptags"><li class="ptag ptag--ok"><i></i><b class="mono">STATED</b><span class="ptag__d" data-ptag="STATED">Taken directly from a node</span></li><li class="ptag ptag--ok"><i></i><b class="mono">DERIVED</b><span class="ptag__d" data-ptag="DERIVED">Arithmetic shown</span></li><li class="ptag ptag--warn"><i></i><b class="mono">INFERRED</b><span class="ptag__d" data-ptag="INFERRED">Hedged, leans on stated</span></li><li class="ptag ptag--warn"><i></i><b class="mono">EXTERNAL</b><span class="ptag__d" data-ptag="EXTERNAL">Outside the filings</span></li><li class="ptag ptag--bad"><i></i><b class="mono">GAP</b><span class="ptag__d" data-ptag="GAP">The filings do not say</span></li></ul></div>
+              </div>
+              <div class="flow"><span class="flow__n">Sentence</span><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span class="flow__n">Grader</span>
+                <span class="flow__out"><span class="chip chip--ok">Supported</span><span class="chip chip--warn">Qualified</span><span class="chip chip--bad">Refused</span><span class="mono flow__note">Any GAP is Refused</span></span></div>
+            </div>
+        </div>
+      </article>
+      <article class="feat feat--flip" data-inview>
+        <div class="feat__copy">
+          <h3 class="feat__title">One company at a time</h3>
+          <p>A page for each issuer: fundamentals, technicals, news, filings and the entity graph. Retrieval never mixes issuers, and each keeps its own fiscal calendar.</p>
+          <ul class="feat__facts" data-facts="issuers" hidden></ul>
           <a href="/company/AAPL" class="feature__link">Open AAPL →</a>
-        </article>
+        </div>
+        <div class="feat__visual">
+            <div class="mock" role="group" aria-label="A company page with net sales by fiscal year, and each issuer's own fiscal year-end month">
+              <div class="win">
+                <div class="win__bar"><span class="win__ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h2M13 8h2M9 12h2M13 12h2M10 21v-4h4v4"/></svg></span><span class="win__title">Company</span><span class="mono win__tag" data-fill="company-tag">Issuer</span></div>
+                <div class="win__body">
+                  <div class="tabs2"><span class="is-on">Fundamentals</span><span>Technicals</span><span>News</span><span>Filings</span><span>Graph</span></div>
+                  <div class="bars" data-fill="bars" aria-hidden="true"></div>
+                  <p class="bars__cap mono" data-fill="bars-cap">Net sales by fiscal year</p>
+                </div>
+              </div>
+              <div class="win">
+                <div class="win__bar"><span class="win__ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span><span class="win__title">Fiscal year-end</span><span class="mono win__tag">One calendar per issuer</span></div>
+                <div class="win__body" data-fill="fiscal">
+                  <div class="fyrow fyrow--axis"><b></b><span class="fyrow__m"><i>J</i><i>F</i><i>M</i><i>A</i><i>M</i><i>J</i><i>J</i><i>A</i><i>S</i><i>O</i><i>N</i><i>D</i></span><span></span></div>
+                  <div class="fyrow"><b class="mono">AAPL</b><span class="fyrow__m"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="is-end"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mono fyrow__e">Sep</span></div><div class="fyrow"><b class="mono">MSFT</b><span class="fyrow__m"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="is-end"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mono fyrow__e">Jun</span></div><div class="fyrow"><b class="mono">NVDA</b><span class="fyrow__m"><i class="is-end"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mono fyrow__e">Jan</span></div>
+                </div>
+              </div>
+            </div>
+        </div>
+      </article>
       </div>
     </section>
+
+    <div class="hatch" aria-hidden="true"></div>
 
     <!-- ── how it works ────────────────────────────────────────────────────── -->
     <section class="how-it-works" id="how-it-works" aria-labelledby="how-title">
       <div class="section-head">
-        <h2 class="section-head__title" id="how-title">
-          How it works<br>in three steps.
-        </h2>
-        <p class="section-head__sub">
-          From question to verified insight — no black boxes.
-        </p>
+        <h2 class="section-head__title" id="how-title"><span class="accent">How it works</span> in three steps.</h2>
+        <p class="section-head__sub">From question to verified answer, with the evidence in view at every step.</p>
       </div>
-
-      <ol class="steps">
-        <li class="step">
-          <span class="step__number" aria-hidden="true">01</span>
-          <div class="step__content">
-            <h3 class="step__title">Ask</h3>
-            <p class="step__desc">Type any financial question — <em>"What was Apple's Services revenue in FY25?"</em> or <em>"Compare NVDA vs AMD gross margins."</em> The router classifies intent and identifies the relevant issuer(s).</p>
-          </div>
+      <ol class="journey" data-inview>
+        <li class="jstep">
+          <div class="jstep__top"><span class="jstep__n" aria-hidden="true">1</span><span class="jstep__rail" aria-hidden="true"></span></div>
+          <h3 class="jstep__title">Ask</h3>
+          <p class="jstep__desc">Type a financial question. The router classifies the intent and picks the issuer, so the search starts from one company.</p>
+          <div class="jcard" data-fill="j-ask" hidden></div>
         </li>
-        <li class="step">
-          <span class="step__number" aria-hidden="true">02</span>
-          <div class="step__content">
-            <h3 class="step__title">Retrieve</h3>
-            <p class="step__desc">The graph engine traverses the knowledge graph: Company → Filings → Metrics → Segments → Evidence chunks. Only real relationships from SEC filings are used — no hallucinated connections.</p>
-          </div>
+        <li class="jstep">
+          <div class="jstep__top"><span class="jstep__n" aria-hidden="true">2</span><span class="jstep__rail" aria-hidden="true"></span></div>
+          <h3 class="jstep__title">Retrieve</h3>
+          <p class="jstep__desc">The graph engine walks outward from that company through its filings, metrics and segments. Only relationships found in the filings are used.</p>
+          <div class="jcard" data-fill="j-retrieve" hidden></div>
         </li>
-        <li class="step">
-          <span class="step__number" aria-hidden="true">03</span>
-          <div class="step__content">
-            <h3 class="step__title">Verify</h3>
-            <p class="step__desc">The grader checks every sentence against the retrieved evidence. Each claim gets a verdict: <strong>Supported</strong>, <strong>Qualified</strong>, or <strong>Refused</strong>. The full provenance trail — tags, rules, figures — is always visible.</p>
-          </div>
+        <li class="jstep">
+          <div class="jstep__top"><span class="jstep__n" aria-hidden="true">3</span><span class="jstep__rail" aria-hidden="true"></span></div>
+          <h3 class="jstep__title">Verify</h3>
+          <p class="jstep__desc">The grader checks every sentence against the evidence it cites and returns a verdict. The tags, rules and figures stay visible.</p>
+          <div class="jcard" data-fill="j-verify" hidden></div>
         </li>
       </ol>
-
       <div class="how__cta">
-        <a class="btn btn--primary btn--lg" href="/auth">
-          <span class="btn__label">Try it now</span>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </a>
+        <a class="btn btn--primary btn--lg" href="/app"><span class="btn__label">Try it in Studio</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+      </div>
+    </section>
+
+    <div class="hatch" aria-hidden="true"></div>
+
+    <!-- ── FAQ ─────────────────────────────────────────────────────────────── -->
+    <section class="faq" id="faq" aria-labelledby="faq-title">
+      <div class="section-head">
+        <h2 class="section-head__title" id="faq-title"><span class="accent">Questions,</span> answered</h2>
+      </div>
+      <div class="faq__list">
+        <details class="faq__item">
+          <summary class="faq__q">Where does the data come from?</summary>
+          <p class="faq__a">SEC EDGAR filings. Filing HTML is parsed deterministically, without a language model, then loaded into the knowledge graph. Language models are used downstream to write answers, never to read the filings.</p>
+        </details>
+        <details class="faq__item">
+          <summary class="faq__q">How do I know an answer is backed by evidence?</summary>
+          <p class="faq__a">Every fact carries a provenance tag set by the retrieval code, not by the model: stated, derived, inferred, external or gap. A grader then checks each sentence against only the evidence it cites.</p>
+        </details>
+        <details class="faq__item">
+          <summary class="faq__q">What happens when the filings don't contain the answer?</summary>
+          <p class="faq__a">FinGraph says so and names what is missing and where it looked. A gap makes the sentence refused rather than guessed.</p>
+        </details>
+        <details class="faq__item">
+          <summary class="faq__q">Can it mix up two companies?</summary>
+          <p class="faq__a">Retrieval is scoped to one issuer. If a sentence names one company but cites evidence filed by another, it is marked as a gap.</p>
+        </details>
+        <details class="faq__item">
+          <summary class="faq__q">Does it handle different fiscal years?</summary>
+          <p class="faq__a">Yes. Each company uses its own fiscal calendar. Apple's year ends in September and Microsoft's in June, for example, so periods are never assumed to line up with the calendar year.</p>
+        </details>
+        <details class="faq__item">
+          <summary class="faq__q">Is this investment advice?</summary>
+          <p class="faq__a">No. FinGraph is an information tool. It helps you understand what the filings show; it does not tell you what to buy or sell.</p>
+        </details>
       </div>
     </section>
 
@@ -230,7 +336,7 @@
             <a href="#" aria-label="LinkedIn">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z"/><rect width="4" height="12" x="2" y="9"/><circle cx="4" cy="4" r="2"/></svg>
             </a>
-            <a href="#" aria-label="GitHub">
+            <a href="https://github.com/DEV-S-SHAH/Fin/" target="_blank" rel="noopener noreferrer" aria-label="GitHub (opens in a new tab)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
             </a>
           </div>
