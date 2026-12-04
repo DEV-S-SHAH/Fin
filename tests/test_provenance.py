@@ -1039,3 +1039,26 @@ class FourDigitFigureTests(unittest.TestCase):
         from sandbox_engine.provenance import extract_figures
         self.assertEqual(extract_figures("In fiscal 2025 and 1999, per the 10-K"), [])
         self.assertEqual(extract_figures("It was 7,054 or 9999"), ["7,054", "9999"])
+
+
+class TestSignedSumArithmetic(unittest.TestCase):
+    """Net cash is cash + securities - debt: a mixed-sign sum is verified, a wrong one is not."""
+
+    def _grade(self, text):
+        from sandbox_engine.provenance import Evidence, EvidenceRef, SECGradingAdapter, Source, STATED
+        src = Source(node_id="n", label="X 10-K", form_type="10-K", ticker="X")
+        ev = [Evidence(tag=f"E{i}", text=t, source=src, provenance=STATED, kind="Reported metric")
+              for i, t in enumerate(("X reported cash of $35.873 billion.",
+                                     "X reported securities of $45.719 billion.",
+                                     "X reported debt of $58.744 billion."), start=1)]
+        return SECGradingAdapter().grade(text, [EvidenceRef.from_evidence(e) for e in ev], "net cash?")
+
+    def test_a_correct_mixed_sign_sum_is_derived(self):
+        g = self._grade("X's net cash was $22.848 billion: cash $35.873 billion [E1] + securities "
+                        "$45.719 billion [E2] − debt $58.744 billion [E3] = $22.848 billion [E1][E2][E3].")
+        self.assertEqual(g.verdict, "SUPPORTED", g.violations())
+
+    def test_a_wrong_mixed_sign_sum_is_still_refused(self):
+        g = self._grade("X's net cash was $23.848 billion: cash $35.873 billion [E1] + securities "
+                        "$45.719 billion [E2] − debt $58.744 billion [E3] = $23.848 billion [E1][E2][E3].")
+        self.assertNotEqual(g.verdict, "SUPPORTED")

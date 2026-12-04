@@ -240,31 +240,6 @@ class AskTransportTests(unittest.TestCase):
                 self.assertIn("provenance", body)
 
 
-class ClientMessageTests(unittest.TestCase):
-    """The page has to explain a transport failure, not echo the browser's."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.html = query_ui._HTML
-
-    def test_api_wraps_fetch_and_explains(self):
-        self.assertIn("catch (e)", self.html)
-        self.assertIn("describeTransportFailure", self.html)
-        # The bare browser string must never be what the reader is shown.
-        self.assertNotIn("Query failed: ${esc(e.message)}${", self.html)
-
-    def test_transport_message_distinguishes_the_two_causes(self):
-        """Probing a cheap endpoint is what separates "server is gone" from
-        "server dropped the request"; without it both read as Failed to fetch.
-        """
-        self.assertIn("/api/stats", self.html)
-        self.assertIn("not running", self.html)
-        self.assertIn("without sending a response", self.html)
-
-    def test_ask_surface_reports_the_error(self):
-        self.assertIn("Query failed: ${esc(e.message)}", self.html)
-
-
 class RetrievalRobustnessTests(unittest.TestCase):
     """Absent properties are ordinary in a property graph, not an error."""
 

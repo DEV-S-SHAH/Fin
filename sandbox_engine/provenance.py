@@ -123,7 +123,10 @@ def citation_tags(text: str) -> list[str]:
 #: Where a sentence says it did arithmetic. Without one of these, a number that
 #: is not in the evidence is not a derivation, it is an invention.
 _ARITH = re.compile(
-    r"(?:[-−+*/×÷]\s*\d)|(?:=\s*\d)|(?:\d+\s*(?:/|÷)\s*\d)"
+    r"(?:[-−+*/×÷]\s*\d)|(?:=\s*[$€£]?\s*\d)|(?:\d+\s*(?:/|÷)\s*\d)"
+    # "cash $35.9 billion + securities $45.7 billion − debt $58.7 billion": the operator, a label, then the
+    # next figure. Only lets the shown arithmetic be re-computed; a wrong sum is still refused.
+    r"|(?:[−+×÷]\s*[A-Za-z][^.\d]{0,60}[$€£]\s?\d)"
     r"|\b(?:subtract|subtracted|minus|divided by|times|less|equals|computed|"
     r"calculated|derived from|which is|giving|therefore|implies a)\b",
     re.IGNORECASE,
@@ -298,7 +301,7 @@ def _derivable(figure: str, operands: set[float]) -> bool:
     sentence that merely *looks* arithmetic ("= 999,999") would let a
     fabrication label itself DERIVED, so the arithmetic is re-done: the figure
     must equal a sum, difference, product, ratio, percentage or percentage
-    change of the cited figures (pairwise), or the sum of up to four of them,
+    change of the cited figures (pairwise), or the signed sum of up to four of them,
     rounded at the precision the figure itself shows.
     """
     value = normalise_number(figure)
@@ -326,10 +329,14 @@ def _derivable(figure: str, operands: set[float]) -> bool:
     for size in (3, 4):
         if len(ops) < size:
             break
-        from itertools import combinations as _comb
+        from itertools import combinations as _comb, product as _product
         for combo in _comb(ops[:16], size):
-            if hit(sum(combo)):
-                return True
+            # Signed: net cash is cash + securities - debt. The first term is
+            # positive (a leading minus is the same sum negated, which ``hit``
+            # already accepts), and every sign pattern is re-computed.
+            for signs in _product((1, -1), repeat=size - 1):
+                if hit(combo[0] + sum(sg * v for sg, v in zip(signs, combo[1:]))):
+                    return True
     return False
 
 

@@ -42,6 +42,7 @@ __all__ = [
     "fetch_yahoo_series",
     "is_fact_question",
     "parse_fact_question",
+    "unexplained_terms",
 ]
 
 log = logging.getLogger(__name__)
@@ -53,127 +54,10 @@ FETCH_TIMEOUT = 2.0
 _CONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/us-gaap/{tag}.json"
 
 
-# ---------------------------------------------------------------------------
-# Metrics
-# ---------------------------------------------------------------------------
-
-@dataclass(frozen=True)
-class Metric:
-    key: str
-    label: str
-    tags: tuple[str, ...]
-    instant: bool = False
-    per_share: bool = False
-
-
-METRICS: dict[str, Metric] = {m.key: m for m in (
-    Metric("revenue", "total revenue",
-           ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
-            "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet")),
-    Metric("net_income", "net income", ("NetIncomeLoss", "ProfitLoss")),
-    Metric("operating_income", "operating income", ("OperatingIncomeLoss",)),
-    Metric("gross_profit", "gross profit", ("GrossProfit",)),
-    Metric("assets", "total assets", ("Assets",), instant=True),
-    Metric("liabilities", "total liabilities", ("Liabilities",), instant=True),
-    Metric("equity", "total stockholders' equity",
-           ("StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"),
-           instant=True),
-    Metric("cash", "cash and cash equivalents", ("CashAndCashEquivalentsAtCarryingValue",), instant=True),
-    Metric("ocf", "net cash from operating activities", ("NetCashProvidedByUsedInOperatingActivities",)),
-    Metric("capex", "capital expenditures",
-           ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets")),
-    Metric("rnd", "research and development expense", ("ResearchAndDevelopmentExpense",)),
-    Metric("eps", "diluted earnings per share", ("EarningsPerShareDiluted",), per_share=True),
-    Metric("assets_current", "total current assets", ("AssetsCurrent",), instant=True),
-    Metric("liabilities_current", "total current liabilities", ("LiabilitiesCurrent",), instant=True),
-    Metric("long_term_debt", "long-term debt", ("LongTermDebtNoncurrent", "LongTermDebt"), instant=True),
-)}
-
-# Question words -> metric, most specific first. Checked against the lower-cased
-# question with derived-operation phrases already removed.
-_METRIC_WORDS: tuple[tuple[str, re.Pattern], ...] = tuple(
-    (key, re.compile(pattern)) for key, pattern in (
-        ("rnd", r"research (?:and|&) development|\br ?& ?d\b"),
-        ("gross_profit", r"gross (?:profit|income)"),
-        ("operating_income", r"operating (?:income|profit)|income from operations"),
-        ("net_income", r"net (?:income|earnings|profit)|\bprofit\b|\bearnings\b(?! per)"),
-        ("eps", r"earnings per share|\beps\b"),
-        ("revenue", r"revenues?|net sales|total sales|\bsales\b"),
-        ("assets_current", r"current assets"),
-        ("liabilities_current", r"current liabilities"),
-        ("assets", r"total assets|\bassets\b"),
-        ("liabilities", r"total liabilities|\bliabilities\b"),
-        ("equity", r"(?:stockholders|shareholders)['’]? ?equity|\bequity\b"),
-        ("cash", r"cash and cash equivalents|\bcash on hand\b|\bcash\b"),
-        ("ocf", r"operating cash flow|cash (?:flow )?(?:from|provided by) operati\w+|cash flow from operations"),
-        ("capex", r"capital expenditures?|\bcapex\b"),
-        ("long_term_debt", r"long[- ]term debt"),
-    )
-)
-
-_YEAR_END = re.compile(r"fiscal[- ]year[- ]?end|fiscal year (?:ends?|ending)|year[- ]end date|"
-                       r"(?:which|what) month[^.?]{0,40}fiscal year|when does[^.?]{0,40}fiscal year")
-_FCF = re.compile(r"free cash flow|\bfcf\b")
-_MARGIN = re.compile(r"(gross|operating|net|profit)\s+margin")
-_RND_INTENSITY = re.compile(
-    r"(?:r ?& ?d|research (?:and|&) development)[^.?]{0,40}(?:percent|%|share|intensity|as a)|"
-    r"(?:share|percent\w*|portion|fraction) of (?:its |their |total )?(?:net )?(?:revenue|sales)[^.?]{0,60}"
-    r"(?:r ?& ?d|research (?:and|&) development)")
-_CURRENT_RATIO = re.compile(r"current ratio")
-_DEBT_TO_EQUITY = re.compile(r"debt[- ]to[- ]equity|liabilities[- ]to[- ]equity|leverage ratio")
-_GROWTH = re.compile(r"\bgrow(?:th|n|ing)?\b|\bgrew\b|increase[ds]?\b|decrease[ds]?\b|declin\w+|"
-                     r"year[- ]over[- ]year|\byoy\b|compared (?:to|with)|change[ds]?\b|\bvs\.?\b|how fast|how much did")
-_FY = re.compile(r"(?:fiscal(?:\s+year)?|\bfy)\s*'?\s*(20\d{2})|\bin\s+(20\d{2})\b|\b(20\d{2})\s+fiscal", re.I)
-
-
-@dataclass(frozen=True)
-class FactAsk:
-    """What a question asks for: an operation over one or two metrics."""
-
-    op: str                      # value | growth | margin | fcf | ratio
-    metrics: tuple[str, ...]
-    fy: Optional[int] = None
-    label: str = ""
-
-
-def parse_fact_question(question: str) -> Optional[FactAsk]:
-    """The operation, metrics and fiscal year a question asks for, or ``None``."""
-    q = " ".join((question or "").lower().replace("’", "'").split())
-    if not q:
-        return None
-    m = _FY.search(q)
-    fy = next((int(g) for g in (m.groups() if m else ()) if g), None)
-
-    if _YEAR_END.search(q):
-        return FactAsk("year_end", (), None, "fiscal year end")
-    if _FCF.search(q):
-        return FactAsk("fcf", ("ocf", "capex"), fy, "free cash flow")
-    mm = _MARGIN.search(q)
-    if mm:
-        kind = {"gross": "gross_profit", "operating": "operating_income"}.get(mm.group(1), "net_income")
-        return FactAsk("margin", (kind, "revenue"), fy, f"{mm.group(1) if mm.group(1) != 'profit' else 'net'} margin")
-    if _RND_INTENSITY.search(q):
-        return FactAsk("ratio", ("rnd", "revenue"), fy, "research and development as a share of revenue")
-    if _CURRENT_RATIO.search(q):
-        return FactAsk("ratio", ("assets_current", "liabilities_current"), fy, "current ratio")
-    if _DEBT_TO_EQUITY.search(q):
-        return FactAsk("ratio", ("liabilities", "equity"), fy, "total liabilities to equity")
-
-    for key, pattern in _METRIC_WORDS:
-        if pattern.search(q):
-            return FactAsk("growth" if _GROWTH.search(q) else "value", (key,), fy)
-    return None
-
-
-def is_fact_question(question: str) -> bool:
-    """Whether a reported figure or simple derivation answers the question."""
-    q = (question or "").lower()
-    if not q or re.search(r"\b(?:competitors?|risks?|strategy|segments?|breakdown|break down|"
-                          r"p/e|price|stock price|market cap|analyst|forecast|guidance|"
-                          r"do|does|about)\b\s*[?.!]*$", q):
-        # "what does X do", "tell me about X": profile questions, not figures.
-        return False
-    return parse_fact_question(question) is not None
+# Metrics and question parsing live in their own modules; re-exported here so
+# callers keep importing them from ``sec_facts``.
+from .fact_ask import FactAsk, is_fact_question, parse_fact_question, unexplained_terms  # noqa: E402
+from .xbrl_metrics import METRICS, Metric  # noqa: E402,F401
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +74,8 @@ class AnnualFact:
     accn: str
     filed: str
     form: str
+    #: Set for a value computed from other reported values (never reported itself).
+    derived: str = ""
 
 
 def _days(start: str, end: str) -> int:
@@ -226,9 +112,16 @@ def annual_series(concept: Optional[dict[str, Any]]) -> list[AnnualFact]:
         own_end[r["accn"]] = max(own_end.get(r["accn"], ""), r["end"])
     fy_of_end = {own_end[r["accn"]]: int(r["fy"]) for r, _ in rows if r["end"] == own_end[r["accn"]]}
 
+    # Two different values for one period in one filing are not a restatement:
+    # they are parts (share classes, say) the concept API does not label.
+    # Stating either would be a guess.
+    seen_vals: dict[tuple[str, str], set[float]] = {}
+    for r, _unit in rows:
+        seen_vals.setdefault((r["accn"], r["end"]), set()).add(float(r["val"]))
+    ambiguous = {k for k, v in seen_vals.items() if len(v) > 1}
     best: dict[str, tuple[dict[str, Any], str]] = {}
     for r, unit in rows:
-        if r["end"] not in fy_of_end:
+        if r["end"] not in fy_of_end or (r["accn"], r["end"]) in ambiguous:
             continue
         cur = best.get(r["end"])
         if cur is None or r["filed"] > cur[0]["filed"]:
@@ -357,32 +250,11 @@ class FactsAnswer:
     edges: list[dict[str, Any]] = field(default_factory=list)
     tag_map: dict[str, str] = field(default_factory=dict)
     ask: Optional[FactAsk] = None
+    #: For a gap: ``no-concept`` (the filer does not tag the figure) or ``no-period``.
+    gap_kind: str = ""
 
 
-def _money(value: float, unit: str = "USD", per_share: bool = False, digits: int = 2) -> str:
-    if per_share:
-        return f"${value:,.2f}"
-    sign = "-" if value < 0 else ""
-    v = abs(value)
-    # The grader re-does arithmetic from the figures as shown, so a sentence that
-    # shows a subtraction prints three decimals (SEC reports in whole millions,
-    # which three decimals of a billion holds exactly): 139.510 − 131.819 = 7.691.
-    for scale, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
-        if v >= scale:
-            return f"{sign}${v / scale:,.{digits}f} {word}"
-    return f"{sign}${v:,.0f}"
-
-
-def _exact(value: float, per_share: bool) -> str:
-    return f"${value:,.2f}" if per_share else f"${value:,.0f}"
-
-
-def _pct(x: float) -> str:
-    return f"{x * 100:.1f}%"
-
-
-def _fy_label(fact: AnnualFact) -> str:
-    return f"fiscal {fact.fy} (year ended {fact.end})"
+from .fact_render import Gap, Rendered, YAHOO_FORM as _YF, exact as _exact, fy_label as _fy_label, money as _money, pct as _pct, render  # noqa: E402,F401
 
 
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
@@ -420,6 +292,24 @@ def _year_end_answer(ask: FactAsk, cik: str, ticker: str, name: str,
         edges=[])
 
 
+# ---------------------------------------------------------------------------
+# The public answer
+# ---------------------------------------------------------------------------
+
+def _gross_profit_series(revenue: list[AnnualFact], cost: list[AnnualFact]) -> list[AnnualFact]:
+    """Gross profit for filers that tag revenue and cost of revenue but not the line itself."""
+    by_fy = {f.fy: f for f in cost}
+    out = []
+    for r in revenue:
+        c = by_fy.get(r.fy)
+        if c is not None and c.end == r.end:
+            out.append(AnnualFact("Revenues−CostOfRevenue", r.fy, r.end, r.value - c.value, r.unit, r.accn,
+                                  r.filed, r.form,
+                                  derived=f"total revenue {_money(r.value, digits=3)} − cost of revenue "
+                                          f"{_money(c.value, digits=3)}"))
+    return out
+
+
 def answer_fact_question(
     question: str,
     *,
@@ -433,106 +323,32 @@ def answer_fact_question(
     """A cited answer for a figure question about *ticker*, or ``None``.
 
     ``None`` means "not a question this module answers" (the caller carries on
-    to its other routes). A question it understands but SEC cannot back is a
-    ``gap`` answer that says what is missing.
+    to its other routes): it is not a figure question, or it carries a
+    qualifier the figure does not answer (:func:`unexplained_terms`). A
+    question it understands but SEC cannot back is a ``gap`` answer that says
+    what is missing.
     """
     ask = parse_fact_question(question)
     if ask is None:
         return None
     if ask.op == "year_end":
         return _year_end_answer(ask, cik, ticker, name, fetch_submissions)
-    metrics = [METRICS[k] for k in ask.metrics]
-    with ThreadPoolExecutor(max_workers=len(metrics)) as pool:
-        series = list(pool.map(lambda m: _series_for(m, cik, fetch_concept, ticker, fetch_yahoo), metrics))
-
-    def gap(reason: str) -> FactsAnswer:
-        text = (f"**GAP — the SEC filings do not state this.**\n\n{reason}\n\n"
+    if unexplained_terms(question, ask, (name, ticker)):
+        return None
+    keys = list(dict.fromkeys(ask.metrics))
+    if "gross_profit" in keys:
+        keys = list(dict.fromkeys(keys + ["revenue", "cost_of_revenue"]))
+    with ThreadPoolExecutor(max_workers=len(keys)) as pool:
+        got = list(pool.map(lambda k: _series_for(METRICS[k], cik, fetch_concept, ticker, fetch_yahoo), keys))
+    series = dict(zip(keys, got))
+    if "gross_profit" in ask.metrics and not series["gross_profit"]:
+        series["gross_profit"] = _gross_profit_series(series.get("revenue", []), series.get("cost_of_revenue", []))
+    try:
+        rendered = render(ask, name=name, ticker=ticker, cik=cik, series=series)
+    except Gap as exc:
+        text = (f"**GAP — the SEC filings do not state this.**\n\n{exc}\n\n"
                 f"Where it would be: {name}'s annual report (10-K) financial statements, "
                 f"tagged in SEC's XBRL data for CIK {str(cik).zfill(10)}.")
-        return FactsAnswer(text=text, gap=True, ask=ask)
-
-    if any(not s for s in series):
-        missing = [m.label for m, s in zip(metrics, series) if not s]
-        return gap(f"SEC's XBRL data for {name} has no annual {' or '.join(missing)}.")
-
-    # The fiscal year: the one asked for, else the latest the primary metric has.
-    fy = ask.fy if ask.fy is not None else min(s[-1].fy for s in series)
-    picked: list[AnnualFact] = []
-    for m, s in zip(metrics, series):
-        match = next((f for f in s if f.fy == fy), None)
-        if match is None:
-            have = ", ".join(str(f.fy) for f in s[-4:])
-            return gap(f"{name} has not reported {m.label} for fiscal {fy} in a 10-K "
-                       f"(latest years on file: {have}).")
-        picked.append(match)
-
-    prior: Optional[AnnualFact] = None
-    if ask.op == "growth":
-        prior = next((f for f in series[0] if f.fy == fy - 1), None)
-        if prior is None:
-            return gap(f"{name}'s 10-Ks give no {metrics[0].label} for fiscal {fy - 1}, "
-                       f"so the change into fiscal {fy} cannot be computed.")
-
-    used = picked + ([prior] if prior else [])
-    used_metrics = metrics + ([metrics[0]] if prior else [])
-    evidence: list[Evidence] = []
-    nodes: list[dict[str, Any]] = [{"id": ticker, "name": name, "type": "Company",
-                                    "description": f"SEC registrant, CIK {str(cik).zfill(10)}"}]
-    edges: list[dict[str, Any]] = []
-    tag_map: dict[str, str] = {}
-    seen_filings: set[str] = set()
-    for i, (fact, metric) in enumerate(zip(used, used_metrics), start=1):
-        tag = f"E{i}"
-        node_id = f"{ticker}:{metric.key}:{fact.end}"
-        external = fact.form == YAHOO_FORM
-        text = (f"{name} reported {metric.label} of {_exact(fact.value, metric.per_share)} "
-                f"({_money(fact.value, per_share=metric.per_share)}; {_money(fact.value, per_share=metric.per_share, digits=3)}) for {_fy_label(fact)}"
-                + (", according to Yahoo Finance (not an SEC filing)." if external else "."))
-        source = Source(
-            node_id=node_id, label=f"{ticker} {fact.form} fiscal {fact.fy}", form_type=fact.form,
-            filing_date=fact.filed, accession=fact.accn, section=f"XBRL us-gaap:{fact.tag}",
-            period_end=fact.end, fiscal_year=str(fact.fy), fiscal_period="FY",
-            ticker=ticker, cik=str(cik).zfill(10),
-        )
-        evidence.append(Evidence(tag=tag, text=text, source=source,
-                                 provenance=EXTERNAL if external else STATED,
-                                 kind="Yahoo Finance metric" if external else "Reported metric"))
-        tag_map[tag] = node_id
-        nodes.append({"id": node_id, "name": f"{metric.label.title()} FY{fact.fy}", "type": "Metric",
-                      "description": text})
-        if fact.accn not in seen_filings:
-            seen_filings.add(fact.accn)
-            nodes.append({"id": fact.accn, "name": f"{ticker} {fact.form} FY{fact.fy}", "type": "Filing",
-                          "description": f"Filed {fact.filed}, period ended {fact.end}"})
-            edges.append({"source": ticker, "target": fact.accn, "relation": "SUBMITTED",
-                          "description": ""})
-        edges.append({"source": fact.accn, "target": node_id, "relation": "REPORTS_METRIC",
-                      "description": ""})
-
-    cite = lambda *idx: "".join(f"[E{i + 1}]" for i in idx)  # noqa: E731
-    via = " (third-party data from Yahoo Finance, not an SEC filing)" if any(f.form == YAHOO_FORM for f in used) else ""
-    a = picked
-    p0 = metrics[0]
-    if ask.op == "value":
-        text = (f"{name}'s {p0.label} was {_money(a[0].value, per_share=p0.per_share)} "
-                f"in {_fy_label(a[0])}{via} {cite(0)}.")
-    elif ask.op == "growth":
-        change = (a[0].value - prior.value) / abs(prior.value) if prior.value else 0.0
-        verb = "grew" if change >= 0 else "fell"
-        m3 = lambda v: _money(v, per_share=p0.per_share, digits=3)  # noqa: E731
-        text = (f"{name}'s {p0.label} {verb} {_pct(abs(change))} in {_fy_label(a[0])}: "
-                f"({m3(a[0].value)} − {m3(prior.value)}) ÷ {m3(prior.value)} = {_pct(change)}{via} {cite(0, 1)}.")
-    elif ask.op == "fcf":
-        fcf = a[0].value - a[1].value
-        text = (f"{name}'s free cash flow was {_money(fcf)} in {_fy_label(a[0])}: operating cash flow "
-                f"{_money(a[0].value, digits=3)} − capital expenditures {_money(a[1].value, digits=3)} "
-                f"= {_money(fcf, digits=3)}{via} {cite(0, 1)}.")
-    else:  # margin / ratio: first metric over second
-        if not a[1].value:
-            return gap(f"{name}'s {metrics[1].label} for fiscal {fy} is zero, so no ratio can be formed.")
-        ratio = a[0].value / a[1].value
-        shown = f"{ratio:.2f}x" if ask.label in ("current ratio", "total liabilities to equity") else _pct(ratio)
-        text = (f"{name}'s {ask.label} was {shown} in {_fy_label(a[0])}: "
-                f"{p0.label} {_money(a[0].value)} ÷ {metrics[1].label} {_money(a[1].value)} = {shown} "
-                f"{via} {cite(0, 1)}.")
-    return FactsAnswer(text=text, evidence=evidence, nodes=nodes, edges=edges, tag_map=tag_map, ask=ask)
+        return FactsAnswer(text=text, gap=True, ask=ask, gap_kind=exc.kind)
+    return FactsAnswer(text=rendered.text, evidence=rendered.evidence, nodes=rendered.nodes,
+                       edges=rendered.edges, tag_map=rendered.tag_map, ask=ask)

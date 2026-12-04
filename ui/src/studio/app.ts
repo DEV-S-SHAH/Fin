@@ -13,6 +13,7 @@ import {
 } from "./api.js";
 import { ChatView } from "./chat.js";
 import { pickSampleQuestions } from "./samples.js";
+import { reaskDelay } from "./reask.js";
 import { ChatHistory } from "./history.js";
 import { rememberKey } from "./keygate.js";
 import { GraphView } from "./graph.js";
@@ -72,6 +73,8 @@ class App {
   phaseMessage: any;
   processNote: any;
   processOk: any;
+  reaskAttempt: any;
+  reaskTimer: any;
   reports: any;
   reveal: any;
   runDetails: any;
@@ -501,19 +504,26 @@ class App {
    * full request to recover the grading the stream never carried. So the known
    * route goes down the plain JSON path: one request, complete payload.
    */
-  async ask() {
-    const question = $("qa-input").value.trim();
+  async ask(options: any = {}) {
+    /* `reask` is set only by #scheduleReask: the same question, asked again by
+     * the page after EDGAR missed its budget and the filing was warmed. */
+    const again = options?.reask || null;
+    const question = again ? again.question : $("qa-input").value.trim();
     if (!question) {
       toast("type a question first", "bad");
       $("qa-input").focus();
       return;
     }
     if (state.busy) {
-      toast("a question is already running", "bad");
+      if (!again) toast("a question is already running", "bad");
       return;
     }
-    $("qa-input").value = "";
-    this.#autosize();
+    clearTimeout(this.reaskTimer);
+    this.reaskAttempt = again ? again.attempt : 0;
+    if (!again) {
+      $("qa-input").value = "";
+      this.#autosize();
+    }
 
     let route = "KNOWN";
     let ticker = null;
@@ -603,7 +613,10 @@ class App {
       $("ask-btn").disabled = false;
     }
 
-    if (route === "COLD_START" && ticker) {
+    /* Said only when a filing really did answer: after a retry or a "no filing"
+     * GAP nothing was fetched just now, and claiming so contradicts the answer. */
+    const answered = !["retry", "not_found"].includes(state.answer?.status);
+    if (route === "COLD_START" && ticker && answered) {
       toast(`nothing stored for ${ticker}: answered from a filing fetched just now, and a full ingest is queued in the background`, "");
     }
   }
@@ -736,6 +749,7 @@ class App {
      * graph, but no grading — that path has nothing to grade, because the
      * synthesis never went through the grader. */
     
+    this.#scheduleReask(data);
     this.#finish({
       ...data,
       // Read from the store, not from a local: this handler is called by the SSE
@@ -750,6 +764,25 @@ class App {
       answer: data.answer || state.streaming,
       route: data.route || "COLD_START",
     });
+  }
+
+  /* A cold start whose filing missed the Tier-1 budget is answered "retry" while
+   * the server warms its cache. Ask again by ourselves, a bounded number of
+   * times, but never over the reader: not while a question is running, not once
+   * they have typed something, and not once the chat has moved on. */
+  #scheduleReask(result: any) {
+    clearTimeout(this.reaskTimer);
+    const attempt = this.reaskAttempt || 0;
+    const delay = reaskDelay(result, attempt);
+    if (delay === null) return;
+    const question = state.question;
+    const who = result.ticker ? `${result.ticker}'s filing is` : "The filing is";
+    toast(`${who} being fetched. Asking again automatically in a few seconds.`, "");
+    announce(`${who} being fetched. Asking again automatically.`);
+    this.reaskTimer = setTimeout(() => {
+      if (state.busy || $("qa-input").value.trim() || state.question !== question) return;
+      this.ask({ reask: { question, attempt: attempt + 1 } });
+    }, delay);
   }
 
   #applyFollowups(list) {

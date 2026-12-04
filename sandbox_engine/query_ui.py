@@ -1,14 +1,12 @@
 """GraphRAG Question-Answering & Interactive Explorer for the blueprint LadybugDB.
 
-Provides the same three-pane UI as graphrag/web.py and graphrag/static/index.html:
-  left   — entity browser (Company, Filing, FinancialMetric, Segment, DisclosureEvent)
-  centre — interactive force-directed graph with citation highlighting
-  right  — natural-language question box powered by NVIDIA nemotron GraphRAG
+The JSON/SSE API and the question-answering engine behind the browser UI
+(``python -m ui.fingraph``). It serves no page of its own.
 
 Run::
 
     source .venv/bin/activate
-    python -m sandbox_engine.query_ui            # opens http://127.0.0.1:9000/
+    python -m sandbox_engine.query_ui            # API only, http://127.0.0.1:9000/api/...
     python -m sandbox_engine.query_ui --port 9001
 
 The port defaults to ``$PORT_QUERY_UI``, then to 9000. It is a separate service
@@ -64,6 +62,10 @@ from .provenance import (
     SECGradingAdapter,
 )
 from .router import EntityRoute, find_unregistered_company, named_companies, route_query
+from .filing_passages import passages_for, rank_passages
+from .passage_answer import quote_answer
+from .source_needs import source_need
+from .subject_scope import SCOPE_SAFE_INTENTS, normalise_scope, pinned_route
 from .http_limits import (
     BoundedThreadingHTTPServer,
     ConnectionCounter,
@@ -127,15 +129,6 @@ from .observability import (
 )
 
 background_queue = BackgroundIngestQueue()
-
-#: Frontend libraries served under ``/vendor/``. Vendored locally so the page
-_VENDOR_DIR = Path(__file__).resolve().parent / "static"
-VENDOR: dict[str, bytes] = {}
-for _vendor_name in ("d3.v7.min.js", "gsap.min.js"):
-    _vendor_path = _VENDOR_DIR / _vendor_name
-    if _vendor_path.is_file():
-        VENDOR[_vendor_name] = _vendor_path.read_bytes()
-
 
 def merge_nodes(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Collapse repeated *ids*, then make every remaining label unique.
@@ -2694,7 +2687,10 @@ def _where_to_look(question: str) -> list[str]:
             "appear in an Item 2.02 results exhibit or an Item 7.01 Reg FD exhibit, "
             "not in the financial statements."
         )
-    if any(w in q for w in ("market share", "headcount", "employees", "competitor")):
+    need = source_need(question)
+    if need is not None and not out:
+        out.append(f"This needs {need.document}. {need.where}")
+    if any(w in q for w in ("market share", "headcount", "employees", "competitor")) and not need:
         out.append(
             "This is not an SEC-filed fact for this corpus. It would come from a "
             "non-filing source (an earnings-call transcript, a press report or an "
@@ -3057,6 +3053,8 @@ WARMUP_MAX_DOCUMENT_BYTES = int(_setting("COLDSTART_WARMUP_MAX_BYTES", str(64 * 
 #: Warm-ups in flight at once, across all tickers: each is an EDGAR client
 #: and SEC asks automated clients to stay under ten requests a second.
 MAX_CONCURRENT_WARMUPS = 2
+#: How often start-up pre-warm re-checks for a free warm-up slot.
+PREWARM_SLOT_POLL_SECONDS = 0.5
 _TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 
 _WARMING: set[str] = set()
@@ -3066,6 +3064,18 @@ _WARMING_LOCK = threading.Lock()
 def _tier1_fetcher() -> SECRuntimeFetcher:
     """The request-path fetcher: Tier-1 SLA, backed by the filing cache."""
     return SECRuntimeFetcher(cache_dir=FILING_CACHE_DIR)
+
+
+def _warm_fetch(ticker: str, full: bool = False) -> None:
+    """Fetch *ticker*'s filing into the cache on the warm-up budget (nobody waits)."""
+    fetcher = SECRuntimeFetcher(
+        cache_dir=FILING_CACHE_DIR,
+        total_budget=WARMUP_BUDGET_SECONDS,
+        socket_timeout=WARMUP_SOCKET_SECONDS,
+    )
+    if full:
+        fetcher.max_document_bytes = WARMUP_MAX_DOCUMENT_BYTES
+    fetcher.fetch_best_filing_html(ticker, timeout=WARMUP_BUDGET_SECONDS)
 
 
 def warm_filing_cache(ticker: str, full: bool = False) -> bool:
@@ -3087,14 +3097,7 @@ def warm_filing_cache(ticker: str, full: bool = False) -> bool:
 
     def run() -> None:
         try:
-            fetcher = SECRuntimeFetcher(
-                cache_dir=FILING_CACHE_DIR,
-                total_budget=WARMUP_BUDGET_SECONDS,
-                socket_timeout=WARMUP_SOCKET_SECONDS,
-            )
-            if full:
-                fetcher.max_document_bytes = WARMUP_MAX_DOCUMENT_BYTES
-            fetcher.fetch_best_filing_html(clean, timeout=WARMUP_BUDGET_SECONDS)
+            _warm_fetch(clean, full)
             log.info("filing cache warmed for %s", clean)
         except Exception as exc:
             log.warning("filing cache warm-up for %s failed: %s", clean, exc)
@@ -3104,6 +3107,78 @@ def warm_filing_cache(ticker: str, full: bool = False) -> bool:
 
     threading.Thread(target=run, name=f"warm-{clean}", daemon=True).start()
     return True
+
+
+#: Companies the studio's starter chips ask about that the graph does not hold
+#: ("What does Snowflake do?"). A copy of ``OUTSIDE`` in studio/samples.js;
+#: tests/test_filing_prewarm.py keeps the two the same list.
+SAMPLE_COLDSTART_COMPANIES = (
+    "Nvidia", "Amazon", "Alphabet", "Meta", "Rivian", "Snowflake", "Netflix", "Walmart",
+)
+
+
+def sample_coldstart_tickers(held: "set[str]") -> "list[str]":
+    """Primary tickers of the starter-chip companies, minus those already in the graph."""
+    from .company_resolver import get_default_resolver
+
+    index = get_default_resolver().index
+    tickers: list[str] = []
+    for name in SAMPLE_COLDSTART_COMPANIES:
+        matches = index.search(name, limit=1)
+        if not matches or not matches[0].record.tickers:
+            continue
+        ticker = matches[0].record.tickers[0].upper()
+        if ticker not in held and ticker not in tickers:
+            tickers.append(ticker)
+    return tickers
+
+
+def prewarm_filing_cache(tickers: "Any") -> "threading.Thread | None":
+    """Warm *tickers*' filings into the cache, one after another, in one thread.
+
+    Run at start-up so the first click on a starter chip is answered from disk
+    rather than racing EDGAR inside the 2.5 s Tier-1 budget. Sequential on
+    purpose: SEC asks automated clients to stay under ten requests a second and
+    nobody is waiting. A ticker a request-path warm-up already holds is left to
+    it, and one failure does not stop the rest. Returns the thread, or ``None``
+    when there was nothing valid to warm.
+    """
+    queue: list[str] = []
+    for raw in tickers or ():
+        clean = (raw or "").strip().upper()
+        if _TICKER_RE.match(clean) and clean != "UNKNOWN" and clean not in queue:
+            queue.append(clean)
+    if not queue:
+        return None
+
+    def run() -> None:
+        for ticker in queue:
+            # Take a slot only when one is free, so the request path keeps its
+            # MAX_CONCURRENT_WARMUPS; nobody is waiting on this thread.
+            while True:
+                with _WARMING_LOCK:
+                    if ticker in _WARMING:
+                        held = None  # another warm-up already has this filing
+                        break
+                    if len(_WARMING) < MAX_CONCURRENT_WARMUPS:
+                        _WARMING.add(ticker)
+                        held = ticker
+                        break
+                time.sleep(PREWARM_SLOT_POLL_SECONDS)
+            if held is None:
+                continue
+            try:
+                _warm_fetch(ticker)
+                log.info("filing cache pre-warmed for %s", ticker)
+            except Exception as exc:
+                log.warning("filing cache pre-warm for %s failed: %s", ticker, exc)
+            finally:
+                with _WARMING_LOCK:
+                    _WARMING.discard(ticker)
+
+    thread = threading.Thread(target=run, name="prewarm-filings", daemon=True)
+    thread.start()
+    return thread
 
 
 class _CutSectionError(SectionNotFoundError):
@@ -3188,6 +3263,7 @@ def _edgar_retry_payload(question: str, ticker: str, exc: BaseException,
 def _coldstart_evidence(
     kg: Any, ticker: str, entity_name: "str | None", subgraph: dict[str, Any],
     filing_text: str, meta: dict[str, Any],
+    question: str = "", filing_html: str = "",
 ) -> "tuple[list[EvidenceRef], dict[str, str], list[dict[str, Any]]]":
     """Evidence for a cold-start answer: the overlay's facts plus the filing's own words.
 
@@ -3197,6 +3273,10 @@ def _coldstart_evidence(
     (:func:`coldstart_rules.business_overview`) and cited as STATED, sourced to
     the exact filing that was fetched: form, accession, filing date. Shared by
     the JSON and streaming paths so both cite the same lines.
+
+    With *question* and the filing's HTML, the citable excerpts are the passages
+    of every Item that best answer the question (:mod:`filing_passages`), each
+    cited to its own Item; without them, the opening of Item 1 in order.
     """
     from .coldstart_rules import business_overview
     from .provenance import Evidence, Source, STATED
@@ -3217,8 +3297,16 @@ def _coldstart_evidence(
     ]
 
     section, quotes = business_overview(filing_text, entity_name or ticker)
-    excerpts = _filing_excerpts(filing_text)
-    if quotes or excerpts:
+    ranked: list[Any] = []
+    if question and filing_html:
+        try:
+            ranked = rank_passages(
+                passages_for(filing_html, str(meta.get("form") or "10-K"), str(meta.get("accession_number") or "")),
+                question, limit=COLDSTART_EXCERPTS, drop_terms=[entity_name or "", ticker])
+        except Exception:
+            log.debug("passage ranking failed for %s", ticker, exc_info=True)
+    excerpts = [] if ranked else _filing_excerpts(filing_text)
+    if quotes or excerpts or ranked:
         form = str(meta.get("form") or "")
         accession = str(meta.get("accession_number") or "")
         source = Source(
@@ -3246,6 +3334,13 @@ def _coldstart_evidence(
             tag_map[tag] = source.node_id
             overview.append(EvidenceRef.from_evidence(
                 Evidence(tag=tag, text=excerpt, source=source, provenance=STATED, kind="Filing excerpt")
+            ))
+        for passage in ranked:
+            tag = f"E{len(tag_map) + 1}"
+            tag_map[tag] = source.node_id
+            overview.append(EvidenceRef.from_evidence(
+                Evidence(tag=tag, text=passage.text, source=_replace(source, section=passage.section),
+                         provenance=STATED, kind="Filing excerpt")
             ))
         refs = overview + refs
     return refs, tag_map, edges
@@ -3448,11 +3543,14 @@ def _coldstart_answer(
             why = f"The grader refused {name}'s answer; quoting the filing instead"
     else:
         why = "No model available; quoting the filing's own words"
+    need = source_need(question)
     if not _is_overview_question(question):
         # The overview answers "what does X do?", not "what was X's net
         # income?". Quote the fetched filing where it addresses the question,
-        # or say plainly that the text read does not.
-        quoted = extractive_answer(
+        # or say plainly that the text read does not. A question whose answer
+        # is in another document (insider trades, a share price) is not
+        # answered by the nearest 10-K sentence.
+        quoted = "" if need is not None and need.exclusive else _passage_quotes(question, refs, context) or extractive_answer(
             question, refs,
             issuer_names=(str(context.get("company_name") or ""), str(context.get("target_ticker") or "")),
         )
@@ -3466,12 +3564,32 @@ def _coldstart_answer(
     return text, grader.grade(text, refs, question), why
 
 
+def _passage_quotes(question: str, refs: "list[EvidenceRef]", context: dict[str, Any]) -> str:
+    """Quotes from the question-ranked filing passages, in rank order; ``""`` if none speak to it."""
+    passages = [(r.tag, r.text, "|" in r.text and r.text.count("|") >= 3)
+                for r in refs if r.kind == "Filing excerpt"]
+    from .fact_resolver import named_concepts
+
+    return quote_answer(question, passages, required=named_concepts(question),
+                        issuer_names=(str(context.get("company_name") or ""), str(context.get("target_ticker") or "")))
+
+
 def _coldstart_gap(context: dict[str, Any], refs: "list[EvidenceRef]", question: str) -> str:
     """A cold-start GAP: which filing was read, and that it does not state the answer."""
     name = context.get("company_name") or context.get("target_ticker") or "The company"
     filing = next((r for r in refs if r.kind in ("Business overview", "Filing excerpt")), None)
     read = (f"its {filing.source_form_type} filed {filing.source_filing_date}"
             if filing and filing.source_form_type else "its latest narrative filing")
+    need = source_need(question)
+    if need is not None:
+        return (
+            "**GAP — this is not in the filing FinGraph read.**\n\n"
+            f"Question: *{question}*\n\n"
+            f"{name}'s {read.removeprefix('its ')} was read in full, and it does not answer this: "
+            f"the answer is in {need.document}, which FinGraph does not read for {name}. "
+            "Nothing is stated rather than guessed.\n\n"
+            f"**Where this would be found:** {need.where}"
+        )
     return (
         "**GAP — the fetched filing does not state this.**\n\n"
         f"Question: *{question}*\n\n"
@@ -3506,7 +3624,7 @@ def _evidence_lines(refs: "Sequence[EvidenceRef]", shown: int = 4) -> list[str]:
     return lines
 
 
-def route_intent(question: str, kg: Any) -> "tuple[Intent | None, Any]":
+def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None) -> "tuple[Intent | None, Any]":
     """Decide whether *question* needs graph analysis, then route it if it does.
 
     Returns ``(intent, routing)``. ``intent`` is set when the question is
@@ -3515,10 +3633,17 @@ def route_intent(question: str, kg: Any) -> "tuple[Intent | None, Any]":
     router's AMBIGUOUS result when it was made after (a concept question that
     named no company). Shared by both transports and the route probe, so the
     three can never disagree about which path a question takes.
+
+    ``scope_ticker`` is the issuer a session has selected (see
+    :mod:`subject_scope`): the question is about it whatever else it names, and
+    only a greeting or catalogue question is answered without it.
     """
     intent = classify_direct(question)
-    if intent is not None:
+    pinned = pinned_route(question, kg, scope_ticker)
+    if intent is not None and (pinned is None or intent.kind in SCOPE_SAFE_INTENTS):
         return intent, None
+    if pinned is not None:
+        return None, pinned
     routing = route_query(question, kg)
     if routing.route == EntityRoute.AMBIGUOUS and not routing.candidates:
         intent = classify_fallback(question) or _corpus_scope_intent(question, kg)
@@ -3655,7 +3780,8 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
     kind = market_data.market_kind(question)
     if route == "KNOWN" and kind:
         return None   # an issuer in the graph keeps its own market-data handling
-    if not routing.ticker or not (kind or sec_facts.is_fact_question(question)):
+    if not routing.ticker or not (kind or sec_facts.is_fact_question(
+            question, names=(routing.entity_name or "", routing.ticker))):
         return None
     record = get_default_resolver().index.lookup_ticker(routing.ticker)
     if record is None or not record.cik:
@@ -3678,6 +3804,10 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
                 # graph, never displace a STATED answer for one inside it.
                 fetch_yahoo=sec_facts.fetch_yahoo_series if route == "COLD_START" else None)
     if answer is None:
+        return None
+    if answer.gap and not kind and route == "COLD_START" and answer.gap_kind == "no-concept":
+        # XBRL does not tag this figure; the filing's own text may still state it,
+        # so the narrative route gets its turn before the question is a GAP.
         return None
 
     refs = [EvidenceRef.from_evidence(e) for e in answer.evidence]
@@ -4393,6 +4523,7 @@ def ask_rag(
     form_type: str | None = None,
     request_id: str | None = None,
     on_detail: "Callable[[str, dict[str, Any]], None] | None" = None,
+    scope_ticker: str | None = None,
 ) -> dict[str, Any]:
     timer = StageTimer(on_enter=on_stage, on_exit=on_stage_exit, request_id=request_id)
 
@@ -4415,7 +4546,7 @@ def ask_rag(
             log.debug("progress for %s was not delivered", stage, exc_info=True)
 
     with timer.stage("routing"):
-        intent, routing = route_intent(question, kg)
+        intent, routing = route_intent(question, kg, scope_ticker)
 
     # A question that needs no graph analysis -- conversation, the catalogue, a
     # finance concept with no issuer in it -- is answered directly, tagged
@@ -4423,7 +4554,9 @@ def ask_rag(
     if intent is not None:
         return direct_response(kg, question, intent, timer)
 
-    if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START):
+    # A pinned subject is the one company this question is about; another name
+    # in it is context ("how does it compete with Google"), not a co-subject.
+    if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START) and not scope_ticker:
         names = named_companies(question)
         if len(names) >= 2:
             return _multi_company_response(question, names, timer)
@@ -4479,7 +4612,8 @@ def ask_rag(
             # Step 6: Build EvidenceRefs from retrieved subgraph nodes/edges
             with timer.stage("evidence"):
                 evidence_refs, tag_map, evidence_edges = _coldstart_evidence(
-                    kg, ticker, routing.entity_name, subgraph, cleaned_text, _meta
+                    kg, ticker, routing.entity_name, subgraph, cleaned_text, _meta,
+                    question=question, filing_html=raw_html,
                 )
                 evidence_block = serialise_evidence_refs(evidence_refs)
 
@@ -4932,1867 +5066,6 @@ def ask_rag(
     }
 
 
-# ── Frontend HTML ─────────────────────────────────────────────────────────────
-
-_HTML = r"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>graphrag viewer</title>
-<style>
-  :root {
-    --bg: #0f1115;
-    --panel: #171a21;
-    --panel-2: #1e222b;
-    --line: #2a2f3a;
-    --text: #e6e8ee;
-    --muted: #9aa3b2;
-    --accent: #6ea8fe;
-    --accent-2: #7ee0b8;
-    --warn: #ffb454;
-    --bad: #ff7b72;
-    --radius: 8px;
-  }
-  * { box-sizing: border-box; margin:0; padding:0; }
-  html, body { height: 100%; margin: 0; overflow:hidden; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    display: flex;
-    flex-direction: column;
-  }
-  header {
-    display: flex; align-items: center; gap: 16px;
-    padding: 10px 16px; background: var(--panel);
-    border-bottom: 1px solid var(--line); flex: 0 0 auto;
-  }
-  header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .2px; }
-  header .stats { color: var(--muted); font-size: 12px; }
-  header .spacer { flex: 1; }
-  header select {
-    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
-    border-radius: 6px; padding: 4px 8px; font: inherit; outline: none;
-  }
-
-  main { flex: 1 1 auto; display: flex; min-height: 0; overflow: hidden; }
-
-  /* ---- left: entity browser ---- */
-  aside {
-    width: 290px; flex: 0 0 290px; background: var(--panel);
-    border-right: 1px solid var(--line);
-    display: flex; flex-direction: column; min-height: 0;
-  }
-  aside .pane { padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  label.field { display: block; font-size: 11px; text-transform: uppercase;
-    letter-spacing: .6px; color: var(--muted); margin-bottom: 6px; }
-  input[type=search], input[type=text], textarea, select {
-    width: 100%; background: var(--panel-2); color: var(--text);
-    border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px;
-    font: inherit; outline: none;
-  }
-  input:focus, textarea:focus, select:focus { border-color: var(--accent); }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .row > * { min-width: 0; }
-  button {
-    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
-    border-radius: 6px; padding: 7px 12px; font: inherit; cursor: pointer;
-  }
-  button:hover:not(:disabled) { border-color: var(--accent); color: #fff; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  button.primary { background: #24405f; border-color: #35597f; }
-
-  #entityList { flex: 1 1 auto; overflow-y: auto; padding: 6px; }
-  .entity {
-    padding: 7px 9px; border-radius: 6px; cursor: pointer;
-    display: flex; align-items: baseline; gap: 8px;
-  }
-  .entity:hover { background: var(--panel-2); }
-  .entity.sel { background: #24405f; }
-  .entity .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .entity .ty { font-size: 10px; color: var(--muted); text-transform: uppercase;
-    letter-spacing: .4px; margin-left: auto; white-space: nowrap; }
-
-  /* ---- centre: graph ---- */
-  #graphWrap { flex: 1 1 auto; position: relative; min-width: 0; overflow:hidden; }
-  svg { width: 100%; height: 100%; display: block; cursor: grab; }
-  svg.dragging { cursor: grabbing; }
-  .toolbar {
-    position: absolute; top: 10px; left: 10px; display: flex; gap: 6px;
-    background: rgba(23,26,33,.92); border: 1px solid var(--line);
-    border-radius: var(--radius); padding: 6px; z-index: 5;
-  }
-  .toolbar button { padding: 5px 9px; font-size: 12px; }
-  .hint {
-    position: absolute; bottom: 10px; left: 10px; color: var(--muted);
-    font-size: 11px; background: rgba(23,26,33,.9); padding: 5px 8px;
-    border-radius: 6px; border: 1px solid var(--line); z-index: 5;
-  }
-  #legend {
-    position: absolute; top: 10px; right: 10px; z-index: 5; max-width: 260px;
-    display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end;
-  }
-  #legend .chip { background: rgba(23,26,33,.92); cursor: pointer; }
-  #tip {
-    position: absolute; pointer-events: none; z-index: 10; max-width: 320px;
-    background: #0b0d11; border: 1px solid var(--line); border-radius: 6px;
-    padding: 7px 9px; font-size: 12px; display: none;
-    box-shadow: 0 6px 20px rgba(0,0,0,.5);
-  }
-  #tip .t { font-weight: 600; margin-bottom: 3px; }
-  #tip .ty { color: var(--accent-2); font-size: 10px; text-transform: uppercase;
-    letter-spacing: .4px; }
-  #tip .d { color: var(--muted); margin-top: 4px; }
-  #tip .r { color: var(--warn); margin-top: 4px; }
-
-  /* ---- right: query + answer ---- */
-  section.qa {
-    width: 440px; flex: 0 0 440px; background: var(--panel);
-    border-left: 1px solid var(--line); display: flex; flex-direction: column;
-    min-height: 0; overflow:hidden;
-  }
-  section.qa .pane { padding: 12px; border-bottom: 1px solid var(--line); }
-  #askBox { min-height: 70px; resize: vertical; font-size: 13px; line-height:1.45; }
-  #answerWrap { flex: 1 1 auto; overflow-y: auto; padding: 14px; }
-  .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-  .chip {
-    font-size: 11px; padding: 3px 8px; border-radius: 999px;
-    background: var(--panel-2); border: 1px solid var(--line); color: var(--muted);
-  }
-  .chip.ok { color: var(--accent-2); border-color: #2c5a48; }
-  .chip.bad { color: var(--bad); border-color: #6b2f2c; }
-  .chip.warn { color: var(--warn); border-color: #6b5327; }
-  .chip.cite { cursor: pointer; color: var(--accent); border-color: #33507a; }
-  .chip.cite:hover { background: #24405f; }
-  #answer { white-space: pre-wrap; line-height: 1.6; font-size: 13px; color: #f1f5f9; }
-  .reasoning-box {
-    margin-top: 12px; padding: 10px 12px; border-radius: 6px; font-size: 12px;
-    background: #17212e; border: 1px solid #233854; color: #93c5fd;
-    white-space: pre-wrap; max-height: 200px; overflow-y: auto;
-  }
-  .reasoning-box summary { cursor: pointer; font-weight: 600; color: #6ea8fe; margin-bottom: 6px; }
-  .note {
-    margin-top: 12px; padding: 8px 10px; border-radius: 6px; font-size: 11.5px;
-    background: #2a2317; border: 1px solid #4a3d20; color: var(--warn);
-    white-space: pre-wrap; font-family: monospace;
-  }
-  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .examples button { font-size: 11px; padding: 4px 8px; border-radius: 999px; text-align: left; }
-  .spinner { color: var(--accent); font-size: 13px; display:flex; align-items:center; gap:8px; }
-  .empty { color: var(--muted); font-size: 13px; }
-
-  /* ---- provenance ----
-     The grader's output. Deliberately not dismissible and deliberately above
-     the answer text: violations() is the only thing a reader must not miss, and
-     the one badge that looks like a verdict has to be the grader's verdict and
-     not "did the model cite something". */
-  .violations {
-    margin: 0 0 12px; padding: 10px 12px; border-radius: 6px;
-    background: #2a1614; border: 1px solid #6b2f2c; color: var(--bad);
-    font-size: 12.5px; line-height: 1.55;
-  }
-  .violations h4 {
-    margin: 0 0 6px; font-size: 11px; letter-spacing: .5px;
-    text-transform: uppercase; color: var(--bad);
-  }
-  .violations ul { margin: 0; padding-left: 18px; }
-  .violations li { margin-bottom: 4px; }
-  .prov-head {
-    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-    margin-bottom: 10px;
-  }
-  .prov { display: flex; flex-direction: column; gap: 7px; }
-  .prov-row {
-    display: flex; gap: 9px; align-items: flex-start;
-    padding: 8px 9px; border-radius: 6px;
-    background: var(--panel-2); border: 1px solid var(--line);
-  }
-  .prov-row.is-bad { border-color: #6b2f2c; }
-  .prov-row.is-warn { border-color: #6b5327; }
-  .prov-row .ptag {
-    font-size: 10px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase;
-    padding: 2px 6px; border-radius: 4px; white-space: nowrap;
-    border: 1px solid var(--line); color: var(--muted);
-  }
-  .prov-row .ptag.t-STATED { color: var(--accent-2); border-color: #2c5a48; }
-  .prov-row .ptag.t-DERIVED { color: var(--accent); border-color: #33507a; }
-  .prov-row .ptag.t-INFERRED { color: var(--warn); border-color: #6b5327; }
-  .prov-row .ptag.t-EXTERNAL { color: #c792ea; border-color: #4a3760; }
-  .prov-row .ptag.t-GAP { color: var(--bad); border-color: #6b2f2c; }
-  .prov-row .pbody { flex: 1 1 auto; min-width: 0; }
-  .prov-row .ptext { font-size: 12.5px; line-height: 1.5; color: var(--text); }
-  .prov-row .ptext.clipped {
-    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .prov-row .preason { margin-top: 5px; font-size: 11.5px; color: var(--muted); }
-  .prov-row .pflags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
-  .prov-row .pflag {
-    font-size: 10.5px; padding: 2px 6px; border-radius: 4px;
-    background: #2a1614; border: 1px solid #6b2f2c; color: var(--bad);
-  }
-  .prov-note {
-    margin-bottom: 10px; padding: 8px 10px; border-radius: 6px; font-size: 11.5px;
-    line-height: 1.5; background: #2a2317; border: 1px solid #4a3d20; color: var(--warn);
-  }
-  .sr-only {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-  }
-
-  /* ---- reports overlay ---- */
-  #reportsOverlay {
-    display:none; position:fixed; inset:0; background:rgba(0,0,0,.72);
-    z-index:100; align-items:center; justify-content:center;
-  }
-  #reportsOverlay.open { display:flex; }
-  #reportsPanel {
-    background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
-    width:min(96vw,1100px); max-height:88vh; display:flex; flex-direction:column;
-    overflow:hidden;
-  }
-  #reportsHeader {
-    display:flex; align-items:center; gap:12px; padding:12px 16px;
-    border-bottom:1px solid var(--line); flex:0 0 auto;
-  }
-  #reportsHeader h2 { font-size:14px; margin:0; flex:1; }
-  #reportsList {
-    display:flex; gap:8px; flex-wrap:wrap; padding:12px 16px;
-    border-bottom:1px solid var(--line); flex:0 0 auto;
-  }
-  #reportsList button { font-size:12px; }
-  #reportsList button.active { background:#24405f; border-color:#35597f; color:#fff; }
-  #reportsBody { flex:1 1 auto; overflow:auto; padding:14px 16px; }
-  #reportTitle { font-size:13px; font-weight:600; margin-bottom:4px; }
-  #reportDesc  { font-size:12px; color:var(--muted); margin-bottom:10px; }
-  #reportTable { width:100%; border-collapse:collapse; font-size:12px; }
-  #reportTable th {
-    background:var(--panel-2); color:var(--muted); text-align:left;
-    padding:5px 8px; border-bottom:1px solid var(--line);
-    position:sticky; top:0; z-index:2;
-  }
-  #reportTable td { padding:5px 8px; border-bottom:1px solid #1e2330; }
-  #reportTable tr:hover td { background:var(--panel-2); }
-  #reportCount { font-size:11px; color:var(--muted); margin-top:8px; }
-  .link { stroke: #39404f; stroke-width: 1.4px; }
-  .link.cited { stroke: var(--accent); stroke-width: 2.5px; }
-  .link.dim { stroke: #23272f; }
-  .lbl { font-size: 10px; fill: #7d879a; pointer-events: none;
-    paint-order: stroke; stroke: #0f1115; stroke-width: 3px; stroke-linejoin: round; }
-  .node circle { stroke: #0f1115; stroke-width: 2px; cursor: pointer; }
-  .node.seed circle { stroke: var(--accent); stroke-width: 3.5px; }
-  .node.cited circle { stroke: var(--accent-2); stroke-width: 4px; filter: drop-shadow(0 0 6px rgba(126,224,184,.6)); }
-  .node.dim { opacity: .22; }
-  .node text { font-size: 11px; fill: var(--text); pointer-events: none;
-    paint-order: stroke; stroke: #0f1115; stroke-width: 3.5px; stroke-linejoin: round; }
-
-  /* ── layout: three resizable columns, each one its own scroll context ── */
-  html, body { height: 100%; }
-  body { height: 100dvh; }
-  main {
-    flex: 1 1 auto; min-height: 0; overflow: hidden;
-    display: grid;
-    grid-template-columns: var(--w-left, 300px) 5px minmax(0, 1fr) 5px var(--w-right, 460px);
-  }
-  .splitter { cursor: col-resize; background: transparent; }
-  .splitter:hover, .splitter.dragging { background: var(--accent); }
-  /* width comes from the grid columns, not the pane itself */
-  aside, section.qa { width: auto; min-height: 0; min-width: 0; }
-  # every scroll container gets an explicit zero minimum, otherwise a flex
-  # item refuses to shrink below its content and the scrollbar never appears,
-  # which is what made the answer pane look frozen
-  #entityList, #answerWrap, #reportsBody, .reasoning-box { min-height: 0; overscroll-behavior: contain; }
-
-  /* Scrollbars you can actually see. The default dark-theme scrollbar was
-     invisible against --panel, which is why panes looked frozen. */
-  * { scrollbar-width: thin; scrollbar-color: #3d4657 #12151b; }
-  ::-webkit-scrollbar { width: 12px; height: 12px; }
-  ::-webkit-scrollbar-track { background: #12151b; }
-  ::-webkit-scrollbar-thumb { background: #3d4657; border-radius: 8px; border: 3px solid #12151b; }
-  ::-webkit-scrollbar-thumb:hover { background: #56637a; }
-
-  /* ── shared bits ── */
-  .grow { flex: 1 1 auto; }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .row > * { min-width: 0; }
-  button.icon { padding: 5px 9px; font-size: 12px; line-height: 1.2; }
-  button.ghost { background: transparent; }
-  button.on { background: #24405f; border-color: #35597f; color: #fff; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .field.inline { display: inline; margin: 0; }
-  .count { color: var(--accent); font-weight: 600; letter-spacing: 0; text-transform: none; }
-  select.compact, input.compact { padding: 5px 7px; }
-
-  /* ── left column ── */
-  .side-head { flex: 0 0 auto; }
-  .side-foot { flex: 0 0 auto; border-bottom: none; border-top: 1px solid var(--line); }
-  #entityList { padding: 6px; }
-  #entityList .entity { cursor: pointer; }
-  #entityList .entity .nm { flex: 1 1 auto; }
-  #entityList .entity.kb { box-shadow: inset 0 0 0 1px var(--accent); }
-
-  /* ── graph ── */
-  #graphWrap { min-width: 0; min-height: 0; }
-  .toolbar { flex-wrap: wrap; max-width: calc(100% - 20px); }
-  .hint { max-width: 60%; line-height: 1.35; }
-  #legend { max-height: 40%; overflow-y: auto; }
-  #legend.hidden, .toolbar.hidden, .hint.hidden { display: none; }
-
-  /* ── right column ── */
-  .qa-head { flex: 0 0 auto; }
-  #askBox { min-height: 62px; max-height: 220px; resize: vertical; font-size: 13px; line-height: 1.45; }
-  .examples { max-height: 92px; overflow-y: auto; padding-right: 4px; margin-top: 8px; }
-  .examples button { font-size: 11px; padding: 4px 8px; border-radius: 999px; text-align: left; }
-  #keyPanel { margin-top: 10px; padding: 10px; border: 1px solid var(--line);
-    border-radius: 8px; background: var(--panel-2); }
-  #keyPanel[hidden] { display: none; }
-  #keyPanel .note { margin: 0; }
-  #keyInput { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px;
-    padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line);
-    background: var(--bg); color: var(--fg); }
-  #keyPrivacy { font-size: 10px; line-height: 1.3; }
-  .tabs { display: flex; align-items: center; gap: 4px; padding: 6px 10px;
-    border-bottom: 1px solid var(--line); background: var(--panel); flex: 0 0 auto; }
-  .tab { background: transparent; border: 1px solid transparent; font-size: 12px; padding: 4px 9px; }
-  .tab.active { background: var(--panel-2); border-color: var(--line); color: #fff; }
-  #answerWrap { flex: 1 1 auto; padding: 14px; }
-  #answerWrap p { margin: 0 0 9px; }
-  #answerWrap ul, #answerWrap ol { margin: 0 0 10px 20px; }
-  #answerWrap li { margin-bottom: 4px; }
-  #answer h4 { font-size: 12px; text-transform: uppercase; letter-spacing: .5px;
-    color: var(--muted); margin: 14px 0 6px; }
-  #answer b { color: #fff; }
-  #answer code { background: var(--panel-2); border: 1px solid var(--line);
-    border-radius: 4px; padding: 0 4px; font-size: 12px; }
-  .inline-cite { background: #1d3557; color: var(--accent); border: 1px solid #33507a;
-    border-radius: 4px; font-size: 11px; padding: 0 4px; margin: 0 1px; cursor: pointer; }
-  .inline-cite:hover { background: #24405f; color: #fff; }
-  .srcs { display: flex; flex-direction: column; gap: 6px; }
-  .src { display: flex; align-items: baseline; gap: 8px; padding: 7px 9px;
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
-    cursor: pointer; }
-  .src:hover { border-color: var(--accent); }
-  .src .tag { font-size: 11px; color: var(--accent); min-width: 34px; }
-  .src .nm { flex: 1 1 auto; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .src .ty { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
-  .src .val { font-size: 12px; color: var(--accent-2); font-variant-numeric: tabular-nums; }
-  #waitTimer { font-variant-numeric: tabular-nums; }
-
-  /* ── reports overlay ── */
-  #reportsOverlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.72); z-index: 100; }
-  #reportsOverlay.open { display: flex; align-items: center; justify-content: center; }
-  #reportsPanel {
-    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
-    width: min(96vw, 1180px); height: min(90vh, 900px);
-    display: grid; grid-template-rows: auto auto minmax(0, 1fr);
-  }
-  #reportsList { max-height: 22vh; overflow-y: auto; }
-  #reportsBody { min-height: 0; }
-  #reportsHeader input { width: 200px; }
-
-  /* ── toasts ── */
-  #toasts { position: fixed; right: 14px; bottom: 14px; z-index: 200;
-    display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
-  .toast { background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--accent);
-    border-radius: 6px; padding: 9px 12px; font-size: 12.5px; box-shadow: 0 8px 24px rgba(0,0,0,.55); }
-  .toast.bad { border-left-color: var(--bad); }
-  .toast.ok { border-left-color: var(--accent-2); }
-
-  /* ── narrow windows: stack the columns and let the page scroll ── */
-  @media (max-width: 1000px) {
-    main { display: flex; flex-direction: column; overflow-y: auto; padding-bottom: 10px; }
-    .splitter { display: none; }
-    #graphWrap { flex: 0 0 auto; height: 52vh; min-height: 300px; border-bottom: 1px solid var(--line); }
-    aside, section.qa { width: auto; flex: 0 0 auto; border: none;
-      border-top: 1px solid var(--line); }
-    aside { max-height: 46vh; }
-    section.qa { max-height: 90vh; }
-    #entityList { max-height: 26vh; }
-    header { flex-wrap: wrap; row-gap: 6px; }
-  }
-</style>
-</head>
-<body>
-<header>
-  <h1>graphrag viewer</h1>
-  <div class="stats" id="stats">loading…</div>
-  <span class="chip" id="modelChip" title="Answering model and backend">model</span>
-  <div class="spacer"></div>
-  <!-- Temporal Filters -->
-  <div class="row" style="gap: 8px; margin-right: 16px;">
-    <label class="field inline stats" for="yearFilter" style="font-size: 11px;">Year</label>
-    <select id="yearFilter" class="compact" style="width: auto; min-width: 80px;">
-      <option value="">All Years</option>
-      <option value="2020">2020</option>
-      <option value="2021">2021</option>
-      <option value="2022">2022</option>
-      <option value="2023">2023</option>
-      <option value="2024">2024</option>
-      <option value="2025">2025</option>
-      <option value="2026">2026</option>
-    </select>
-    <label class="field inline stats" for="quarterFilter" style="font-size: 11px;">Quarter</label>
-    <select id="quarterFilter" class="compact" style="width: auto; min-width: 80px;">
-      <option value="">All Quarters</option>
-      <option value="FY">FY (Annual)</option>
-      <option value="Q1">Q1</option>
-      <option value="Q2">Q2</option>
-      <option value="Q3">Q3</option>
-      <option value="Q4">Q4</option>
-    </select>
-    <label class="field inline stats" for="formFilter" style="font-size: 11px;">Form</label>
-    <select id="formFilter" class="compact" style="width: auto; min-width: 100px;">
-      <option value="">All Forms</option>
-      <option value="10-K">10-K</option>
-      <option value="10-Q">10-Q</option>
-      <option value="8-K">8-K</option>
-      <option value="DEF 14A">DEF 14A</option>
-      <option value="3">Form 3</option>
-      <option value="4">Form 4</option>
-      <option value="5">Form 5</option>
-      <option value="13F-HR">13F-HR</option>
-      <option value="SC 13D">SC 13D</option>
-      <option value="SC 13G">SC 13G</option>
-      <option value="S-3">S-3</option>
-      <option value="S-8">S-8</option>
-      <option value="424B">424B</option>
-      <option value="ARS">ARS</option>
-      <option value="SD">SD</option>
-      <option value="11-K">11-K</option>
-    </select>
-  </div>
-  <label class="field inline stats" for="hops">hops</label>
-  <select id="hops" class="compact" style="width:auto">
-    <option value="1">1</option>
-    <option value="2" selected>2</option>
-  </select>
-  <button id="legendBtn" class="icon">legend</button>
-  <button id="reportsBtn" class="icon">reports</button>
-  <button id="fit" class="icon">fit</button>
-</header>
-
-<main>
-  <aside>
-    <div class="pane side-head">
-      <label class="field" for="entitySearch">Entities <span class="count" id="entityCount"></span></label>
-      <input type="search" id="entitySearch" placeholder="filter by name or type…" autocomplete="off">
-      <div class="row" style="margin-top:6px">
-        <select id="typeFilter" class="compact"></select>
-        <button id="clearSearch" class="icon ghost" title="Clear filter">✕</button>
-      </div>
-    </div>
-    <div id="entityList" tabindex="0" aria-label="Entity list"></div>
-    <div class="pane side-foot">
-      <div class="row">
-        <button id="showAll" class="primary" style="flex:1">show whole graph</button>
-        <button id="clearSeed" class="icon">clear</button>
-      </div>
-      <div class="row" style="margin-top:6px">
-        <label class="field inline stats" for="graphLimit" style="font-size:11px">nodes</label>
-        <select id="graphLimit" class="compact">
-          <option value="60">60</option>
-          <option value="150" selected>150</option>
-          <option value="300">300</option>
-          <option value="500">500</option>
-        </select>
-        <div class="grow"></div>
-        <span class="chip" id="graphCount">0 nodes</span>
-      </div>
-    </div>
-  </aside>
-
-  <div class="splitter" id="splitL" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
-
-  <div id="graphWrap">
-    <svg id="svg"><g id="viewport"></g></svg>
-    <div class="toolbar" id="toolbar">
-      <button id="relayout" class="icon">re-layout</button>
-      <button id="zoomIn" class="icon" title="Zoom in">+</button>
-      <button id="zoomOut" class="icon" title="Zoom out">−</button>
-      <button id="fitGraph" class="icon">fit</button>
-      <button id="labelsBtn" class="icon on" title="Toggle node labels">labels</button>
-    </div>
-    <div id="legend"></div>
-    <div class="hint" id="graphHint">drag node to move · click to focus · scroll to zoom · drag background to pan</div>
-    <div id="tip"></div>
-  </div>
-
-  <div class="splitter" id="splitR" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
-
-  <section class="qa">
-    <div class="pane qa-head">
-      <label class="field" for="askBox">Ask the graph <span class="count" id="modelName">…</span></label>
-      <textarea id="askBox" placeholder="e.g. What was Apple's total net sales in 2025 and how much came from the Americas segment?"></textarea>
-      <div class="row" style="margin-top:8px">
-        <button id="askBtn" class="primary" style="flex:1">ask</button>
-        <button id="examplesBtn" class="icon" title="Show or hide sample questions">examples</button>
-        <span class="chip" title="Keyboard shortcut">ctrl+enter</span>
-      </div>
-      <div class="examples" id="examples"></div>
-      <div id="keyPanel" hidden>
-        <div class="note" id="keyNote"></div>
-        <div class="row" style="margin-top:8px">
-          <input id="keyInput" type="password" autocomplete="off" spellcheck="false"
-                 placeholder="nvapi-…" aria-label="NVIDIA API key" style="flex:1">
-          <button id="keySave" class="primary">use key</button>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <button id="keyForget" class="icon ghost" hidden>forget key</button>
-          <button id="useLocal" class="icon ghost" hidden>use local model</button>
-          <span class="count" id="keyPrivacy"></span>
-        </div>
-      </div>
-    </div>
-    <div class="tabs" role="tablist" aria-label="Answer detail">
-      <button class="tab active" role="tab" id="tabBtnAnswer" aria-selected="true"
-              aria-controls="tabAnswer" data-tab="answer">Answer</button>
-      <button class="tab" role="tab" id="tabBtnSources" aria-selected="false"
-              aria-controls="tabSources" data-tab="sources">Sources</button>
-      <button class="tab" role="tab" id="tabBtnTrace" aria-selected="false"
-              aria-controls="tabTrace" data-tab="trace">Trace</button>
-      <button class="tab" role="tab" id="tabBtnProvenance" aria-selected="false"
-              aria-controls="tabProvenance" data-tab="provenance">Provenance</button>
-      <div class="grow"></div>
-      <span class="chip" id="waitTimer" hidden></span>
-      <button id="copyAnswer" class="icon ghost" title="Copy answer text">copy</button>
-    </div>
-    <div id="answerWrap">
-      <div id="tabAnswer" role="tabpanel" aria-labelledby="tabBtnAnswer">
-        <div class="empty">Answers are generated from the retrieved subgraph and cite entities as
-          <code>[E1]</code>. Click a citation to highlight it in the graph.</div>
-      </div>
-      <div id="tabSources" role="tabpanel" aria-labelledby="tabBtnSources" hidden>
-        <div class="empty">No answer yet — the cited entities show up here.</div>
-      </div>
-      <div id="tabTrace" role="tabpanel" aria-labelledby="tabBtnTrace" hidden>
-        <div class="empty">The retrieval trace shows up here after a question.</div>
-      </div>
-      <div id="tabProvenance" role="tabpanel" aria-labelledby="tabBtnProvenance" hidden>
-        <div class="empty">Every sentence in the answer, with the rule that judged it.</div>
-      </div>
-    </div>
-  </section>
-</main>
-<div id="verdictAnnounce" class="sr-only" role="status" aria-live="polite"></div>
-
-<!-- Reports Overlay -->
-<div id="reportsOverlay">
-  <div id="reportsPanel">
-    <div id="reportsHeader">
-      <h2>Canned Reports — graph query results</h2>
-      <span class="chip" style="font-size:11px">Zero-LLM · Pure Cypher</span>
-      <input id="reportFilter" class="compact" placeholder="filter rows…" autocomplete="off">
-      <button id="csvBtn" class="icon" title="Download the current result as CSV">csv</button>
-      <button id="closeReports" class="icon">✕ close</button>
-    </div>
-    <div id="reportsList"></div>
-    <div id="reportsBody">
-      <div class="empty">Select a report above to run it against the graph.</div>
-    </div>
-  </div>
-</div>
-<div id="toasts" aria-live="polite"></div>
-
-<script src="/vendor/d3.v7.min.js"></script>
-<script>
-"use strict";
-
-const S = {
-  nodes: [], links: [],
-  byId: new Map(),
-  seeds: new Set(), cited: new Set(),
-  selected: null,
-  all: [],
-  sim: null,
-  view: { x: 0, y: 0, k: 1 },
-  busy: false,
-  ragModel: "",
-  ragBackend: "",
-  showLabels: true,
-  lastAnswer: "",
-  kbIndex: -1,
-  timer: null,
-};
-
-const $ = (id) => document.getElementById(id);
-const svg = $("svg"), viewport = $("viewport"), tip = $("tip");
-
-function typeColor(type) {
-  const t = (type || "unspecified").toLowerCase();
-  const known = {
-    company: "#7ee0b8", filing: "#6ea8fe", financialmetric: "#ffb454",
-    segment: "#d2a8ff", disclosureevent: "#f78fb3", documentchunk: "#8fd3f4",
-    executive: "#ffd479", supplier: "#a0e8a0",
-    section: "#f2a7c9", riskfactor: "#e86a6a", causalrelation: "#b9a7f2",
-    productfamily: "#ffd479", geographicmarket: "#9ad1d1",
-    competitor: "#f2a7a7", customer: "#a8d9a0", regulatorybody: "#c9b3e8",
-    macrovariable: "#f0c27a", standardizedconcept: "#7ed6a8",
-    rawfact: "#e8b3d4", footnote: "#cfe0a8", fiscalperiod: "#96c8e8",
-  };
-  if (known[t]) return known[t];
-  let h = 0;
-  for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return `hsl(${h % 360} 55% 62%)`;
-}
-
-const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
-  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-
-async function api(path, opts) {
-  let res;
-  try {
-    res = await fetch(path, opts);
-  } catch (e) {
-    // A rejected fetch is the browser refusing to tell us anything: it means
-    // the request never completed, so there is no status, no body, and no
-    // usable error message. Surfacing e.message verbatim just prints
-    // "Failed to fetch", which is true and useless -- it does not say whether
-    // the server is gone or the server failed, and those need different fixes.
-    // One cheap probe on a cheap endpoint tells them apart.
-    throw new Error(await describeTransportFailure(path));
-  }
-  let body = null;
-  try { body = await res.json(); } catch (_) {}
-  if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
-  return body;
-}
-
-async function describeTransportFailure(path) {
-  const where = location.origin;
-  let alive = false;
-  try {
-    const ctl = new AbortController();
-    setTimeout(() => ctl.abort(), 3000);
-    const probe = await fetch("/api/stats", { signal: ctl.signal, cache: "no-store" });
-    alive = probe.ok;
-  } catch (_) { alive = false; }
-  if (!alive) {
-    return (
-      `could not reach the server at ${where} -- ${path} never got a response. ` +
-      `It is not running, or it stopped partway through. If you started it in ` +
-      `a terminal, check that terminal for a traceback and restart it with ` +
-      `python -m sandbox_engine.query_ui.`
-    );
-  }
-  return (
-    `${where} is running, but it dropped the connection during ${path} ` +
-    `without sending a response, which means the request hit an error inside ` +
-    `the server. The details were printed to the terminal running it.`
-  );
-}
-
-class Sim {
-  constructor(nodes, links, width, height) {
-    this.nodes = nodes; this.links = links;
-    this.w = width; this.h = height;
-    // d3-force drives the layout. The wrapper keeps the same contract the rest
-    // of this file relies on: a mutable ``alpha`` and a ``tick()`` that answers
-    // "is there more to do", so the rAF loop below is unchanged.
-    this.force = d3.forceSimulation(nodes)
-      .force("link", d3.forceLink(links).id((d) => d.id)
-        .distance(110).strength(0.10))
-      .force("charge", d3.forceManyBody().strength((d) => -120 - 5 * (d.r || 9)))
-      .force("x", d3.forceX(width / 2).strength(0.04))
-      .force("y", d3.forceY(height / 2).strength(0.04))
-      .force("center", d3.forceCenter(width / 2, height / 2))
-      // Keep labels readable: nodes never overlap, something the old hand-rolled
-      // sum-of-pairs repulsion could not guarantee.
-      .force("collide", d3.forceCollide((d) => (d.r || 9) + 7).iterations(2))
-      .stop();
-  }
-  get alpha() { return this.force.alpha(); }
-  set alpha(v) { this.force.alpha(v).stop(); }
-  tick() {
-    if (this.force.alpha() < this.force.alphaMin()) return false;
-    this.force.tick();
-    return this.force.alpha() > this.force.alphaMin();
-  }
-  resize(w, h) {
-    this.w = w; this.h = h;
-    this.force
-      .force("x", d3.forceX(w / 2).strength(0.04))
-      .force("y", d3.forceY(h / 2).strength(0.04))
-      .force("center", d3.forceCenter(w / 2, h / 2));
-  }
-}
-
-let raf = null;
-function startSim(reheat) {
-  if (raf) cancelAnimationFrame(raf);
-  if (reheat && S.sim) S.sim.alpha = 1;
-  const loop = () => {
-    const more = S.sim ? S.sim.tick() : false;
-    draw();
-    raf = more ? requestAnimationFrame(loop) : null;
-  };
-  raf = requestAnimationFrame(loop);
-}
-
-// ── d3 idiom from the getting-started guide: bind selections once, then
-// re-run data joins on each tick instead of clearing and rebuilding the DOM.
-const linkSel = d3.select(viewport).append("g");
-const labelSel = d3.select(viewport).append("g");
-const nodeSel = d3.select(viewport).append("g");
-
-function applyView() {
-  viewport.setAttribute("transform",
-    `translate(${S.view.x},${S.view.y}) scale(${S.view.k})`);
-}
-
-let nodeDrag = false;
-let suppressClick = false;
-let dragStart = null, dragTravel = 0;
-
-const zoom = d3.zoom()
-  .scaleExtent([0.1, 3])
-  .filter((event) => !nodeDrag && !event.button)
-  .on("start", () => svg.classList.add("dragging"))
-  .on("zoom", (event) => {
-    S.view = { x: event.transform.x, y: event.transform.y, k: event.transform.k };
-    applyView();
-    draw();
-  })
-  .on("end", () => svg.classList.remove("dragging"));
-d3.select(svg).call(zoom);
-
-function setView(x, y, k) {
-  S.view = { x, y, k };
-  d3.select(svg).call(zoom.transform, d3.zoomIdentity.translate(x, y).scale(k));
-}
-
-const dragBehavior = d3.drag()
-  .on("start", (event, d) => {
-    nodeDrag = true;
-    suppressClick = false;
-    dragStart = { x: event.x, y: event.y };
-    dragTravel = 0;
-    d.fx = d.x; d.fy = d.y;
-    if (!event.active && S.sim) S.sim.alpha = Math.max(S.sim.alpha, 0.7);
-    svg.classList.add("dragging");
-    hideTip();
-  })
-  .on("drag", (event, d) => {
-    // d3.pointer reports graph-space coordinates here (nodes sit under the
-    // zoomed viewport), so pin the node straight onto the force's seat.
-    d.fx = event.x; d.fy = event.y;
-    dragTravel = Math.max(dragTravel,
-      Math.hypot(event.x - dragStart.x, event.y - dragStart.y));
-    if (S.sim) S.sim.alpha = Math.max(S.sim.alpha, 0.35);
-    startSim(false);
-  })
-  .on("end", (event, d) => {
-    d.fx = null; d.fy = null;
-    nodeDrag = false;
-    svg.classList.remove("dragging");
-    suppressClick = dragTravel > 4;
-    if (suppressClick) setTimeout(() => { suppressClick = false; }, 0);
-  });
-
-function draw() {
-  const hasFocus = S.seeds.size > 0 || S.cited.size > 0;
-
-  linkSel.selectAll("line")
-    .data(S.links, (l) => `${l.source.id}|${l.target.id}|${encodeURIComponent(l.relation)}`)
-    .join("line")
-    .attr("class", (l) => {
-      const isCited = S.cited.has(l.source.id) && S.cited.has(l.target.id);
-      const inSeed = S.seeds.has(l.source.id) || S.seeds.has(l.target.id);
-      return isCited ? "link cited" : (hasFocus && !inSeed ? "link dim" : "link");
-    })
-    .attr("x1", (l) => l.source.x).attr("y1", (l) => l.source.y)
-    .attr("x2", (l) => l.target.x).attr("y2", (l) => l.target.y)
-    .each(function (l) {
-      if (!this.firstElementChild) {
-        d3.select(this).append("title")
-          .text(`${l.source.name} —${l.relation.replace(/_/g, " ")}→ ${l.target.name}` +
-            (l.description ? `\n${l.description}` : ""));
-      }
-    });
-
-  labelSel.selectAll("text.lbl")
-    .data(S.links.filter((l) => l.source && l.target &&
-      (S.view.k > 0.62 || (S.cited.has(l.source.id) && S.cited.has(l.target.id)))),
-      (l) => `${l.source.id}|${l.target.id}|${encodeURIComponent(l.relation)}`)
-    .join("text")
-    .attr("class", "lbl")
-    .attr("text-anchor", "middle")
-    .attr("x", (l) => (l.source.x + l.target.x) / 2)
-    .attr("y", (l) => (l.source.y + l.target.y) / 2 - 4)
-    .text((l) => l.relation.replace(/_/g, " "));
-
-  const nodeGroups = nodeSel.selectAll("g.node")
-    .data(S.nodes, (d) => d.id)
-    .join(
-      (enter) => {
-        const g = enter.append("g").attr("class", "node");
-        g.append("circle");
-        g.append("title");
-        g.append("text").attr("y", (d) => (d.r || 9) + 12).attr("text-anchor", "middle");
-        g.call(dragBehavior);
-        return g;
-      },
-      (update) => update,
-      (exit) => exit.remove())
-    .attr("class", (d) => {
-      const isCited = S.cited.has(d.id), isSeed = S.seeds.has(d.id);
-      return "node" + (isSeed ? " seed" : "") + (isCited ? " cited" : "") +
-             (hasFocus && !isSeed && !isCited ? " dim" : "");
-    })
-    .attr("transform", (d) => `translate(${d.x},${d.y})`);
-
-  nodeGroups.select("circle")
-    .attr("r", (d) => d.r || 9)
-    .attr("fill", (d) => typeColor(d.type));
-  nodeGroups.select("text")
-    .text((d) => d.name.length > 26 ? d.name.slice(0, 25) + "…" : d.name)
-    .style("display", (d) =>
-      S.showLabels && (S.view.k > 0.45 || S.seeds.has(d.id) || S.cited.has(d.id))
-        ? null : "none");
-  nodeGroups.select("title")
-    .text((d) => `${d.name} (${d.type}${d.description ? " — " + d.description : ""})`);
-}
-
-function fit() {
-  const r = svg.getBoundingClientRect();
-  if (!S.nodes.length) {
-    setView(r.width / 2, r.height / 2, 1);
-    draw();
-    return;
-  }
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const d of S.nodes) {
-    minX = Math.min(minX, d.x - 30); maxX = Math.max(maxX, d.x + 30);
-    minY = Math.min(minY, d.y - 30); maxY = Math.max(maxY, d.y + 30);
-  }
-  const k = Math.min(2, Math.max(0.15,
-    Math.min(r.width / (maxX - minX), r.height / (maxY - minY)) * 0.9));
-  setView(
-    r.width / 2 - ((minX + maxX) / 2) * k,
-    r.height / 2 - ((minY + maxY) / 2) * k,
-    k);
-  draw();
-}
-
-function zoomBy(factor) {
-  const r = svg.getBoundingClientRect();
-  const cx = r.width / 2, cy = r.height / 2;
-  const k = Math.max(0.1, Math.min(3, S.view.k * factor));
-  setView(cx - (cx - S.view.x) * (k / S.view.k), cy - (cy - S.view.y) * (k / S.view.k), k);
-  draw();
-}
-
-function loadGraph(payload, opts) {
-  opts = opts || {};
-  const prev = S.byId;
-  S.nodes = (payload.nodes || []).map((n) => {
-    const old = prev.get(n.id);
-    return { ...n, x: old ? old.x : 0, y: old ? old.y : 0,
-             vx: 0, vy: 0, r: 7 + Math.min(7, (n.name || "").length / 20) };
-  });
-  S.byId = new Map(S.nodes.map((n) => [n.id, n]));
-  S.links = (payload.edges || [])
-    .filter((e) => S.byId.has(e.source) && S.byId.has(e.target))
-    .map((e) => ({ ...e, source: S.byId.get(e.source), target: S.byId.get(e.target) }));
-  S.seeds = new Set((payload.seeds || []).filter((id) => S.byId.has(id)));
-  S.cited = new Set(opts.cited || []);
-  S.sim = new Sim(S.nodes, S.links, svg.clientWidth || 900, svg.clientHeight || 600);
-  S.sim.alpha = opts.fresh ? 1 : 0.6;
-  $("graphCount").textContent = `${S.nodes.length} nodes · ${S.links.length} links`;
-  startSim(true);
-  if (opts.fresh) setTimeout(fit, 700);
-}
-
-function showTip(evt, html) {
-  tip.innerHTML = html;
-  tip.style.display = "block";
-  const wrap = $("graphWrap").getBoundingClientRect();
-  let x = evt.clientX - wrap.left + 14, y = evt.clientY - wrap.top + 14;
-  if (x + tip.offsetWidth > wrap.width) x = evt.clientX - wrap.left - tip.offsetWidth - 14;
-  if (y + tip.offsetHeight > wrap.height) y = wrap.height - tip.offsetHeight - 8;
-  tip.style.left = Math.max(4, x) + "px";
-  tip.style.top = Math.max(4, y) + "px";
-}
-const hideTip = () => { tip.style.display = "none"; };
-
-function nodeAt(evt) {
-  const [px, py] = d3.pointer(evt, nodeSel.node());
-  let best = null, bd = Infinity;
-  for (const n of S.nodes) {
-    const d = Math.hypot(n.x - px, n.y - py);
-    if (d < (n.r || 9) + 4 && d < bd) { bd = d; best = n; }
-  }
-  return best;
-}
-
-svg.addEventListener("pointermove", (e) => {
-  const best = nodeAt(e);
-  if (best) {
-    const rel = S.links.filter((l) => l.source === best || l.target === best)
-      .slice(0, 6)
-      .map((l) => {
-        const other = l.source === best ? l.target : l.source;
-        return `<div class="r">—${esc(l.relation)}→ ${esc(other.name)}</div>`;
-      }).join("");
-    showTip(e,
-      `<div class="t">${esc(best.name)}</div>` +
-      `<div class="ty">${esc(best.type)}</div>` +
-      (best.description ? `<div class="d">${esc(best.description)}</div>` : "") + rel);
-  } else hideTip();
-});
-
-svg.addEventListener("pointerleave", hideTip);
-
-svg.addEventListener("click", (e) => {
-  if (suppressClick) return;
-  const best = nodeAt(e);
-  if (best) focusEntity(best.id);
-});
-
-const BACKEND_LABEL = { nvidia: "NVIDIA NIM", ollama: "local Ollama" };
-
-// The panel is the only place a key can be typed, and it appears only when
-// there is a decision to make: nothing to phrase answers with, or a key that
-// was refused. A reader with a working key never sees it.
-function applyRagState(s) {
-  S.ragModel = s.rag_model || "";
-  S.ragBackend = s.rag_backend || "";
-  const where = BACKEND_LABEL[S.ragBackend];
-  const chip = where ? `${S.ragModel} · ${where}` : "no model available";
-  $("modelChip").textContent = chip;
-  $("modelChip").title = s.rag_reason || "";
-  $("modelChip").className = "chip" + (where ? "" : " bad");
-  $("modelName").textContent = where ? `(${S.ragModel}, ${where})` : "(disabled)";
-
-  const blocked = s.rag_backend === "none" || s.rag_stored_key_rejected;
-  $("askBtn").disabled = blocked;
-  $("askBox").placeholder = blocked
-    ? "Answering is off until a model is available — see the note below."
-    : "e.g. What was Apple's total net sales in 2025 and how much came from the Americas segment?";
-  $("keyPanel").hidden = !blocked;
-  if (!blocked) return;
-
-  const bits = [s.rag_reason];
-  if (s.rag_stored_key_rejected) {
-    bits.push("Paste a different key below, or start the local model.");
-  } else {
-    bits.push(`Get a key at ${"https://build.nvidia.com"} and paste it below.`);
-  }
-  if (!s.rag_ollama_reachable) {
-    bits.push(`Or run \`ollama serve\` then \`ollama pull ${"llama3.2"}\` and press “use local model”.`);
-  } else {
-    const pulled = (s.rag_ollama_models || []).join(", ");
-    bits.push(pulled
-      ? `The local server is up with ${pulled}.`
-      : "The local server is up but has no models pulled yet.");
-  }
-  $("keyNote").textContent = bits.join(" ");
-  $("useLocal").hidden = !s.rag_ollama_reachable;
-  $("keyForget").hidden = s.rag_key_source !== "browser";
-  $("keyPrivacy").textContent =
-    "Held in memory for this server process only — never written to disk, gone on restart.";
-  $("keyInput").value = "";
-}
-
-async function postRag(body) {
-  try {
-    applyRagState(await api("/api/rag", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }));
-  } catch (e) {
-    $("keyNote").textContent = e.message;
-  }
-}
-
-$("keySave").onclick = () => {
-  const key = $("keyInput").value.trim();
-  if (!key) { $("keyNote").textContent = "Paste a key first."; return; }
-  postRag({ key, backend: "nvidia" });
-};
-
-$("keyForget").onclick = () => postRag({ key: "", backend: "auto" });
-$("useLocal").onclick = () => postRag({ backend: "ollama" });
-$("keyInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("keySave").click(); });
-
-async function loadStats() {
-  try {
-    const s = await api("/api/stats");
-    $("stats").textContent = `${s.nodes} entities · ${s.edges} relationships`;
-    applyRagState(s);
-    if (s.schema) {
-      const b = document.createElement("span");
-      b.className = "chip";
-      b.textContent = s.schema;
-      $("stats").after(b);
-    }
-
-    const legend = $("legend");
-    legend.textContent = "";
-    const sel = $("typeFilter");
-    sel.textContent = "";
-    sel.appendChild(new Option("all types", ""));
-    for (const [type, n] of (s.entity_types || [])) {
-      const b = document.createElement("button");
-      b.className = "chip";
-      b.style.borderColor = typeColor(type);
-      b.style.color = typeColor(type);
-      b.textContent = `${type} ${n}`;
-      b.title = `Filter the entity list by ${type}`;
-      b.onclick = () => {
-        const term = type.toLowerCase();
-        const input = $("entitySearch");
-        input.value = input.value === term ? "" : term;
-        input.dispatchEvent(new Event("input"));
-        sel.value = "";
-      };
-      legend.appendChild(b);
-      sel.appendChild(new Option(`${type} (${n})`, type.toLowerCase()));
-    }
-  } catch (e) { $("stats").textContent = "error: " + e.message; }
-}
-
-function activeTerm() {
-  return ($("entitySearch").value || $("typeFilter").value || "").toLowerCase();
-}
-
-async function loadEntities(q) {
-  try {
-    const d = await api(`/api/entities?limit=500${q ? "&q=" + encodeURIComponent(q) : ""}`);
-    S.all = d.entities || [];
-    renderEntities();
-  } catch (e) { toast(`entity list failed: ${e.message}`, "bad"); }
-}
-
-function renderEntities() {
-  const box = $("entityList");
-  const term = activeTerm();
-  const rows = S.all.filter((e) =>
-    !term || (e.name || "").toLowerCase().includes(term) ||
-    (e.entity_type || "").toLowerCase().includes(term) ||
-    (e.description || "").toLowerCase().includes(term));
-
-  S.kbIndex = -1;
-  $("entityCount").textContent = rows.length === S.all.length
-    ? `${rows.length}` : `${rows.length}/${S.all.length}`;
-  box.textContent = "";
-  if (!rows.length) {
-    box.innerHTML = '<div class="empty" style="padding:10px">no matching entities</div>';
-    return;
-  }
-  for (const e of rows) {
-    const d = document.createElement("div");
-    d.className = "entity" + (S.selected === e.id ? " sel" : "");
-    d.title = e.description || e.name;
-    d.innerHTML = `<span class="nm"></span><span class="ty"></span>`;
-    d.querySelector(".nm").textContent = e.name;
-    d.querySelector(".ty").textContent = e.entity_type || "";
-    d.onclick = () => focusEntity(e.id);
-    box.appendChild(d);
-  }
-}
-
-function focusOn(id) {
-  const n = S.byId.get(id);
-  if (!n) { toast("that entity is not in the current view", "bad"); return; }
-  S.cited = new Set([id]);
-  const r = svg.getBoundingClientRect();
-  setView(r.width / 2 - n.x * S.view.k, r.height / 2 - n.y * S.view.k, S.view.k);
-  draw();
-}
-
-async function focusEntity(id) {
-  S.selected = id;
-  renderEntities();
-  const hops = $("hops").value;
-  try {
-    const g = await api(`/api/graph?seed=${encodeURIComponent(id)}&hops=${hops}`);
-    loadGraph(g, { fresh: true });
-  } catch (e) {
-    toast(`graph query failed: ${e.message}`, "bad");
-  }
-}
-
-async function showAll() {
-  S.selected = null;
-  renderEntities();
-  try {
-    const g = await api("/api/graph?limit=" + ($("graphLimit").value || 300));
-    loadGraph(g, { fresh: true });
-  } catch (e) {
-    toast(`graph query failed: ${e.message}`, "bad");
-  }
-}
-
-function startTimer() {
-  const chip = $("waitTimer");
-  const t0 = Date.now();
-  chip.hidden = false;
-  clearInterval(S.timer);
-  S.timer = setInterval(() => {
-    const s = Math.round((Date.now() - t0) / 1000);
-    chip.textContent = s > 20
-      ? `local model thinking… ${s}s (this can take minutes on CPU)`
-      : `retrieving… ${s}s`;
-  }, 1000);
-}
-
-function stopTimer() {
-  clearInterval(S.timer);
-  $("waitTimer").hidden = true;
-}
-
-async function askQuestion() {
-  const q = $("askBox").value.trim();
-  if (!q) { toast("type a question first", "bad"); return; }
-  if (S.busy) { toast("a question is already running", "bad"); return; }
-  S.busy = true;
-  $("askBtn").disabled = true;
-  $("askBtn").textContent = "asking…";
-  showTab("answer");
-  $("tabAnswer").innerHTML =
-    `<div class="spinner"><span>⚡</span> Retrieving graph context, then ` +
-    `generating an answer with ${esc(S.ragModel || "the model")}…</div>`;
-  // Cleared up front as well as on the error path, so a question that never
-  // returns cannot leave the last answer's grading on screen under a spinner.
-  clearProvenance("Grading the answer as it arrives…");
-  startTimer();
-  try {
-    // Collect temporal filters
-    const yearFilter = $("yearFilter").value;
-    const quarterFilter = $("quarterFilter").value;
-    const formFilter = $("formFilter").value;
-    
-    const res = await api("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ 
-        question: q,
-        fiscal_year: yearFilter ? parseInt(yearFilter, 10) : null,
-        fiscal_quarter: quarterFilter || null,
-        form_type: formFilter || null,
-      }),
-    });
-    renderAnswer(res);
-    if (res.rag) applyRagState(res.rag);
-    if (res.rag_backend) {
-      S.ragBackend = res.rag_backend;
-      const where = BACKEND_LABEL[res.rag_backend];
-      $("modelChip").className = "chip" + (where ? "" : " bad");
-    }
-    if (res.needs_input) {
-      $("keyInput").focus();
-      toast("no model is available to phrase the answer", "bad");
-    }
-    if (res.graph) {
-      const citedIds = (res.used_tags || []).map((t) => res.tag_map[t]).filter(Boolean);
-      loadGraph(res.graph, { cited: citedIds });
-    }
-  } catch (e) {
-    $("tabAnswer").innerHTML = `<div class="note">Query failed: ${esc(e.message)}</div>`;
-    // The failed question's verdicts are not on screen, so the previous
-    // question's must not stay there: a panel full of sentences under a
-    // heading about a different question is worse than an empty one.
-    clearProvenance("No answer to grade — the last question failed.");
-    $("verdictAnnounce").textContent = "Query failed";
-    toast(`query failed: ${e.message}`, "bad");
-  } finally {
-    stopTimer();
-    S.busy = false;
-    // Not unconditionally false: a server with nothing to phrase answers must
-    // not look ready, or the button invites a question that cannot be answered.
-    $("askBtn").disabled = S.ragBackend === "none";
-    $("askBtn").textContent = "ask";
-  }
-}
-
-// Minimal markdown for model output: **bold**, `code`, and - / 1. lists.
-// Input is escaped first, so nothing here can inject markup.
-function mdLite(text) {
-  const safe = esc(text || "");
-  const inline = (s) => s
-    .replace(/\[(E\d+)\]/g, '<button class="inline-cite" data-tag="$1">$1</button>')
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>");
-  const out = [];
-  let list = null;
-  for (const raw of safe.split(/\r?\n/)) {
-    const line = raw.trimEnd();
-    const bullet = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
-    if (bullet) {
-      const kind = /^\d/.test(bullet[0].trim()) ? "ol" : "ul";
-      if (!list || list.kind !== kind) {
-        if (list) out.push(`</${list.kind}>`);
-        out.push(`<${kind}>`);
-        list = { kind };
-      }
-      out.push(`<li>${inline(bullet[1])}</li>`);
-      continue;
-    }
-    if (list) { out.push(`</${list.kind}>`); list = null; }
-    if (!line.trim()) { out.push(""); continue; }
-    if (/^#{1,6}\s+/.test(line)) {
-      out.push(`<h4>${inline(line.replace(/^#{1,6}\s+/, ""))}</h4>`);
-      continue;
-    }
-    out.push(`<p>${inline(line)}</p>`);
-  }
-  if (list) out.push(`</${list.kind}>`);
-  return out.join("\n");
-}
-
-function renderAnswer(res) {
-  S.lastAnswer = res.text || "";
-  const tagMap = res.tag_map || {};
-  const nodesById = new Map(((res.graph || {}).nodes || []).map((n) => [n.id, n]));
-
-  // ── Answer tab ──
-  const answer = $("tabAnswer");
-  answer.textContent = "";
-
-  const meta = document.createElement("div");
-  meta.className = "meta";
-  const addChip = (cls, text, title, onClick) => {
-    const c = document.createElement("span");
-    c.className = "chip " + cls;
-    c.textContent = text;
-    if (title) c.title = title;
-    if (onClick) c.onclick = onClick;
-    meta.appendChild(c);
-    return c;
-  };
-  addChip("ok", "asked: " + (res.question || "").slice(0, 60), "the question that produced this answer");
-  if (res.context_entities) {
-    addChip("", `${res.context_entities} entities / ${res.context_edges} rels`,
-      "size of the retrieved subgraph handed to the model");
-  }
-  // The verdict is the grader's, not "did the model cite something". Those are
-  // different questions and only one of them means anything: a model that
-  // fabricates a figure and cites a real tag satisfies the second and fails
-  // the first, so the old chip rendered that green. `res.grounded` stays in the
-  // payload because removing a field is a breaking change, and is no longer
-  // what this reads.
-  // A direct reply (route GENERAL) to a greeting or a catalogue question makes
-  // no claim and carries no verdict; it gets no chip rather than "refused".
-  const direct = res.route === "GENERAL";
-  const verdict = res.verdict || (direct ? "" : "REFUSED");
-  const verdictChip = {
-    SUPPORTED: ["ok", "supported", "every sentence rests on a fact in the cited evidence"],
-    QUALIFIED: direct
-      ? ["warn", "general knowledge", "answered directly, without searching the filings"]
-      : ["warn", "qualified", "nothing failed, but part of it is hedged or reaches past the filings"],
-    REFUSED: ["bad", "refused", "at least one sentence is not supported by the cited evidence"],
-  }[verdict] || ["bad", verdict, "the grader returned a verdict this page does not know"];
-  if (verdict) addChip(verdictChip[0], verdictChip[1], verdictChip[2]);
-  if (res.elapsed_sec) addChip("", `${res.elapsed_sec}s`, "retrieval + generation time");
-  answer.appendChild(meta);
-
-  // What the reader must not miss, above the answer it applies to. Not
-  // collapsible: violations() is already capped at three plain-English lines
-  // and is written for exactly this audience.
-  const violations = res.violations || [];
-  if (violations.length) {
-    const box = document.createElement("div");
-    box.className = "violations";
-    box.innerHTML = esc("<h4>the grader refused part of this answer</h4>") +
-      '<ul>' + violations.map((v) => "<li>" + esc(v) + "</li>").join("") + "</ul>";
-    answer.appendChild(box);
-  }
-
-  const body = document.createElement("div");
-  body.id = "answer";
-  body.innerHTML = mdLite(res.text);
-  body.addEventListener("click", (e) => {
-    const btn = e.target.closest(".inline-cite");
-    if (!btn) return;
-    const id = tagMap[btn.dataset.tag];
-    if (id) focusOn(id);
-  });
-  answer.appendChild(body);
-
-  if (res.reasoning) {
-    const box = document.createElement("details");
-    box.className = "reasoning-box";
-    box.innerHTML = `<summary>Model reasoning (${esc(S.ragModel || "model")})</summary>` +
-      `<div style="margin-top:6px">${esc(res.reasoning)}</div>`;
-    answer.appendChild(box);
-  }
-
-  // ── Sources tab ──
-  const sources = $("tabSources");
-  sources.textContent = "";
-  const tags = res.used_tags || [];
-  if (!tags.length) {
-    sources.innerHTML = '<div class="empty">The model cited no entities in this answer.</div>';
-  } else {
-    const list = document.createElement("div");
-    list.className = "srcs";
-    for (const t of tags) {
-      const id = tagMap[t];
-      const n = nodesById.get(id);
-      const row = document.createElement("div");
-      row.className = "src";
-      row.title = n ? n.description || n.name : "";
-      row.innerHTML = `<span class="tag"></span><span class="nm"></span>` +
-        `<span class="val"></span><span class="ty"></span>`;
-      row.querySelector(".tag").textContent = t;
-      row.querySelector(".nm").textContent = n ? n.name : "(not in this view)";
-      const rel = n && n.description || "";
-      row.querySelector(".val").textContent = /value=/.test(rel)
-        ? (rel.match(/value=[^ ]+/) || [""])[0].slice(6) : "";
-      row.querySelector(".ty").textContent = n ? (n.type || "") : "";
-      row.onclick = () => { if (id) focusOn(id); };
-      list.appendChild(row);
-    }
-    sources.appendChild(list);
-  }
-
-  // ── Trace tab ──
-  const trace = $("tabTrace");
-  trace.textContent = "";
-  trace.innerHTML = res.flow
-    ? `<div class="note" style="white-space:pre-wrap;font-family:inherit">${esc(res.flow)}</div>`
-    : '<div class="empty">No retrieval trace for this answer.</div>';
-
-  renderProvenance(res, tagMap);
-  announceVerdict(res);
-}
-
-const VERDICT_WORDS = {
-  SUPPORTED: "supported",
-  QUALIFIED: "qualified",
-  REFUSED: "refused",
-};
-
-function announceVerdict(res) {
-  // An answer can take 30 seconds to arrive and then be a fabrication. Without
-  // this nothing is announced, so a screen-reader user is told the request
-  // finished and not what it concluded -- the worst case in the product.
-  const box = $("verdictAnnounce");
-  if (!box) return;
-  const verdict = res.verdict || "REFUSED";
-  const word = VERDICT_WORDS[verdict] || verdict.toLowerCase();
-  const parts = [`Answer ${word}`];
-  const mix = res.provenance_mix || {};
-  const counts = Object.keys(mix).map((k) => `${k} ${mix[k]}`).join(", ");
-  if (counts) parts.push(counts);
-  const notes = res.violations || [];
-  if (notes.length) parts.push(...notes);
-  box.textContent = parts.join(". ");
-}
-
-function clearProvenance(message) {
-  // renderAnswer only runs on success, so a second question that errors would
-  // otherwise leave the first question's verdicts on screen, attributed to
-  // nothing. Cleared on every path out of askQuestion.
-  const panel = $("tabProvenance");
-  if (!panel) return;
-  panel.textContent = "";
-  const empty = document.createElement("div");
-  empty.className = "empty";
-  empty.textContent = message || "Every sentence in the answer, with the rule that judged it.";
-  panel.appendChild(empty);
-}
-
-function renderProvenance(res, tagMap) {
-  // Everything here is model prose except the tag, the counts and the flags,
-  // so it all goes through esc() or textContent. The answer body is already
-  // escaped; a panel that concatenated a model's sentence into markup would be
-  // the same hole in a smaller place.
-  const panel = $("tabProvenance");
-  if (!panel) return;
-  panel.textContent = "";
-  const verdicts = res.provenance || [];
-  if (!verdicts.length) {
-    panel.innerHTML = '<div class="empty">' +
-      esc(res.verdict
-        ? "The grader judged no sentences in this answer."
-        : "Every sentence in the answer, with the rule that judged it.") +
-      "</div>";
-    return;
-  }
-
-  // When every sentence failed, ask_rag replaces the answer text with a
-  // rendered refusal. These verdicts still describe what the model originally
-  // wrote, so without this the panel shows sentences the answer above does not
-  // contain and a reader concludes nothing was checked.
-  if (res.gap) {
-    const note = document.createElement("div");
-    note.className = "prov-note";
-    note.textContent =
-      "The answer above was replaced: every sentence failed, so the corpus " +
-      "cannot support it. These are the rules applied to what the model wrote " +
-      "before the replacement.";
-    panel.appendChild(note);
-  }
-
-  const head = document.createElement("div");
-  head.className = "prov-head";
-  const mix = res.provenance_mix || {};
-  for (const tag of Object.keys(mix).sort()) {
-    const c = document.createElement("span");
-    c.className = "chip";
-    c.textContent = `${tag} ${mix[tag]}`;
-    c.title = "sentences graded " + tag;
-    head.appendChild(c);
-  }
-  const invented = res.invented_tags || [];
-  if (invented.length) {
-    const c = document.createElement("span");
-    c.className = "chip bad";
-    c.textContent = `invented tags: ${invented.join(", ")}`;
-    c.title = "cited tags the retriever never issued";
-    head.appendChild(c);
-  }
-  // The answer-level list, which is not the same as the per-sentence flags: a
-  // figure can fail on one sentence and be absent from the aggregate dedupe.
-  // Both are shown because violations() quotes the aggregate in prose and this
-  // is the same set in a form you can point at.
-  const loose = res.ungrounded_figures || [];
-  if (loose.length) {
-    const c = document.createElement("span");
-    c.className = "chip bad";
-    c.textContent = `figures not in any cited source: ${loose.join(", ")}`;
-    c.title = "no cited source contains these numbers";
-    head.appendChild(c);
-  }
-  const wrongFiler = res.misattributed || [];
-  if (wrongFiler.length) {
-    const c = document.createElement("span");
-    c.className = "chip bad";
-    c.textContent = `attributed to: ${wrongFiler.join(", ")}`;
-    c.title = "issuers no cited source was filed by";
-    head.appendChild(c);
-  }
-  panel.appendChild(head);
-
-  const list = document.createElement("div");
-  list.className = "prov";
-  for (const v of verdicts) {
-    const tag = v.provenance || "";
-    const row = document.createElement("div");
-    row.className = "prov-row" +
-      (tag === "GAP" ? " is-bad" : (tag === "INFERRED" || tag === "EXTERNAL" ? " is-warn" : ""));
-
-    const badge = document.createElement("span");
-    badge.className = "ptag t-" + tag;
-    badge.textContent = tag;
-    badge.title = "the rule that judged this sentence";
-    row.appendChild(badge);
-
-    const bodyWrap = document.createElement("div");
-    bodyWrap.className = "pbody";
-
-    const text = document.createElement("div");
-    text.className = "ptext";
-    text.textContent = v.text || "";
-    // Long sentences are clamped and clickable, because one 400-word sentence
-    // otherwise turns the panel into a wall and hides every row after it.
-    if ((v.text || "").length > 240) {
-      text.className = "ptext clipped";
-      text.title = "click to expand";
-      text.onclick = () => text.classList.toggle("clipped");
-    }
-    bodyWrap.appendChild(text);
-
-    const flags = [];
-    for (const c of v.unknown_cites || []) flags.push("cited a tag never issued: " + c);
-    for (const f of v.ungrounded || []) flags.push("figure not in any cited source: " + f);
-    for (const m of v.misattributed || []) flags.push("attributed to " + m + ", which no cited source was filed by");
-    if (flags.length) {
-      const box = document.createElement("div");
-      box.className = "pflags";
-      for (const f of flags) {
-        const chip = document.createElement("span");
-        chip.className = "pflag";
-        chip.textContent = f;
-        box.appendChild(chip);
-      }
-      bodyWrap.appendChild(box);
-    }
-
-    if (v.reason) {
-      const why = document.createElement("div");
-      why.className = "preason";
-      why.textContent = v.reason;
-      bodyWrap.appendChild(why);
-    }
-
-    // The same affordance the answer body has: a citation focuses its node.
-    for (const c of v.cites || []) {
-      const btn = document.createElement("span");
-      btn.className = "chip cite";
-      btn.textContent = "[" + c + "]";
-      btn.onclick = () => { const id = tagMap[c]; if (id) focusOn(id); };
-      const holder = bodyWrap.querySelector(".pflags") || (function () {
-        const b = document.createElement("div");
-        b.className = "pflags";
-        bodyWrap.appendChild(b);
-        return b;
-      })();
-      holder.appendChild(btn);
-    }
-
-    row.appendChild(bodyWrap);
-    list.appendChild(row);
-  }
-  panel.appendChild(list);
-}
-
-function showTab(name) {
-  // The panel list is derived from the buttons rather than repeated here. It
-  // used to be a literal ["answer", "sources", "trace"], and a tab added to the
-  // markup without being added there silently never opened -- which is exactly
-  // what happened to the provenance tab before it had a test.
-  const tabs = Array.from(document.querySelectorAll(".tab[data-tab]"));
-  for (const t of tabs) {
-    const on = t.dataset.tab === name;
-    t.classList.toggle("active", on);
-    t.setAttribute("aria-selected", on ? "true" : "false");
-  }
-  for (const t of tabs) {
-    const panel = $("tab" + t.dataset.tab.charAt(0).toUpperCase() + t.dataset.tab.slice(1));
-    if (panel) panel.hidden = t.dataset.tab !== name;
-  }
-  $("answerWrap").scrollTop = 0;
-}
-
-function moveTabFocus(current, delta) {
-  // Arrow-key navigation, which is what role="tab" promises and what the plain
-  // buttons did not do.
-  const tabs = Array.from(document.querySelectorAll(".tab[data-tab]"));
-  if (!tabs.length) return;
-  const at = tabs.indexOf(current);
-  const next = tabs[(at + delta + tabs.length) % tabs.length];
-  next.focus();
-  showTab(next.dataset.tab);
-}
-
-function toast(msg, kind) {
-  const box = $("toasts");
-  const t = document.createElement("div");
-  t.className = "toast " + (kind || "");
-  t.textContent = msg;
-  box.appendChild(t);
-  setTimeout(() => t.remove(), kind === "bad" ? 8000 : 4000);
-}
-
-// ── controls ────────────────────────────────────────────────────────────
-
-function debounce(fn, ms) {
-  let t;
-  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
-}
-
-$("entitySearch").addEventListener("input", (e) => {
-  const term = e.target.value;
-  if (term === "") { loadEntities(""); return; }
-  debounce(loadEntities, 180)(term);
-});
-$("typeFilter").addEventListener("change", () => {
-  $("entitySearch").value = "";
-  loadEntities("");
-});
-$("clearSearch").onclick = () => {
-  $("entitySearch").value = "";
-  $("typeFilter").value = "";
-  loadEntities("");
-};
-
-// ↑/↓ walk the list, Enter focuses, "/" jumps to the search box.
-$("entityList").addEventListener("keydown", (e) => {
-  const rows = [...$("entityList").querySelectorAll(".entity")];
-  if (!rows.length) return;
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    e.preventDefault();
-    S.kbIndex = Math.max(0, Math.min(rows.length - 1, S.kbIndex + (e.key === "ArrowDown" ? 1 : -1)));
-    rows.forEach((r, i) => r.classList.toggle("kb", i === S.kbIndex));
-    rows[S.kbIndex].scrollIntoView({ block: "nearest" });
-  } else if (e.key === "Enter" && S.kbIndex >= 0) {
-    e.preventDefault();
-    rows[S.kbIndex].click();
-  }
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") closeReports();
-  if (e.key === "/" && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
-    e.preventDefault(); $("entitySearch").focus(); $("entitySearch").select();
-  }
-});
-
-$("showAll").onclick = showAll;
-$("clearSeed").onclick = () => { S.cited = new Set(); draw(); };
-$("graphLimit").onchange = showAll;
-$("hops").onchange = () => { if (S.selected) focusEntity(S.selected); else showAll(); };
-$("fit").onclick = fit;
-$("fitGraph").onclick = fit;
-$("relayout").onclick = () => {
-  if (S.sim) { S.sim.alpha = 1; startSim(true); }
-  setTimeout(fit, 700);
-};
-$("zoomIn").onclick = () => zoomBy(1.25);
-$("zoomOut").onclick = () => zoomBy(1 / 1.25);
-$("labelsBtn").onclick = () => {
-  S.showLabels = !S.showLabels;
-  $("labelsBtn").classList.toggle("on", S.showLabels);
-  draw();
-};
-$("legendBtn").onclick = () => {
-  const hidden = $("legend").classList.toggle("hidden");
-  $("legendBtn").classList.toggle("on", !hidden);
-};
-$("askBtn").onclick = askQuestion;
-$("examplesBtn").onclick = () => {
-  const box = $("examples");
-  box.hidden = !box.hidden;
-  $("examplesBtn").classList.toggle("on", !box.hidden);
-};
-$("askBox").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); askQuestion(); }
-});
-$("copyAnswer").onclick = async () => {
-  if (!S.lastAnswer) { toast("nothing to copy yet", "bad"); return; }
-  try {
-    await navigator.clipboard.writeText(S.lastAnswer);
-    toast("answer copied to the clipboard", "ok");
-  } catch (e) { toast("clipboard blocked by the browser", "bad"); }
-};
-for (const t of document.querySelectorAll(".tab")) {
-  t.onclick = () => showTab(t.dataset.tab);
-  t.onkeydown = (e) => {
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-      e.preventDefault();
-      moveTabFocus(t, 1);
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-      e.preventDefault();
-      moveTabFocus(t, -1);
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      const first = document.querySelector(".tab[data-tab]");
-      if (first) { first.focus(); showTab(first.dataset.tab); }
-    } else if (e.key === "End") {
-      e.preventDefault();
-      const all = document.querySelectorAll(".tab[data-tab]");
-      const last = all[all.length - 1];
-      if (last) { last.focus(); showTab(last.dataset.tab); }
-    }
-  };
-}
-
-let resizeTimer = null;
-window.addEventListener("resize", () => {
-  if (S.sim) {
-    S.sim.resize(svg.clientWidth || S.sim.w, svg.clientHeight || S.sim.h);
-  }
-  draw();
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(fit, 200);
-});
-
-// ── draggable column splitters, widths remembered across reloads ─────────
-(function setupSplitters() {
-  const root = document.documentElement;
-  const LIMITS = { "--w-left": [220, 520], "--w-right": [320, 760] };
-  const stored = { "--w-left": "leftW", "--w-right": "rightW" };
-  for (const [prop, key] of Object.entries(stored)) {
-    const v = Number(localStorage.getItem(key));
-    if (v) root.style.setProperty(prop, v + "px");
-  }
-  // The pane each splitter controls, so a drag starts from the width actually
-  // on screen rather than from the CSS default.
-  const PANES = { "--w-left": () => $("splitL").previousElementSibling,
-                  "--w-right": () => $("splitR").nextElementSibling };
-  const attach = (el, prop) => {
-    if (!el) return;
-    let startX = 0, startW = 0;
-    el.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      el.setPointerCapture(e.pointerId);
-      el.classList.add("dragging");
-      startX = e.clientX;
-      const pane = PANES[prop]();
-      startW = pane ? pane.getBoundingClientRect().width
-                    : (parseFloat(getComputedStyle(root).getPropertyValue(prop)) || 320);
-    });
-    el.addEventListener("pointermove", (e) => {
-      if (!el.hasPointerCapture(e.pointerId)) return;
-      const [lo, hi] = LIMITS[prop];
-      // the right column grows as the pointer moves left, and vice versa
-      const delta = prop === "--w-left" ? e.clientX - startX : startX - e.clientX;
-      const w = Math.max(lo, Math.min(hi, startW + delta));
-      root.style.setProperty(prop, w + "px");
-      localStorage.setItem(stored[prop], String(Math.round(w)));
-      draw();
-    });
-    const end = (e) => {
-      el.classList.remove("dragging");
-      try { el.releasePointerCapture(e.pointerId); } catch (_) {}
-      fit();
-    };
-    el.addEventListener("pointerup", end);
-    el.addEventListener("pointercancel", end);
-  };
-  attach($("splitL"), "--w-left");
-  attach($("splitR"), "--w-right");
-})();
-
-const SAMPLE_QUESTIONS = [
-  "What was Apple's total net sales in fiscal year 2025 and how much came from the Americas segment?",
-  "What was Apple's Gross Profit, Operating Income, and R&D in FY2025?",
-  "What quarterly revenue and period did Apple report in the 10-Q?",
-  "What items and events were disclosed in Apple's Form 8-K?",
-  "How does Apple's revenue break down across product and geographic segments?",
-  "What are Apple's total assets and total liabilities in FY2025?",
-  "Which Apple fiscal years show the highest reported net sales?",
-  "What did Apple report for research and development expense in the 10-Q?",
-];
-
-function seedExamples() {
-  const box = $("examples");
-  box.textContent = "";
-  box.hidden = true;
-  $("examplesBtn").classList.remove("on");
-  for (const q of SAMPLE_QUESTIONS) {
-    const b = document.createElement("button");
-    b.textContent = q;
-    b.onclick = () => { $("askBox").value = q; askQuestion(); };
-    box.appendChild(b);
-  }
-}
-
-// ── Reports panel ─────────────────────────────────────────────────────────
-
-let _reportsMeta = [];
-let _activeReport = null;
-
-async function loadReportsList() {
-  try {
-    const d = await api('/api/reports');
-    _reportsMeta = d.reports || [];
-    const box = $('reportsList');
-    box.textContent = '';
-    for (const r of _reportsMeta) {
-      const b = document.createElement('button');
-      b.textContent = r.title;
-      b.dataset.id = r.id;
-      b.onclick = () => runReport(r.id);
-      box.appendChild(b);
-    }
-  } catch (e) {
-    $('reportsList').textContent = 'Error loading reports: ' + e.message;
-  }
-}
-
-async function runReport(id) {
-  _activeReport = id;
-  for (const b of $('reportsList').querySelectorAll('button')) {
-    b.classList.toggle('active', b.dataset.id === id);
-  }
-  const body = $('reportsBody');
-  body.innerHTML = '<div class="spinner"><span>⚡</span> Running report…</div>';
-  $('reportFilter').value = '';
-  try {
-    const d = await api('/api/reports/' + encodeURIComponent(id));
-    if (d.error) { body.innerHTML = `<div class="note">${esc(d.error)}</div>`; return; }
-    _lastReport = d;
-    renderReportRows();
-  } catch (e) {
-    body.innerHTML = `<div class="note">Report failed: ${esc(e.message)}</div>`;
-    toast(`report failed: ${e.message}`, "bad");
-  }
-}
-
-let _lastReport = null;
-
-const fmtCell = (col, v) => {
-  if (v === null || v === undefined) return '—';
-  if (col === 'value' && typeof v === 'number') {
-    return v.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  }
-  if (col === 'scale' && typeof v === 'number') {
-    return v === 6 ? 'millions' : v === 3 ? 'thousands' : v === 9 ? 'billions' : String(v);
-  }
-  return String(v);
-};
-
-function renderReportRows() {
-  const body = $('reportsBody');
-  const d = _lastReport;
-  if (!d) return;
-  const cols = d.columns || [];
-  const term = ($('reportFilter').value || '').toLowerCase();
-  const rows = (d.rows || []).filter((row) =>
-    !term || row.some((c) => String(c == null ? '' : c).toLowerCase().includes(term)));
-
-  let html = `<div id="reportTitle">${esc(d.title)}</div>`;
-  html += `<div id="reportDesc">${esc(d.description)}</div>`;
-  if (!d.rows || d.rows.length === 0) {
-    html += '<div class="empty">No rows returned — the graph has no matching data yet.</div>';
-  } else if (!rows.length) {
-    html += `<div class="empty">No row matches "${esc(term)}".</div>`;
-  } else {
-    html += '<table id="reportTable"><thead><tr>';
-    for (const col of cols) html += `<th>${esc(col)}</th>`;
-    html += '</tr></thead><tbody>';
-    for (const row of rows) {
-      html += '<tr>';
-      for (let i = 0; i < cols.length; i++) {
-        html += `<td>${esc(fmtCell(cols[i], row[i]))}</td>`;
-      }
-      html += '</tr>';
-    }
-    html += '</tbody></table>';
-    const hidden = (d.rows.length - rows.length);
-    html += `<div id="reportCount">${rows.length} of ${d.row_count} row` +
-      `${d.row_count !== 1 ? 's' : ''}${hidden > 0 ? ` (${hidden} filtered out)` : ''}</div>`;
-  }
-  body.innerHTML = html;
-}
-
-$('reportFilter').addEventListener('input', renderReportRows);
-
-$('csvBtn').onclick = () => {
-  const d = _lastReport;
-  if (!d || !d.rows) { toast('run a report first', "bad"); return; }
-  const cell = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
-  const text = [d.columns.map(cell).join(',')]
-    .concat(d.rows.map((r) => r.map(cell).join(',')))
-    .join('\r\n');
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${d.title || 'report'}.csv`.replace(/[^\w.-]+/g, '_');
-  a.click();
-  URL.revokeObjectURL(url);
-  toast('report downloaded as CSV', "ok");
-};
-
-function closeReports() {
-  document.getElementById('reportsOverlay').classList.remove('open');
-}
-
-$('reportsBtn').onclick = () => {
-  document.getElementById('reportsOverlay').classList.add('open');
-  if (_reportsMeta.length === 0) loadReportsList();
-};
-$('closeReports').onclick = closeReports;
-document.getElementById('reportsOverlay').addEventListener('click', (e) => {
-  if (e.target === document.getElementById('reportsOverlay')) closeReports();
-});
-
-(async function init() {
-  await loadStats();
-  await loadEntities('');
-  await showAll();
-  seedExamples();
-})();
-</script>
-</body>
-</html>
-"""
-
-
 # ── Health and readiness ─────────────────────────────────────────────────────
 # Two endpoints because they answer two different questions, and a load
 # balancer acts on them differently.
@@ -7110,10 +5383,9 @@ class _Handler(BaseHTTPRequestHandler):
             readiness = readiness_payload(self.kg, self.server_version)
             return self._health(readiness, 200 if readiness["ready"] else 503)
         if p in ("/", "/index.html"):
-            return self._send(200, _HTML.encode(), "text/html; charset=utf-8")
-        if p.startswith("/vendor/") and p[len("/vendor/"):] in VENDOR:
-            name = p[len("/vendor/"):]
-            return self._send(200, VENDOR[name], "application/javascript; charset=utf-8")
+            # This server is the JSON/SSE API only; the browser UI is ui.fingraph.
+            return self._send(200, b"FinGraph API. Use the UI: python -m ui.fingraph\n",
+                              "text/plain; charset=utf-8")
         if p == "/api/stats":
             return self._json(self.kg.stats())
         if p == "/api/entities":
@@ -7218,6 +5490,7 @@ class _Handler(BaseHTTPRequestHandler):
         fiscal_year: int | None = None,
         fiscal_quarter: str | None = None,
         form_type: str | None = None,
+        scope_ticker: str | None = None,
     ) -> None:
         """Admit one stream against the stream ceiling, then run it.
 
@@ -7266,6 +5539,7 @@ class _Handler(BaseHTTPRequestHandler):
                 fiscal_quarter=fiscal_quarter,
                 form_type=form_type,
                 request_id=request_id,
+                scope_ticker=scope_ticker,
             )
         except _SseDeadlineExceeded as exc:
             # The stream was already open, so this is still an SSE frame: the
@@ -7307,6 +5581,7 @@ class _Handler(BaseHTTPRequestHandler):
         fiscal_quarter: str | None = None,
         form_type: str | None = None,
         request_id: str | None = None,
+        scope_ticker: str | None = None,
     ) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -7329,7 +5604,8 @@ class _Handler(BaseHTTPRequestHandler):
             # 1. Routing
             self._send_sse("status", {"step": "routing", "message": "Analyzing entity...", "request_id": request_id})
             with timer.stage("routing"):
-                intent, routing = route_intent(question, self.kg)
+                intent, routing = (route_intent(question, self.kg, scope_ticker) if scope_ticker
+                                   else route_intent(question, self.kg))
 
             if intent is not None:
                 # Answered directly: the same payload ask_rag returns, streamed
@@ -7460,6 +5736,7 @@ class _Handler(BaseHTTPRequestHandler):
                     form_type=form_type,
                     request_id=request_id,
                     on_detail=lambda stage, info: self._send_sse("detail", {"step": stage, **info}),
+                    scope_ticker=scope_ticker,
                 )
                 ans = str(result.get("answer") or "")
                 # The model's thinking, before its answer, so a client can show
@@ -7556,7 +5833,7 @@ class _Handler(BaseHTTPRequestHandler):
                         "stage_complete": True,
                     })
 
-            names = named_companies(question)
+            names = [] if scope_ticker else named_companies(question)
             if len(names) >= 2:
                 multi = _multi_company_response(question, names, timer)
                 self._send_words(str(multi["answer"]))
@@ -7645,7 +5922,8 @@ class _Handler(BaseHTTPRequestHandler):
                     subgraph_result = traverser.traverse_neighborhood(ticker, max_hops=2)
                 send_stage_complete("traversal")
                 cold_refs, cold_tags, _cold_edges = _coldstart_evidence(
-                    self.kg, ticker, routing.entity_name, subgraph_result, cleaned_text, _meta
+                    self.kg, ticker, routing.entity_name, subgraph_result, cleaned_text, _meta,
+                    question=question, filing_html=raw_html,
                 )
                 quoted = [r for r in cold_refs if r.kind == "Business overview"]
                 self._send_sse("detail", {"step": "traversal", "lines": [
@@ -7860,6 +6138,9 @@ class _Handler(BaseHTTPRequestHandler):
             form_type = str(form_type).strip().upper()
             if not form_type:
                 form_type = None
+        # The issuer a session has selected: the question is about it even when
+        # it names no company ("What is its operating margin?").
+        scope_ticker = normalise_scope(payload.get("scope_ticker"))
 
         accept_header = self.headers.get("Accept", "")
         qs = parse_qs(urlparse(self.path).query)
@@ -7876,12 +6157,14 @@ class _Handler(BaseHTTPRequestHandler):
                 fiscal_year=fiscal_year, 
                 fiscal_quarter=fiscal_quarter, 
                 form_type=form_type,
-                request_id=request_id
+                request_id=request_id,
+                scope_ticker=scope_ticker,
             )
             result["followups"] = followups_for(self.kg, result)
             return self._json(result)
 
-        self._handle_sse_ask(question, fiscal_year=fiscal_year, fiscal_quarter=fiscal_quarter, form_type=form_type)
+        self._handle_sse_ask(question, fiscal_year=fiscal_year, fiscal_quarter=fiscal_quarter, form_type=form_type,
+                             scope_ticker=scope_ticker)
 
 
 def _int_param(qs: dict, name: str, default: int, minimum: int | None = None, maximum: int | None = None) -> int:

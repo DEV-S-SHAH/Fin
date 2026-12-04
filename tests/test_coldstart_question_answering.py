@@ -38,10 +38,22 @@ class ColdStartWithoutModel(unittest.TestCase):
         self.assertIn("> Example Robotics, Inc. designs, manufactures and sells warehouse robots", res["answer"])
         self.assertNotEqual(res["verdict"], provenance.REFUSED)
 
-    def test_topic_outside_the_text_read_is_a_gap(self):
-        # The cold-start slice is Item 1; the fixture's risk sentence is in 1A.
+    def test_a_topic_in_a_later_item_is_quoted_and_cited_to_that_item(self):
+        # Cold start used to read Item 1 only, so a risk-factor question was a GAP.
+        # It now reads every narrative Item: the fixture's risk sentence is in 1A.
         res = _ask("Is $EXRB exposed to supply chain risk?")
+        self.assertNotEqual(res["verdict"], provenance.REFUSED)
+        self.assertIn("supply chain", res["answer"].lower())
+        self.assertTrue(any("1A" in str(s.get("section", "")) for s in res["sources"]), res["sources"])
+
+    def test_a_topic_in_no_item_is_still_a_gap(self):
+        res = _ask("Is $EXRB exposed to submarine cable risk?")
         self.assertEqual(res["verdict"], provenance.REFUSED)
+
+    def test_a_question_whose_answer_is_another_document_names_it(self):
+        res = _ask("Are insiders buying or selling $EXRB shares?")
+        self.assertEqual(res["verdict"], provenance.REFUSED)
+        self.assertIn("Form", res["answer"])
 
 
     def test_a_named_financial_concept_must_be_in_the_quoted_sentence(self):
