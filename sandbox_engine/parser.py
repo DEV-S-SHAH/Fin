@@ -1199,6 +1199,10 @@ def detect_segment_table(
 #: period, and the code can never end mid-number.
 ITEM_RE = re.compile(r"(Item\s+\d+\.\d+)(?!\d)[\s:.\-]*([^\n\r.]+)", re.I)
 
+#: A whole 8-K Item code: one digit, a point, two digits ("Item 2.02"). Shared by
+#: the repair tool and the answer handlers, so they cannot drift apart.
+WELL_FORMED_ITEM_CODE = re.compile(r"^Item \d\.\d{2}$")
+
 
 def parse_events(text: str, max_summary: int = 600) -> list[tuple[str, str, str]]:
     """``(item_code, item_title, summary)`` for every Item heading in an 8-K.

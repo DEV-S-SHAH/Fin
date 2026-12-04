@@ -44,9 +44,6 @@ class ItemHeadingTests(unittest.TestCase):
                          [("Item 8.01", "Other Events")])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ExtractEventsFromHtmlTests(unittest.TestCase):
     """The same headings as they reach the parser: split across tags, then flattened."""
@@ -73,12 +70,17 @@ class ExtractEventsFromHtmlTests(unittest.TestCase):
                                ("Item 9.01", "Financial Statements and Exhibits")])
 
     def test_every_code_is_a_well_formed_8k_item(self):
-        import re
         for e in self.events().values():
             self.assertRegex(e["item_code"], r"^Item \d\.\d{2}$")
 
     def test_a_10k_still_yields_no_events(self):
         self.assertEqual(self.events(meta={**self.META, "form_type": "10-K"}), {})
 
-    def test_reparsing_the_same_filing_gives_the_same_ids(self):
+    def test_ids_are_stable_per_filing_and_differ_between_filings(self):
+        again = {**self.META, "accession_number": "0000950170-26-000002", "content_hash": "h2"}
         self.assertEqual(sorted(self.events()), sorted(self.events()))
+        self.assertTrue(set(self.events()).isdisjoint(self.events(meta=again)))
+
+
+if __name__ == "__main__":
+    unittest.main()
