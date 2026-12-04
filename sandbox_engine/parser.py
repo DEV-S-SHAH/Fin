@@ -1191,7 +1191,13 @@ def detect_segment_table(
 
 #: Spec regex, with whitespace collapsed first: these filings pad item headings
 #: with long runs of spaces and non-breaking spaces.
-ITEM_RE = re.compile(r"(Item\s+\d+\.\d+)\s*[:\-]?\s*([^\n\r.]+)", re.I)
+#:
+#: ``(?!\d)`` after the code is load-bearing. Some filers write "Item 2.02." with
+#: a period before the title; without it the title match fails on that period,
+#: the engine backtracks, and gives back the last digit of the code to succeed,
+#: storing "Item 2.0" with the title "2". The separator therefore allows a
+#: period, and the code can never end mid-number.
+ITEM_RE = re.compile(r"(Item\s+\d+\.\d+)(?!\d)[\s:.\-]*([^\n\r.]+)", re.I)
 
 
 def parse_events(text: str, max_summary: int = 600) -> list[tuple[str, str, str]]:
