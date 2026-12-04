@@ -1362,7 +1362,7 @@ def extract_risk_factors(
         # relation node carries the subject as a string), but they must not
         # become entity nodes or ``extracted_entities``: "customers" is not a
         # customer.
-        named = [e for e in found if not _is_generic_entity_name(e[1])]
+        named = [e for e in found if not _is_generic_entity(e[0], e[1])]
         risk_factors[rf_id] = {
             "id": rf_id,
             "item_code": "1A",
@@ -1396,7 +1396,7 @@ def extract_risk_factors(
                 "source_quote": quote[:400],
                 "context": "risk_factor",
             }
-            if _is_generic_entity_name(subject[1]):
+            if _is_generic_entity(subject[0], subject[1]):
                 continue  # no entity node to hang the subject edge on
             for table, row in _relation_edges(rel_id, subject, relation_type,
                                               object_name):
@@ -1422,6 +1422,15 @@ _GENERIC_ENTITY_WORDS = frozenset({
     "third", "party", "third-party", "manufactur", "manufacturer", "manufacturers",
     "vendor", "vendors", "packaging", "partner", "partners", "or", "and",
 })
+
+
+#: Only counterparty tables are filtered: "cloud" is a real ProductFamily.
+_COUNTERPARTY_TABLES = frozenset({"Supplier", "Customer", "Competitor"})
+
+
+def _is_generic_entity(table: str, name: str) -> bool:
+    """True when *name* only describes a kind of counterparty, not a company."""
+    return table in _COUNTERPARTY_TABLES and _is_generic_entity_name(name)
 
 
 def _is_generic_entity_name(name: str) -> bool:
