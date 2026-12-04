@@ -62,6 +62,7 @@ The stage interface
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import hashlib
 import io
 import logging
@@ -77,6 +78,7 @@ import pandas as pd
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
 from .config import MAX_CHUNK_CHARS, MAX_EVENTS, MIN_CHUNK_CHARS, PERIOD_SCOPED_METRICS
+from .company_resolver import normalize_name
 from .entity_resolver import ConceptRegistry, canonical_concept
 
 #: These filings declare an XHTML doctype but carry an XML prologue, so lxml
@@ -2921,6 +2923,14 @@ def extract_executives_from_8k(raw: str, metadata: dict[str, Any]) -> list[dict[
     return executives
 
 
+@functools.lru_cache(maxsize=1)
+def _sec_index():
+    """SEC's ``company_tickers.json`` as a ``CompanyIndex`` (local file, cached)."""
+    from .company_resolver import _default_index_path, load_index
+
+    return load_index(_default_index_path())
+
+
 def extract_suppliers(raw: str, metadata: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Extract supplier entities from filing text.
 
@@ -2951,23 +2961,28 @@ def extract_suppliers(raw: str, metadata: dict[str, Any]) -> dict[str, dict[str,
     ]
 
     # Known major suppliers to recognize (canonical names)
+    # CIKs are deliberately absent: they are resolved from SEC's
+    # company_tickers.json by ``ticker`` (see ``_sec_index``), and left blank for
+    # suppliers with no SEC ticker. A CIK typed in by hand cannot be verified
+    # offline and was wrong for several of these entries.
     known_suppliers = {
-        "Taiwan Semiconductor Manufacturing Company": {"cik": "0000062078", "headquarters": "Hsinchu, Taiwan", "relationship_type": "Foundry", "criticality": "Critical"},
-        "TSMC": {"cik": "0000062078", "headquarters": "Hsinchu, Taiwan", "relationship_type": "Foundry", "criticality": "Critical"},
-        "Samsung Electronics": {"cik": "0000915382", "headquarters": "Suwon, South Korea", "relationship_type": "Memory/Foundry", "criticality": "High"},
-        "Foxconn": {"cik": "0000035552", "headquarters": "New Taipei City, Taiwan", "relationship_type": "Assembly", "criticality": "Critical"},
-        "Hon Hai Precision Industry": {"cik": "0000035552", "headquarters": "New Taipei City, Taiwan", "relationship_type": "Assembly", "criticality": "Critical"},
-        "Broadcom": {"cik": "0001670246", "headquarters": "San Jose, CA, USA", "relationship_type": "Semiconductors", "criticality": "High"},
-        "Qualcomm": {"cik": "0000804328", "headquarters": "San Diego, CA, USA", "relationship_type": "Modems/RF", "criticality": "High"},
-        "ASML": {"cik": "0000917949", "headquarters": "Veldhoven, Netherlands", "relationship_type": "Lithography", "criticality": "Critical"},
-        "SK Hynix": {"cik": "0001035128", "headquarters": "Icheon, South Korea", "relationship_type": "Memory", "criticality": "High"},
-        "Micron Technology": {"cik": "0000063071", "headquarters": "Boise, ID, USA", "relationship_type": "Memory", "criticality": "High"},
-        "Corning": {"cik": "0000023741", "headquarters": "Corning, NY, USA", "relationship_type": "Glass", "criticality": "Medium"},
-        "LG Display": {"cik": "0001106241", "headquarters": "Seoul, South Korea", "relationship_type": "Display", "criticality": "High"},
-        "BOE Technology": {"cik": "0001318605", "headquarters": "Beijing, China", "relationship_type": "Display", "criticality": "Medium"},
-        "Murata Manufacturing": {"cik": "0000065074", "headquarters": "Kyoto, Japan", "relationship_type": "Components", "criticality": "Medium"},
-        "TDK": {"cik": "0000065075", "headquarters": "Tokyo, Japan", "relationship_type": "Components", "criticality": "Medium"},
+        "Taiwan Semiconductor Manufacturing Company": {"ticker": "TSM", "headquarters": "Hsinchu, Taiwan", "relationship_type": "Foundry", "criticality": "Critical"},
+        "TSMC": {"ticker": "TSM", "headquarters": "Hsinchu, Taiwan", "relationship_type": "Foundry", "criticality": "Critical"},
+        "Samsung Electronics": {"headquarters": "Suwon, South Korea", "relationship_type": "Memory/Foundry", "criticality": "High"},
+        "Foxconn": {"headquarters": "New Taipei City, Taiwan", "relationship_type": "Assembly", "criticality": "Critical"},
+        "Hon Hai Precision Industry": {"headquarters": "New Taipei City, Taiwan", "relationship_type": "Assembly", "criticality": "Critical"},
+        "Broadcom": {"ticker": "AVGO", "headquarters": "San Jose, CA, USA", "relationship_type": "Semiconductors", "criticality": "High"},
+        "Qualcomm": {"ticker": "QCOM", "headquarters": "San Diego, CA, USA", "relationship_type": "Modems/RF", "criticality": "High"},
+        "ASML": {"ticker": "ASML", "headquarters": "Veldhoven, Netherlands", "relationship_type": "Lithography", "criticality": "Critical"},
+        "SK Hynix": {"ticker": "HXSCL", "headquarters": "Icheon, South Korea", "relationship_type": "Memory", "criticality": "High"},
+        "Micron Technology": {"ticker": "MU", "headquarters": "Boise, ID, USA", "relationship_type": "Memory", "criticality": "High"},
+        "Corning": {"ticker": "GLW", "headquarters": "Corning, NY, USA", "relationship_type": "Glass", "criticality": "Medium"},
+        "LG Display": {"ticker": "LPL", "headquarters": "Seoul, South Korea", "relationship_type": "Display", "criticality": "High"},
+        "BOE Technology": {"headquarters": "Beijing, China", "relationship_type": "Display", "criticality": "Medium"},
+        "Murata Manufacturing": {"headquarters": "Kyoto, Japan", "relationship_type": "Components", "criticality": "Medium"},
+        "TDK": {"headquarters": "Tokyo, Japan", "relationship_type": "Components", "criticality": "Medium"},
     }
+    known_by_name = {normalize_name(name): (name, info) for name, info in known_suppliers.items()}
 
     # False positive filters - common phrases that look like suppliers but aren't
     supplier_false_positives = {
@@ -3022,11 +3037,13 @@ def extract_suppliers(raw: str, metadata: dict[str, Any]) -> dict[str, dict[str,
             # Check against known suppliers for enrichment
             canonical_name = supplier_name
             props = {"relationship_type": "Supplier", "criticality": "Medium", "ticker": "", "cik": "", "headquarters": "", "description": f"Identified from {context_type} in {filing_date} filing"}
-            for known, info in known_suppliers.items():
-                if known.lower() in supplier_name.lower() or supplier_name.lower() in known.lower():
-                    canonical_name = known
-                    props.update(info)
-                    break
+            # Whole-name match only: "TDK" must not claim "Mitsubishi TDK Holdings".
+            hit = known_by_name.get(normalize_name(supplier_name))
+            if hit is not None:
+                canonical_name, info = hit
+                props.update(info)
+                record = _sec_index().lookup_ticker(props["ticker"]) if props["ticker"] else None
+                props["cik"] = record.cik if record is not None else ""
             # Use canonical name as key (primary key for Supplier table is name)
             key = canonical_name
             if key not in suppliers:

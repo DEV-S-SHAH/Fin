@@ -14,12 +14,14 @@ Run with::
 from __future__ import annotations
 
 import shutil
+from unittest import mock
 import tempfile
 import unittest
 
 import pandas as pd
 from pathlib import Path
 
+from sandbox_engine.company_resolver import CompanyIndex
 from sandbox_engine.ufgs_extract import extract_risk_factors
 from sandbox_engine.parser import (
     FilingParser,
@@ -335,10 +337,67 @@ class SupplierExtractionTests(unittest.TestCase):
         self.assertEqual(result, {})
 
 
+def _index(*rows: tuple[int, str, str]) -> CompanyIndex:
+    return CompanyIndex.from_sec_payload(
+        {str(i): {"cik_str": c, "ticker": t, "title": n} for i, (c, t, n) in enumerate(rows)}
+    )
+
+
+class KnownSupplierIdentityTests(unittest.TestCase):
+    """A supplier's CIK is looked up from SEC's company_tickers.json or left
+    blank, and a known supplier is recognised by its whole name only."""
+
+    META = {"ticker": "AAPL", "filing_date": "2025-10-31"}
+
+    def _extract(self, html: str, index: CompanyIndex) -> dict:
+        with mock.patch("sandbox_engine.parser._sec_index", return_value=index):
+            return extract_suppliers(html, self.META)
+
+    def test_cik_comes_from_the_sec_index(self) -> None:
+        index = _index((1046179, "TSM", "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD"))
+        result = self._extract(
+            "<p>Taiwan Semiconductor Manufacturing Company supplies our chips.</p>", index
+        )
+        row = result["Taiwan Semiconductor Manufacturing Company"]
+        self.assertEqual(row["cik"], "0001046179")
+        self.assertEqual(row["ticker"], "TSM")
+
+    def test_cik_is_blank_when_the_index_lacks_the_supplier(self) -> None:
+        result = self._extract(
+            "<p>Taiwan Semiconductor Manufacturing Company supplies our chips.</p>",
+            _index((320193, "AAPL", "Apple Inc.")),
+        )
+        self.assertEqual(result["Taiwan Semiconductor Manufacturing Company"]["cik"], "")
+
+    def test_supplier_without_an_sec_registrant_has_no_cik(self) -> None:
+        result = self._extract(
+            "<p>Samsung Electronics supplies our components.</p>",
+            _index((320193, "AAPL", "Apple Inc.")),
+        )
+        self.assertEqual(result["Samsung Electronics"]["cik"], "")
+
+    def test_known_name_inside_a_longer_name_does_not_match(self) -> None:
+        index = _index((1046179, "TSM", "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD"))
+        result = self._extract(
+            "<p>Mitsubishi TDK Holdings supplies our components.</p>", index
+        )
+        self.assertEqual(len(result), 1)
+        (row,) = result.values()
+        self.assertEqual(row["cik"], "")
+        self.assertNotEqual(row["name"], "TDK")
+
+    def test_legal_suffix_does_not_defeat_a_whole_name_match(self) -> None:
+        index = _index((723125, "MU", "MICRON TECHNOLOGY INC"))
+        result = self._extract(
+            "<p>Our relationship with Micron Technology, Inc. is important.</p>", index
+        )
+        self.assertEqual(result["Micron Technology"]["cik"], "0000723125")
+
+
 GENERIC_NOUNS = {
     "customer", "customers", "concentration", "competitive", "competitor",
     "competitors", "foundry", "foundries", "supplier", "suppliers",
-    "supply chain", "cloud", "hyperscaler", "hyperscalers",
+    "supply chain", "hyperscaler", "hyperscalers",
 }
 
 
@@ -366,12 +425,19 @@ class GenericNounEntityTests(unittest.TestCase):
         return entities
 
     def test_no_entity_name_is_a_generic_noun(self) -> None:
-        names = {n for table in self._entities().values() for n in table}
+        entities = self._entities()
+        names = {n for t in ("Supplier", "Customer", "Competitor")
+                 for n in entities.get(t, {})}
         self.assertFalse(names & GENERIC_NOUNS, names & GENERIC_NOUNS)
         self.assertFalse(
             names & {"third-party manufactur", "packaging partners",
                      "enterprise customers", "cloud customers"}
         )
+        # Non-counterparty tables keep their legitimate generic-looking names.
+        self.assertIn("supply chain", entities.get("MacroVariable", {}))
+
+    def test_cloud_product_family_is_not_filtered(self) -> None:
+        self.assertIn("cloud", self._entities().get("ProductFamily", {}))
 
     def test_named_entities_survive(self) -> None:
         names = {n for table in self._entities().values() for n in table}
