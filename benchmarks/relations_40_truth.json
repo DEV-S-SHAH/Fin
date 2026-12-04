@@ -170,7 +170,7 @@
   "evidence": [
    {
     "file": "sandbox_engine/data/apple/2026/10k/10-K_2025-10-31_aapl-20250927.htm",
-    "quote": "licensing arrangements with Google LLC (\u201cGoogle\u201d)",
+    "quote": "On August 5, 2024, Google was found to have violated U.S. antitrust laws.",
     "sha256": "5e29ae1bebf678d48a617d74ff65fb6f66ea14262bb834b662fafa560516aa12",
     "ticker": "AAPL"
    },
@@ -237,7 +237,7 @@
   "evidence": [
    {
     "file": "sandbox_engine/data/microsoft/2026/10k/10-K_2026-07-29_msft-20260630.htm",
-    "quote": "Devices face competition from various computer, tablet, and hardware manufacturers",
+    "quote": "Competitors to Office include software and global application vendors, web-based and mobile application companies, AI-first application companies, as well as local application developers",
     "sha256": "a1c5597f7dc121accfe926478f8eba916b9f3b40b040db36861f47045470f593",
     "ticker": "MSFT"
    }

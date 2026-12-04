@@ -95,6 +95,7 @@ class TestNamedAnswers(unittest.TestCase):
     def test_a_figure_must_be_the_right_one(self):
         self.assertTrue(ok("c01", "One direct customer was 22% and another 14% of revenue [E1]."))
         self.assertFalse(ok("c01", "One direct customer was 22% and another 12% of revenue [E1]."))
+        self.assertTrue(ok("c01", "22 percent and 14 percent of total revenue [E1]."))
 
     def test_refused_or_uncited_never_passes(self):
         self.assertFalse(ok("s01", "TSMC and Samsung.", verdict="REFUSED"))
