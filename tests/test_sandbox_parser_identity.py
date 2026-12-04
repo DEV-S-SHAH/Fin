@@ -20,6 +20,7 @@ import unittest
 import pandas as pd
 from pathlib import Path
 
+from sandbox_engine.ufgs_extract import extract_risk_factors
 from sandbox_engine.parser import (
     FilingParser,
     TableCell,
@@ -310,6 +311,71 @@ class SupplierExtractionTests(unittest.TestCase):
         )
         result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
         self.assertEqual(result, {})
+
+
+    def test_prose_supplier_with_proper_name_still_extracted(self) -> None:
+        html = "<p>Taiwan Semiconductor Manufacturing Company supplies our chips.</p>"
+        result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
+        self.assertIn("Taiwan Semiconductor Manufacturing Company", result)
+
+    def test_lowercase_fragments_are_not_suppliers(self) -> None:
+        html = (
+            "<p>our relationship with foundries, which are limited in number. "
+            "the agreement with Some Lowercase fragment that follows. "
+            "depends on foundries for components.</p>"
+        )
+        result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
+        for name in result:
+            self.assertNotEqual(name, name.lower(), name)
+            self.assertNotIn("foundr", name.lower())
+
+    def test_name_capture_must_start_with_a_capital(self) -> None:
+        html = "<p>the contract with our Foundry Partners limits supply.</p>"
+        result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
+        self.assertEqual(result, {})
+
+
+GENERIC_NOUNS = {
+    "customer", "customers", "concentration", "competitive", "competitor",
+    "competitors", "foundry", "foundries", "supplier", "suppliers",
+    "supply chain", "cloud", "hyperscaler", "hyperscalers",
+}
+
+
+class GenericNounEntityTests(unittest.TestCase):
+    """The gazetteer must not mint nodes named after generic nouns."""
+
+    BODY = (
+        "Our customers are concentrated and customer concentration is a risk. "
+        "Competitive pressure from competitors is intense. We depend on "
+        "foundries and suppliers across our supply chain and the cloud, "
+        "including hyperscalers and cloud customers, enterprise customers, "
+        "third-party manufacturers and packaging partners. TSMC is key."
+    )
+
+    def _entities(self) -> dict:
+        slice_ = (
+            '<p style="font-weight:bold">Concentration among our customers could harm margin</p>'
+            "<p>" + self.BODY + " This could reduce our gross margin and revenue "
+            "materially in future periods across many of our product lines.</p>"
+        )
+        _rf, _cr, entities, edges = extract_risk_factors(
+            "", "10-K", "f-1", "NVDA", item_slice=slice_
+        )
+        self._edges = edges
+        return entities
+
+    def test_no_entity_name_is_a_generic_noun(self) -> None:
+        names = {n for table in self._entities().values() for n in table}
+        self.assertFalse(names & GENERIC_NOUNS, names & GENERIC_NOUNS)
+        self.assertFalse(
+            names & {"third-party manufactur", "packaging partners",
+                     "enterprise customers", "cloud customers"}
+        )
+
+    def test_named_entities_survive(self) -> None:
+        names = {n for table in self._entities().values() for n in table}
+        self.assertIn("tsmc", names)
 
 
 if __name__ == "__main__":  # pragma: no cover

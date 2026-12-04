@@ -1358,19 +1358,24 @@ def extract_risk_factors(
             continue
 
         found = _entities_in(body, ticker)
+        # Generic nouns still anchor the cue-phrase relations below (the
+        # relation node carries the subject as a string), but they must not
+        # become entity nodes or ``extracted_entities``: "customers" is not a
+        # customer.
+        named = [e for e in found if not _is_generic_entity_name(e[1])]
         risk_factors[rf_id] = {
             "id": rf_id,
             "item_code": "1A",
             "rf_header": header[:300],
             "rf_text": body[:2000],
             "extracted_entities": ";".join(
-                sorted(name for _table, name, _node in found)
+                sorted(name for _table, name, _node in named)
             )[:500],
             "severity": _severity(header),
             "year_disclosed": fiscal_year,
             "year_removed": "",
         }
-        for table, name, node in found:
+        for table, name, node in named:
             entities.setdefault(table, {})[name] = node
 
         for relation_type, subject, quote, object_type, object_name in _relations_in(
@@ -1391,6 +1396,8 @@ def extract_risk_factors(
                 "source_quote": quote[:400],
                 "context": "risk_factor",
             }
+            if _is_generic_entity_name(subject[1]):
+                continue  # no entity node to hang the subject edge on
             for table, row in _relation_edges(rel_id, subject, relation_type,
                                               object_name):
                 relation_edges.append((table, row))
@@ -1403,6 +1410,24 @@ def _severity(header: str) -> str:
         if re.search(pattern, header, re.I):
             return level
     return _DEFAULT_SEVERITY
+
+
+#: Words that describe a *kind* of counterparty rather than name one. The
+#: gazetteer matches case-insensitively, so "customers" or "foundries" in prose
+#: would otherwise be minted as an entity node whose name is just that word.
+_GENERIC_ENTITY_WORDS = frozenset({
+    "customer", "customers", "client", "clients", "concentration", "competitive",
+    "competitor", "competitors", "foundry", "foundries", "supplier", "suppliers",
+    "supply", "chain", "cloud", "hyperscaler", "hyperscalers", "hyper", "enterprise",
+    "third", "party", "third-party", "manufactur", "manufacturer", "manufacturers",
+    "vendor", "vendors", "packaging", "partner", "partners", "or", "and",
+})
+
+
+def _is_generic_entity_name(name: str) -> bool:
+    """True when every word of *name* is a generic counterparty word."""
+    words = re.findall(r"[a-z]+(?:-[a-z]+)*", name.lower())
+    return not words or all(word in _GENERIC_ENTITY_WORDS for word in words)
 
 
 def _entities_in(

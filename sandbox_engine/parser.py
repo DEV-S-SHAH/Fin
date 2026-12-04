@@ -2939,15 +2939,15 @@ def extract_suppliers(raw: str, metadata: dict[str, Any]) -> dict[str, dict[str,
     # Known supplier patterns from SEC filings
     supplier_patterns = [
         # "We source X from [Supplier Name]" - use word boundary to avoid matching inside "sources"
-        (r"\b(?:sources?|purchase|procure|obtain|acquire)\s+(?:our\s+)?(?:core\s+)?(?:silicon|chips|components|materials|parts|products)\s+from\s+([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?)(?:\.|,|;|$)", "silicon/components"),
+        (r"(?i:\b(?:sources?|purchase|procure|obtain|acquire)\s+(?:our\s+)?(?:core\s+)?(?:silicon|chips|components|materials|parts|products)\s+from\s+)([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?)(?:\.|,|;|$)", "silicon/components"),
         # "[Supplier Name] supplies X" - require company-like name
-        (r"\b([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?(?:\s+(?:Inc|Corp|Corporation|Ltd|Limited|LLC|Co|Company|Technologies|Semiconductor|Electronics|Manufacturing|Industries|Holdings|Group|International))?)\s+(?:supplies?|provides?|manufactures?)\s+(?:our\s+)?(?:silicon|chips|components|materials|parts|products)", "supplies"),
+        (r"\b([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?(?:\s+(?:Inc|Corp|Corporation|Ltd|Limited|LLC|Co|Company|Technologies|Semiconductor|Electronics|Manufacturing|Industries|Holdings|Group|International))?)(?i:\s+(?:supplies?|provides?|manufactures?)\s+(?:our\s+)?(?:silicon|chips|components|materials|parts|products))", "supplies"),
         # "Our [relationship] with [Supplier Name]"
-        (r"(?:our|the)\s+(?:relationship|partnership|agreement|contract)\s+with\s+([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?)(?:\.|,|;|$)", "partnership"),
+        (r"(?i:(?:our|the)\s+(?:relationship|partnership|agreement|contract)\s+with\s+)([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?)(?:\.|,|;|$)", "partnership"),
         # "[Supplier Name] is our [sole|primary|key|major] supplier"
-        (r"\b([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?)\s+is\s+(?:our\s+)?(?:sole|primary|key|major|strategic)\s+supplier", "key_supplier"),
+        (r"\b([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?)(?i:\s+is\s+(?:our\s+)?(?:sole|primary|key|major|strategic)\s+supplier)", "key_supplier"),
         # "depends on [Supplier Name] for"
-        (r"depends\s+on\s+([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?)\s+for\s+(?:our\s+)?(?:silicon|chips|components|materials|parts)", "dependency"),
+        (r"(?i:depends\s+on\s+)([A-Z][A-Za-z0-9\s&.,'\(\)\-]{3,80}?)(?i:\s+for\s+(?:our\s+)?(?:silicon|chips|components|materials|parts))", "dependency"),
     ]
 
     # Known major suppliers to recognize (canonical names)
@@ -3009,7 +3009,9 @@ def extract_suppliers(raw: str, metadata: dict[str, Any]) -> dict[str, dict[str,
 
     # Extract from text using patterns
     for pattern, context_type in supplier_patterns:
-        for match in re.finditer(pattern, text, re.IGNORECASE):
+        # Case-sensitive on purpose: the name capture must start with a real
+        # capital. Trigger words carry their own (?i:...) scope.
+        for match in re.finditer(pattern, text):
             supplier_name = clean_text(match.group(1))
             if len(supplier_name) < 3 or len(supplier_name) > 100:
                 continue
