@@ -6,9 +6,10 @@ back to the company profile, and the SSE fallback dropped the fiscal-year, form
 and pinned-issuer filters. These tests sit at the transport seam: a question goes
 in over HTTP, and what comes out must not depend on which transport carried it.
 
-The only thing replaced is the EDGAR fetch (the true external) and the two
-background side effects a cold start fires. Nothing inside ``query_ui`` is
-patched to steer the pipeline.
+The only things replaced are the EDGAR fetch (the true external) and the two
+background side effects a cold start fires (the warm-up queue and the cache
+warmer). Neither steers the pipeline, and nothing else inside ``query_ui`` is
+patched.
 """
 
 import json
@@ -209,6 +210,22 @@ class AskPipelineTests(unittest.TestCase):
             with self.subTest(outcome=name, transport="sse"), edgar():
                 missing = self.GRADER_KEYS - set(self.sse_done(question))
                 self.assertEqual(missing, set())
+
+    # -- slice 7: no follow-ups for an answer that never came ------------------
+
+    def test_no_follow_up_questions_follow_a_failed_or_degraded_run(self):
+        """"Ask again in a few seconds" is not a prompt for three more questions."""
+        from sandbox_engine.tier1_fetch import FetchTimeoutError
+
+        for name, edgar, question in (
+            ("edgar slow", lambda: _edgar(error=FetchTimeoutError("Socket timed out")),
+             "What are Snowflake's main business risks?"),
+            ("degraded", lambda: _edgar(error=ValueError("unreadable page")),
+             "What are Snowflake's main business risks?"),
+        ):
+            with self.subTest(outcome=name), edgar():
+                events = [e for e, _ in self.ask_sse(question)]
+                self.assertNotIn("followups", events)
 
     # -- slice 3: a run that fell back says so, a clean run does not ---------
 

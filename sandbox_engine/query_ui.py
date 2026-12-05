@@ -5724,8 +5724,8 @@ class _Handler(BaseHTTPRequestHandler):
                 # (the cold-start fetch, extraction and fallbacks included) and
                 # this handler only chooses how its stages are delivered.
                 #
-                # The known path is the one people actually wait on. Retrieval is
-                # quick, and then the model is silent for as long as it takes, so
+                # Both entity routes are what people actually wait on. Retrieval
+                # is quick, and then the model is silent for as long as it takes, so
                 # the client used to get one "retrieval" line and nothing until
                 # the answer landed -- which reads as a hang rather than as work.
                 #
@@ -5841,9 +5841,12 @@ class _Handler(BaseHTTPRequestHandler):
                     "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
                 })
                 # After ``done``: the verdict, sources and graph never wait on it.
-                self._send_followups({**result,
-                                      "route": result.get("route") or routing.route.name,
-                                      "ticker": result.get("ticker") or routing.ticker})
+                # Not after a run that answered nothing: "ask again in a few
+                # seconds" and a degraded fallback are not prompts for more.
+                if not result.get("degraded") and result.get("status") not in ("retry", "not_found"):
+                    self._send_followups({**result,
+                                          "route": result.get("route") or routing.route.name,
+                                          "ticker": result.get("ticker") or routing.ticker})
                 return
 
             # AMBIGUOUS, direct answers and both entity routes are handled above.
