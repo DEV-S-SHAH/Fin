@@ -90,6 +90,7 @@ from .general_answer import (
 from . import sec_facts
 from .company_profile import build_profile_payload, is_profile_question
 from .provenance import issuer_forms
+from .answer_order import Step, answer_plan, run_plan
 from .question_terms import _terms, _topic_terms
 from .retrieval import (  # noqa: F401  (re-exported: callers and tests import these from here)
     Retrieval, Retriever, _bound_metric_periods, _is_overview_question, _names_issuer,
@@ -3760,52 +3761,65 @@ def ask_rag(
     mode = answer_mode()
     known_ask = (sec_facts.parse_fact_question(question)
                  if routing.route == EntityRoute.KNOWN and routing.ticker and mode != "llm" else None)
-    if mode != "llm" and routing.ticker and routing.route == EntityRoute.KNOWN:
-        # Questions about the corpus itself ("how many 8-Ks", "which 10-K item holds
-        # risk factors") are exact graph queries over one issuer: no model, and a
-        # miss falls through to the path below unchanged.
-        qtype = _question_type(question)
-        if qtype in ("corpus_event", "structural"):
-            with timer.stage("traversal"):
-                corpus = resolve_corpus_answer(kg, question, routing.ticker, qtype)
-            if corpus is not None:
-                detail("traversal",
-                       f"Graph query ({corpus.operation}) over {routing.ticker}'s own filings, so no model is needed",
-                       *_evidence_lines(corpus.evidence_refs))
-                detail("synthesis", "Composed deterministically from the cited filings")
-                return _resolved_payload(corpus, question, routing.ticker, timer)
-    if known_ask is not None and known_ask.fy is None and known_ask.op != "year_end":
-        # "Latest fiscal year": the graph only knows the filings it ingested, and
-        # SEC may hold a newer 10-K. SEC's own figure is never older than the graph's.
-        fresh = _facts_cold_start_payload(question, routing, timer, route="KNOWN")
-        if fresh is not None and not fresh["gap"]:
-            return fresh
-    if mode != "llm" and routing.ticker:
+    # Questions about the corpus itself ("how many 8-Ks", "which 10-K item holds
+    # risk factors") are exact graph queries over one issuer: no model.
+    qtype = (_question_type(question)
+             if mode != "llm" and routing.ticker and routing.route == EntityRoute.KNOWN else None)
+
+    def corpus_step() -> "dict[str, Any] | None":
+        with timer.stage("traversal"):
+            corpus = resolve_corpus_answer(kg, question, routing.ticker, qtype)
+        if corpus is None:
+            return None
+        detail("traversal",
+               f"Graph query ({corpus.operation}) over {routing.ticker}'s own filings, so no model is needed",
+               *_evidence_lines(corpus.evidence_refs))
+        detail("synthesis", "Composed deterministically from the cited filings")
+        return _resolved_payload(corpus, question, routing.ticker, timer)
+
+    def sec_step() -> "dict[str, Any] | None":
+        # SEC's XBRL data for the same issuer: newer than the graph's filings
+        # (the "latest fiscal year"), or holding a figure the graph does not.
+        return _facts_cold_start_payload(question, routing, timer, route="KNOWN")
+
+    def resolver_step() -> "dict[str, Any] | None":
         with timer.stage("traversal"):
             resolved = resolve_fact_answer(kg, question, routing.ticker)
-        if resolved is not None:
-            detail("traversal",
-                   f"Fact resolver: {resolved.operation} over {len(resolved.facts)} reported "
-                   f"fact(s) from {routing.ticker}'s own filings, so no model is needed",
-                   *_evidence_lines(resolved.evidence_refs))
-            detail("synthesis", "Composed deterministically from the cited facts")
-            return _resolved_payload(resolved, question, routing.ticker, timer)
-        if known_ask is not None and known_ask.op != "year_end":
-            # The graph holds no such figure (an older year, a derived ratio):
-            # SEC's XBRL data for the same issuer does.
-            backup = _facts_cold_start_payload(question, routing, timer, route="KNOWN")
-            if backup is not None and not backup["gap"]:
-                return backup
-        if mode == "resolver":
-            detail("traversal", "Fact resolver: no exact reported figure answers this, so the "
-                                "most relevant filing evidence is quoted")
-            return _resolver_declined_payload(kg, question, routing.ticker, timer)
-        detail("traversal", "Fact resolver: no exact reported figure answers this, so the "
-                            "evidence goes to the model")
-    if mode == "resolver":
+        if resolved is None:
+            return None
+        detail("traversal",
+               f"Fact resolver: {resolved.operation} over {len(resolved.facts)} reported "
+               f"fact(s) from {routing.ticker}'s own filings, so no model is needed",
+               *_evidence_lines(resolved.evidence_refs))
+        detail("synthesis", "Composed deterministically from the cited facts")
+        return _resolved_payload(resolved, question, routing.ticker, timer)
+
+    def quote_only_step() -> dict[str, Any]:
         # Graph-only mode never reaches the model, including a question that
         # names no single issuer.
+        if routing.ticker:
+            detail("traversal", "Fact resolver: no exact reported figure answers this, so the "
+                                "most relevant filing evidence is quoted")
         return _resolver_declined_payload(kg, question, routing.ticker, timer)
+
+    # Structured answerers first, in the order answer_order.answer_plan states
+    # (RAG_ANSWER_MODE=hybrid, the default). Each is gated by the rule grader
+    # and provenance from build_evidence, so a step can only add answers, never
+    # weaken one; whatever they all decline goes to the model path below.
+    plan = answer_plan(mode=mode, route=routing.route, ticker=routing.ticker,
+                       question_type=qtype, known_ask=known_ask)
+    decided = run_plan(plan, {
+        Step.CORPUS: corpus_step,
+        Step.SEC_LATEST: sec_step,
+        Step.RESOLVER: resolver_step,
+        Step.SEC_BACKUP: sec_step,
+        Step.QUOTE_ONLY: quote_only_step,
+    })
+    if decided is not None:
+        return decided
+    if mode != "llm" and routing.ticker:
+        detail("traversal", "Fact resolver: no exact reported figure answers this, so the "
+                            "evidence goes to the model")
 
     # An explicit period end ("six months ended July 26, 2026") names the
     # issuer's fiscal year through its own calendar; the router's first
