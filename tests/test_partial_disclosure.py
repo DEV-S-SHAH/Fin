@@ -129,5 +129,34 @@ class VerifyAnswerTests(unittest.TestCase):
         self.assertNotIn("double", v.text)
 
 
+class DeclaredGapIsNotModelProofYetTests(unittest.TestCase):
+    """Citing a GAP entry only lets a sentence *disclose* the gap, never assert anything."""
+
+    def test_a_claim_citing_a_gap_entry_is_not_a_disclosure(self):
+        g = grade_answer("Apple's margins were excellent [E2].", LEDGER)
+        self.assertFalse(g.verdicts[0].declared)
+        self.assertEqual(g.verdicts[0].provenance, GAP)
+        self.assertEqual(g.verdict, REFUSED)
+
+    def test_an_external_claim_citing_a_gap_entry_is_not_a_disclosure(self):
+        g = grade_answer("Analysts expect strong capex growth, which is not reported [E2].", LEDGER)
+        self.assertFalse(g.verdicts[0].declared)
+
+    def test_a_verified_sentence_plus_a_non_disclosing_gap_cite_is_refused(self):
+        g = grade_answer(
+            "Apple's revenue was 416,161 million in FY2025 [E1]. Capex was strong [E2].", LEDGER)
+        self.assertEqual(g.verdict, REFUSED)
+
+    def test_the_strip_cascade_regrades_clean(self):
+        from sandbox_engine.provenance import verify_answer
+        v = verify_answer(
+            "Apple's revenue was 416,161 million in FY2025 [E1]. "
+            "Apple's revenue was 999,999 million in FY2024 [E1]. "
+            "Apple's margins were excellent [E2]. "
+            "Capital expenditures for FY2024 are not reported [E2].", LEDGER)
+        self.assertEqual(v.graded.verdict, PARTIAL)
+        self.assertEqual(len(v.stripped), 2)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .provenance import DERIVED, EXTERNAL, GAP, INFERRED, PARTIAL, REFUSED, STATED, _CITATION
+from .provenance import DERIVED, EXTERNAL, GAP, INFERRED, PARTIAL, REFUSED, STATED, CITATION_RE
 
 __all__ = [
     "EVAL_SET_PATH",
@@ -301,7 +301,7 @@ _PROSE_DEFECTS = (
 
 def prose_defects(text: str) -> tuple[str, ...]:
     """Names of the machinery leaks in *text*, ignoring citation brackets."""
-    body = _CITATION.sub(" ", text or "")
+    body = CITATION_RE.sub(" ", text or "")
     return tuple(name for name, rx in _PROSE_DEFECTS if rx.search(body))
 
 

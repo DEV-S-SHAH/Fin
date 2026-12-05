@@ -55,6 +55,7 @@ __all__ = [
     "normalise_number",
     "extract_figures",
     "citation_tags",
+    "CITATION_RE",
     "LEGAL_NAME_NOISE",
     "issuer_forms",
     "issuer_in_text",
@@ -111,6 +112,8 @@ _CITATION_SEP = r"\s*(?:,|[-]{1,2}(?:>|→)|=>|→)\s*"
 #: pattern did not cover it either and read a correctly cited sentence as
 #: citing nothing at all. The three callers now share this one.
 _CITATION = re.compile(rf"\[(E\d+(?:{_CITATION_SEP}E\d+)*)\]")
+#: Public name for the one citation grammar, for modules that mask or count citations.
+CITATION_RE = _CITATION
 
 
 def citation_tags(text: str) -> list[str]:
@@ -153,8 +156,15 @@ _HEDGE = re.compile(
 #: Claims that can only be settled by something outside the filed corpus.
 _EXTERNAL_MARKERS = re.compile(
     r"\b(?:news(?:wire)?|this week|today|yesterday|press (?:release|reports?)|"
-    r"analyst|consensus estimate|market share|third[- ]party|"
+    r"analysts?|consensus estimate|market share|third[- ]party|"
     r"according to (?:reports|news|analysts)|currently|as of today)\b",
+    re.IGNORECASE,
+)
+
+#: What a sentence must say to *disclose* a gap rather than assert something while
+#: citing a gap entry. A GAP entry lets the answer say "this is missing", nothing else.
+_DISCLOSES_GAP = re.compile(
+    r"\b(?:not|no|n/a|unavailable|unreported|missing|absent|lacks?|lacking|cannot|undisclosed)\b",
     re.IGNORECASE,
 )
 
@@ -247,6 +257,11 @@ def extract_figures(text: str) -> list[str]:
         if re.fullmatch(r"\d{4}", core) and not re.fullmatch(r"(?:19|20)\d{2}", core):
             out.append(stripped)
             continue
+        if stripped.endswith("%"):
+            # A percentage is a claim, however few digits it has; only a bare
+            # one- or two-digit token reads as an item code.
+            out.append(stripped)
+            continue
         if _STRUCTURAL.match(core):
             continue
         out.append(stripped)
@@ -292,8 +307,9 @@ def _restates(figure: str, grounded: set[float]) -> bool:
     if decimals > 4:
         # More precision than a filing-scale restatement can justify.
         return False
+    steps = (1.0,) if "%" in figure else _SCALE_STEPS      # a percentage is not rescaled
     for base in grounded:
-        for step in _SCALE_STEPS:
+        for step in steps:
             try:
                 if round(base / step, decimals) == value:
                     return True
@@ -362,31 +378,41 @@ def _within_tolerance(figure: str, grounded: set[float]) -> bool:
     core = figure.strip().rstrip("%").replace(",", "")
     if "." in core and len(core.split(".", 1)[1]) > 4:
         return False  # more precision than a restatement can justify
+    steps = (1.0,) if "%" in figure else _SCALE_STEPS      # a percentage is not rescaled
     for base in grounded:
-        for step in _SCALE_STEPS:
+        for step in steps:
             target = base / step
             if target and abs(value - target) <= FIGURE_TOLERANCE * abs(target):
                 return True
     return False
 
 
-_MONTHS = {m: i for i, m in enumerate(
-    ("january", "february", "march", "april", "may", "june", "july", "august",
-     "september", "october", "november", "december"), 1)}
-_MONTH_NAMES = "|".join(_MONTHS)
+_MONTH_FULL = ("january", "february", "march", "april", "may", "june", "july", "august",
+               "september", "october", "november", "december")
+_MONTHS = {m[:3]: i for i, m in enumerate(_MONTH_FULL, 1)}
+_MONTH_NAMES = "|".join(list(_MONTH_FULL) + ["sept", "jan", "feb", "mar", "apr", "jun", "jul",
+                                             "aug", "sep", "oct", "nov", "dec"])
 _DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _DATE_LONG = re.compile(
-    rf"\b({_MONTH_NAMES})\s+(?:(\d{{1,2}})(?:st|nd|rd|th)?,?\s+)?(\d{{4}})\b", re.IGNORECASE)
+    rf"\b({_MONTH_NAMES})\.?\s+(?:(\d{{1,2}})(?:st|nd|rd|th)?,?\s+)?(\d{{4}})\b", re.IGNORECASE)
+_DATE_US = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})\b")
 
 
 def extract_dates(text: str) -> set[tuple[int, int, int]]:
-    """Dates in *text* as ``(year, month, day)``; day is 0 when only month and year are given."""
+    """Dates in *text* as ``(year, month, day)``; day is 0 when only month and year are given.
+
+    Reads ISO dates, "September 27, 2025", "Sept. 2025" and US ``9/27/2025``.
+    """
     found: set[tuple[int, int, int]] = set()
     text = "" if text is None else str(text)      # a Source may carry a datetime.date
     for y, m, d in _DATE_ISO.findall(text):
         found.add((int(y), int(m), int(d)))
     for mon, day, year in _DATE_LONG.findall(text):
-        found.add((int(year), _MONTHS[mon.lower()], int(day) if day else 0))
+        found.add((int(year), _MONTHS[mon[:3].lower()], int(day) if day else 0))
+    for m, d, y in _DATE_US.findall(text):
+        year = int(y) + (2000 if len(y) == 2 else 0)
+        if 1 <= int(m) <= 12 and 1 <= int(d) <= 31:
+            found.add((year, int(m), int(d)))
     return found
 
 
@@ -967,6 +993,11 @@ class Verdict:
     declared: bool = False
     ungrounded_dates: list[str] = field(default_factory=list)
 
+    @property
+    def is_undeclared_gap(self) -> bool:
+        """A GAP the model produced, as opposed to one the retrieval code disclosed."""
+        return self.provenance == GAP and not self.declared
+
 
 @dataclass
 class GradedAnswer:
@@ -1026,13 +1057,12 @@ def provenance_verdict(graded: GradedAnswer) -> str:
     derives its own gets a different answer.
 
     **Refusal dominates, except for declared gaps (ADR-0010).** A *declared*
-    gap is a sentence citing only ledger entries the retrieval code tagged
-    ``GAP``; beside verified sentences it makes the answer :data:`PARTIAL`.
-    Every other ``GAP`` still refuses: an answer with one invented ``GAP``
-    sentence among nine ``STATED`` ones is :data:`REFUSED`, not :data:`QUALIFIED`. A partial pass is
-    the failure mode this whole module exists to prevent: the reader takes the
-    nine good sentences and misses the one that was invented. So the refusal
-    conditions are checked first and nothing weakens them:
+    gap is a sentence that cites only ledger entries the retrieval code tagged
+    ``GAP`` and says the thing is missing; beside verified sentences it makes
+    the answer :data:`PARTIAL`. Every other ``GAP`` still refuses: one invented
+    ``GAP`` sentence among nine ``STATED`` ones is :data:`REFUSED`, not
+    :data:`QUALIFIED`, because the reader takes the nine and misses the one.
+    The refusal conditions are checked first and nothing weakens them:
 
     * any violation -- an ungrounded figure, a misattributed issuer, a tag
       that was never issued;
@@ -1059,7 +1089,7 @@ def provenance_verdict(graded: GradedAnswer) -> str:
         return REFUSED
     if graded.violations():
         return REFUSED
-    if any(v.provenance == GAP and not v.declared for v in graded.verdicts):
+    if any(v.is_undeclared_gap for v in graded.verdicts):
         return REFUSED
     if all(v.provenance == GAP for v in graded.verdicts):
         # Nothing verified is left once the declared gaps are set aside.
@@ -1553,7 +1583,7 @@ def grade_answer(
             f"{y:04d}-{m:02d}" + (f"-{d:02d}" if d else "")
             for (y, m, d) in sorted(extract_dates(sentence))
             if not _date_grounded((y, m, d), cited_dates)
-        ] if known else []
+        ]
         # A figure check cannot see the worst error there is. Apple's net sales
         # restated as Microsoft's is not an ungrounded number -- it is a real
         # one, read off a real line -- so a sentence that names an issuer the
@@ -1608,13 +1638,17 @@ def grade_answer(
             v.provenance = GAP
             v.reason = "date(s) not present in any cited source: " + ", ".join(v.ungrounded_dates)
             continue
-        if (v.cites and not v.ungrounded
-                and all(by_tag[c].provenance == GAP for c in v.cites)):
-            # The code, not the model, said this is missing; repeating it is
-            # disclosure. A figure beside it is not covered (ungrounded above).
+        if v.cites and all(by_tag[c].provenance == GAP for c in v.cites):
+            # Citing a GAP entry lets a sentence *disclose* that something is
+            # missing. It never lets it assert anything: a claim, a hedge or an
+            # outside-corpus marker beside a GAP cite is the model speaking.
             v.provenance = GAP
-            v.declared = True
-            v.reason = "discloses a gap the retrieval code recorded"
+            if (not v.ungrounded and _DISCLOSES_GAP.search(s)
+                    and not _EXTERNAL_MARKERS.search(s) and not _HEDGE.search(s)):
+                v.declared = True
+                v.reason = "discloses a gap the retrieval code recorded"
+            else:
+                v.reason = "cites a gap entry without disclosing the gap"
             continue
         if _EXTERNAL_MARKERS.search(s):
             v.provenance = EXTERNAL
@@ -1708,7 +1742,7 @@ def strip_ungrounded(graded: GradedAnswer) -> tuple[str, list[str]]:
     kept: list[str] = []
     dropped: list[str] = []
     for v in graded.verdicts:
-        if v.provenance == GAP and not v.declared:
+        if v.is_undeclared_gap:
             dropped.append(v.text)
         else:
             kept.append(v.text)
@@ -1727,19 +1761,24 @@ class VerifiedAnswer:
 def verify_answer(answer: str, evidence: list[Evidence], question: str = "") -> VerifiedAnswer:
     """Grade *answer*, strip every sentence that cannot be grounded, and regrade.
 
-    Deterministic and model-free. An answer with some verified sentences keeps them
-    (and any declared gaps); one with none left stays refused, exactly as graded.
+    Deterministic and model-free. Stripping can orphan a sentence that leaned on
+    a stripped one (an INFERRED one), so it repeats until nothing more is cut. An
+    answer with verified sentences keeps them (and any declared gaps); one with
+    none left stays refused, exactly as graded.
     """
-    graded = grade_answer(answer, evidence, question)
+    first = graded = grade_answer(answer, evidence, question)
     if graded.verdict != REFUSED or graded.gap or not graded.verdicts:
         return VerifiedAnswer(answer, graded)
-    cleaned, dropped = strip_ungrounded(graded)
-    if not dropped or not cleaned:
-        return VerifiedAnswer(answer, graded)
-    regraded = grade_answer(cleaned, evidence, question)
-    if regraded.verdict == REFUSED:
-        return VerifiedAnswer(answer, graded)
-    return VerifiedAnswer(cleaned, regraded, dropped)
+    text, stripped = answer, []
+    for _ in range(4):
+        cleaned, dropped = strip_ungrounded(graded)
+        if not dropped or not cleaned:
+            break
+        stripped += dropped
+        text, graded = cleaned, grade_answer(cleaned, evidence, question)
+        if graded.verdict != REFUSED:
+            return VerifiedAnswer(text, graded, stripped)
+    return VerifiedAnswer(answer, first)
 
 
 # ---------------------------------------------------------------------------

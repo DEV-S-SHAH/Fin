@@ -67,6 +67,24 @@ class DateTests(unittest.TestCase):
         self.assertEqual(g.verdict, REFUSED)
 
 
+class PercentAndDateFormatTests(unittest.TestCase):
+    def test_a_percentage_is_not_grounded_by_a_rescaled_dollar_figure(self):
+        ev = [_ev("E1", "AAPL Other income FY2025: 5,000 USD millions")]
+        g = grade_answer("Other income was 5% of the total [E1].", ev)
+        self.assertEqual(g.verdict, REFUSED)
+
+    def test_abbreviated_and_numeric_dates_are_checked(self):
+        for written in ("Sept. 30, 2025", "9/30/2025"):
+            with self.subTest(written=written):
+                g = grade_answer(f"Revenue was 416,161 million as of {written} [E1].", LEDGER)
+                self.assertEqual(g.verdict, REFUSED)
+
+    def test_a_hedged_uncited_sentence_with_a_date_is_not_inferred(self):
+        g = grade_answer(
+            "Apple's revenue was 416,161 million [E1]. Growth may continue through March 2031.", LEDGER)
+        self.assertEqual(g.verdicts[1].provenance, GAP)
+
+
 class DateObjectTests(unittest.TestCase):
     def test_a_source_dated_with_a_date_object_still_grades(self):
         import datetime
