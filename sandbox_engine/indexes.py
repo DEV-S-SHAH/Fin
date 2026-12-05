@@ -31,7 +31,7 @@ from .scope import CompanyScope
 
 __all__ = [
     "BM25_INDEX", "HNSW_INDEX", "ChunkHit", "drop_indexes", "ensure_indexes",
-    "index_status", "load_extensions", "search_chunks",
+    "index_status", "load_extensions", "rrf_fuse", "search_chunks", "search_narrative",
 ]
 
 log = logging.getLogger("sandbox_engine.indexes")
@@ -135,18 +135,26 @@ def _ranked(conn: Any, words: str, vector: list[float], n: int) -> tuple[list[st
     return [str(r[0]) for r in bm25], [str(r[0]) for r in hnsw]
 
 
-def search_chunks(
-    conn: Any,
-    scope: CompanyScope,
-    query: str,
-    k: int = 5,
-    embedder: Embedder | None = None,
+def rrf_fuse(rankings: "list[list[str]]", k: int = _RRF_K) -> list[tuple[str, float]]:
+    """Reciprocal Rank Fusion: ``score(d) = sum over rankings of 1 / (k + rank)``, ranks from 1.
+
+    Best first; ties break on id so the order is the same on every run. Only
+    ranks are read, never the BM25 or distance scores, which are not on one scale.
+    """
+    fused: dict[str, float] = {}
+    for ranking in rankings:
+        for rank, chunk_id in enumerate(dict.fromkeys(ranking), start=1):
+            fused[chunk_id] = fused.get(chunk_id, 0.0) + 1.0 / (k + rank)
+    return sorted(fused.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _search_within(
+    conn: Any, allowed: set[str] | None, query: str, k: int, embedder: Embedder | None
 ) -> list[ChunkHit]:
-    """Top *k* chunks for *query* within *scope*, BM25 and HNSW fused by rank."""
+    """Top *k* of *allowed* (``None`` = unscoped) by BM25 and HNSW fused with RRF."""
     words = " ".join(_WORD.findall(query))
     if not words or k <= 0:
         return []
-    allowed = _candidates(conn, scope)
     if allowed is not None and not allowed:
         return []
     total = _count(conn)
@@ -164,11 +172,8 @@ def search_chunks(
             break
         n *= 4
 
-    fused: dict[str, float] = {}
-    for ranking in (bm25_ids, hnsw_ids):
-        for rank, chunk_id in enumerate(ranking):
-            fused[chunk_id] = fused.get(chunk_id, 0.0) + 1.0 / (_RRF_K + rank + 1)
-    top = sorted(fused, key=lambda i: (-fused[i], i))[:k]
+    fused = dict(rrf_fuse([bm25_ids, hnsw_ids]))
+    top = list(fused)[:k]
     if not top:
         return []
     rows = conn.execute(
@@ -181,3 +186,52 @@ def search_chunks(
         ChunkHit(i, by_id[i][1], by_id[i][2], by_id[i][3], by_id[i][4], by_id[i][5], fused[i])
         for i in top if i in by_id
     ]
+
+
+def search_chunks(
+    conn: Any,
+    scope: CompanyScope,
+    query: str,
+    k: int = 5,
+    embedder: Embedder | None = None,
+) -> list[ChunkHit]:
+    """Top *k* chunks for *query* within *scope*, BM25 and HNSW fused by rank."""
+    if not " ".join(_WORD.findall(query)) or k <= 0:
+        return []
+    return _search_within(conn, _candidates(conn, scope), query, k, embedder)
+
+
+def search_narrative(
+    conn: Any,
+    cik: str,
+    query: str,
+    k: int = 5,
+    *,
+    fiscal_year: int | None = None,
+    fiscal_period: str | None = None,
+    embedder: Embedder | None = None,
+) -> list[ChunkHit]:
+    """Top *k* chunks of one issuer, by CIK, optionally of one fiscal period.
+
+    The candidate set is traversed first -- ``Company{cik} -> Filing ->
+    NarrativeChunk``, narrowed by the filing's own ``fiscal_year`` and
+    ``fiscal_period`` (set from the issuer's calendar at ingestion) -- and only
+    then ranked, so another issuer's better match cannot be returned. A CIK with
+    no matching text returns ``[]``: a gap, not a neighbour.
+    """
+    digits = str(cik).strip()
+    if not digits.isdigit() or int(digits) == 0 or len(digits) > 10:
+        raise ValueError(f"not a CIK: {cik!r}")
+    where, params = ["c.cik = $cik"], {"cik": digits.zfill(10)}
+    if fiscal_year is not None:
+        where.append("f.fiscal_year = $fy")
+        params["fy"] = int(fiscal_year)
+    if fiscal_period is not None:
+        where.append("f.fiscal_period = $fp")
+        params["fp"] = fiscal_period
+    rows = conn.execute(
+        "MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[:HAS_CHUNK]->(n:NarrativeChunk) "
+        f"WHERE {' AND '.join(where)} RETURN DISTINCT n.id",
+        params,
+    ).get_all()
+    return _search_within(conn, {str(r[0]) for r in rows}, query, k, embedder)

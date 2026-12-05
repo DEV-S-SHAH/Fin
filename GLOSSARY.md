@@ -20,6 +20,14 @@ _Avoid_: calendar quarter, reporting period
 One reported number: its canonical metric, the raw US-GAAP tag as filed, the value, unit, scale, the period it was measured over, and the provenance tag. Table line items and XBRL facts are both MetricFacts; `fact_origin` says which.
 _Avoid_: metric, raw fact, line item, KPI
 
+**XBRL-first numbers**:
+Figures taken from SEC's Company Facts API rather than parsed out of filing HTML (`ingest --numbers xbrl`, ADR-0008). The HTML then supplies prose and segment tables only. `fact_origin` is `xbrl-api` for these rows and `derived` for arithmetic over them.
+_Avoid_: API mode, structured mode
+
+**CIK stamp**:
+The canonical ten-digit CIK written on every issuer-owned node at staging time. A row without one, or one key staged for two issuers, is refused.
+_Avoid_: tenant id, company key
+
 **NarrativeChunk**:
 A citable span of filing prose with its SEC item/section path (e.g. `Part I > Item 1A > Risk Factors`), its text, and an embedding vector. It is the only table with HNSW and BM25 indexes.
 _Avoid_: passage, snippet, document chunk

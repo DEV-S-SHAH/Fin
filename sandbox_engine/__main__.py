@@ -35,7 +35,7 @@ from .backup import (
 )
 from .config import COPY_THRESHOLD, VERSION, default_paths, resolve_scope
 from .entity_resolver import ConceptRegistry
-from .ingestion import apply_ufgs
+from .ingestion import apply_ufgs, stage_xbrl_facts
 from .loader import BulkLoader, WalRecoveryError
 from .parser import FilingParser, stable_id
 
@@ -79,6 +79,10 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="rows at or above which COPY is used instead of UNWIND")
     parser.add_argument("--batch-rows", type=int, default=50_000,
                         help="rows buffered before a Parquet part is flushed")
+    parser.add_argument("--numbers", choices=("html", "xbrl"), default="html",
+                        help="source of figures: 'html' = statement tables as parsed (default); "
+                             "'xbrl' = SEC Company Facts, with HTML limited to prose and segment "
+                             "tables (needs SEC_USER_AGENT naming you and a contact address)")
     parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument("--version", action="version", version=f"sandbox_engine {VERSION}")
 
@@ -138,6 +142,7 @@ def _parse_stage(
     staging: Path,
     batch_rows: int,
     registry_path: Path | None = None,
+    numbers: str = "html",
 ) -> dict[str, Any]:
     """Stage 1 + 2: parse each filing, buffer to Arrow, spill to Parquet.
 
@@ -167,7 +172,7 @@ def _parse_stage(
         # ``parse_all`` and lose the per-filing registry handoff below.
         apply_ufgs(result, path)
         ufgs_sec = time.perf_counter() - t_step
-        buffer.add_result(result)
+        buffer.add_result(result, numbers=numbers)
         filings.append(
             {
                 "file": path.name,
@@ -192,10 +197,13 @@ def _parse_stage(
             path.name, result.filing["form_type"],
             result.filing["fiscal_year"], result.counts(),
         )
+    xbrl = (stage_xbrl_facts(buffer, {(f["ticker"], f["cik"]) for f in filings})
+            if numbers == "xbrl" else None)
     buffer.spill()
     if registry_path:
         registry.save(registry_path)
     return {
+        **({"xbrl": xbrl} if xbrl is not None else {}),
         "filings": filings,
         "buffer": buffer.report.as_dict(),
         "resolution": parser.resolution_report(),
@@ -359,7 +367,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         timing["scope"] = time.perf_counter() - t_step
         log.info("scope: %s", ", ".join(path.name for path in files))
         report["parse"] = _parse_stage(
-            files, paths.staging, args.batch_rows, paths.registry
+            files, paths.staging, args.batch_rows, paths.registry, args.numbers
         )
         timing["parse"] = report["parse"]["seconds"]
         report["distinct"] = report["parse"]["buffer"]["distinct_per_table"]

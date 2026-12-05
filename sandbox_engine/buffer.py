@@ -68,12 +68,15 @@ import pyarrow.parquet as pq
 
 from .config import EMBEDDING_DIM
 from .embedding import Embedder, default_embedder
-from .explain import explained_by_rows
+from .explain import explained_by_fact_rows, explained_by_rows, link_facts_to_filings
 from .parser import ExtractionResult
+from .xbrl_companyfacts import CompanyIsolationError, canonical_cik
 
 __all__ = [
     "ARROW_SCHEMAS",
     "BufferReport",
+    "CIK_TABLES",
+    "CompanyIsolationError",
     "StageBuffer",
     "DATE_FLOOR",
     "FISCAL_YEAR_SENTINEL",
@@ -115,10 +118,10 @@ NODE_TABLES: dict[str, tuple[str, ...]] = {
                "reporting_lag_in_days", "audit_status", "document_type",
                "document_title", "document_url", "source", "source_authority",
                "filing_status", "is_amended", "amendment_type", "exhibit_type",
-               "content_hash", "retrieved_at"),
+               "content_hash", "retrieved_at", "cik"),
     "FiscalPeriod": ("id", "fiscal_year", "fiscal_quarter", "period_end_date",
                      "calendar_year_overlap", "reporting_lag_in_days",
-                     "period_start"),
+                     "period_start", "cik"),
     # One reported number. Statement-table line items (``fact_origin='table'``,
     # ``raw_tag=''``) and as-filed XBRL facts (``fact_origin='xbrl'``) share the
     # table, so there is one fact track. ``value`` is DOUBLE so ranges and
@@ -130,23 +133,33 @@ NODE_TABLES: dict[str, tuple[str, ...]] = {
                    "raw_tag", "value", "unit", "scale", "decimals",
                    "period_code", "period_start", "period_end", "period_days",
                    "period_cumulative", "reported_label", "form_type",
-                   "context_ref", "fact_origin", "provenance_tag"),
+                   "context_ref", "fact_origin", "provenance_tag",
+                   # Appended, never inserted: COPY maps by position. ``cik`` is the
+                   # issuer stamp; the rest place an XBRL API fact on the company's
+                   # own fiscal calendar and name the filing that reported it.
+                   "cik", "fiscal_year", "fiscal_period", "accession_number"),
     # Prose, with its SEC item/section hierarchy and an embedding. The only
     # table carrying the HNSW and BM25 indexes (``sandbox_engine.indexes``).
     "NarrativeChunk": ("id", "ticker", "form_type", "item_code", "section",
-                       "section_path", "chunk_index", "text", "embedding"),
+                       "section_path", "chunk_index", "text", "embedding", "cik"),
     # -- Supporting nodes the answer path reads --------------------------
     "Segment": ("name", "segment_type"),
-    "Event": ("id", "item_code", "item_title", "summary"),
+    "Event": ("id", "item_code", "item_title", "summary", "cik"),
     "Section": ("id", "form_type", "item_code", "section_title",
-                "char_start", "char_end", "char_count"),
+                "char_start", "char_end", "char_count", "cik"),
     "RiskFactor": ("id", "item_code", "rf_header", "rf_text",
                    "extracted_entities", "severity", "year_disclosed",
-                   "year_removed"),
+                   "year_removed", "cik"),
     "CausalRelation": ("id", "relation_type", "subject_type", "subject_name",
                        "object_type", "object_name", "weight", "magnitude",
-                       "source_quote", "context"),
+                       "source_quote", "context", "cik"),
 }
+
+#: Node tables stamped with the issuer's canonical CIK at staging time. Every
+#: issuer-owned table is here; ``Segment`` is not, because its primary key is the
+#: bare member name and one node is shared by every issuer that reports it (a
+#: pre-existing property of the schema, see ADR-0008).
+CIK_TABLES: frozenset[str] = frozenset(t for t, cols in NODE_TABLES.items() if "cik" in cols)
 
 PRIMARY_KEYS: dict[str, str] = {
     "Company": "ticker",
@@ -249,6 +262,13 @@ FISCAL_YEAR_SENTINEL = -1
 DATE_FLOOR = datetime.date(1, 1, 1)
 
 ARROW_SCHEMAS: dict[str, pa.Schema] = {}
+
+#: Edges that hang a segment on a fact: a fact carrying one is a segment-table
+#: figure, which the HTML parser still owns under ``numbers="xbrl"``.
+_SEGMENT_RELS = ("HAS_SEGMENT", "BROKEN_DOWN_BY")
+#: Rel table -> the endpoint that is a ``MetricFact`` id.
+_METRIC_END = {"REPORTS_METRIC": "to", "EXPLAINED_BY": "from", "HAS_SEGMENT": "from",
+               "BROKEN_DOWN_BY": "from", "REPORTED_IN": "from"}
 
 
 def _arrow_type(name: str) -> pa.DataType:
@@ -562,6 +582,14 @@ class StageBuffer:
         self._batches: dict[str, int] = {}
         self._part: dict[str, int] = {}
         self._started: float | None = None
+        #: ``(table, key) -> cik`` for every stamped row: one key, one issuer.
+        self._owner: dict[tuple[str, tuple[str, ...]], str] = {}
+        #: Filing and narrative rows held (without vectors) so XBRL facts staged
+        #: later can be linked to them: see :meth:`add_company_facts`.
+        self._filing_rows: list[dict[str, Any]] = []
+        self._chunk_refs: list[dict[str, Any]] = []
+        #: Set by ``ingestion.buffer_all(numbers="xbrl")``: per-issuer outcome of the facts stage.
+        self.xbrl_report: dict[str, Any] = {}
 
     # -- ingest ------------------------------------------------------------
 
@@ -571,6 +599,8 @@ class StageBuffer:
         materialised = list(rows)
         if not materialised:
             return 0
+        if table in CIK_TABLES:
+            materialised = self._stamped(table, materialised)
         keys = self._keys.setdefault(table, set())
         keys.update(identity_of(table, row) for row in materialised)
         self._pending.setdefault(table, []).extend(materialised)
@@ -579,32 +609,102 @@ class StageBuffer:
             self._flush(table, self.batch_rows)
         return len(materialised)
 
-    def add_result(self, result: ExtractionResult) -> dict[str, int]:
-        """Queue every table and edge of one parsed filing.
+    def _stamped(self, table: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Copies of *rows* carrying a canonical ``cik``; the caller's dicts are untouched.
+
+        Company isolation at ingestion time (AGENTS.md section 2): a row of an
+        issuer-owned table without a resolvable CIK, or a key already staged
+        for a different issuer, is a fault, not a row.
+        """
+        out = []
+        for row in rows:
+            key = identity_of(table, row)
+            try:
+                cik = canonical_cik(row.get("cik"))
+            except ValueError:
+                raise CompanyIsolationError(f"{table} row {key[0]!r} has no canonical CIK") from None
+            owner = self._owner.setdefault((table, key), cik)
+            if owner != cik:
+                raise CompanyIsolationError(f"{table} {key[0]!r} is staged for CIK {owner} and CIK {cik}")
+            out.append({**row, "cik": cik})
+        return out
+
+    def add_result(self, result: ExtractionResult, *, numbers: str = "html") -> dict[str, int]:
+        """Queue every table and edge of one parsed filing, every node stamped with its issuer's CIK.
 
         Nodes are queued before the edges that reference them. Order is not
         required by the loader, which resolves endpoints itself, but it keeps
         the spill readable in the order a reader expects.
+
+        ``numbers="html"`` (the default) stages the filing's statement tables
+        and inline-XBRL facts as before. ``numbers="xbrl"`` is XBRL-first:
+        figures come from the Company Facts API (:meth:`add_company_facts`) and
+        the HTML contributes prose plus the segment tables only, so a fact is
+        kept just when a segment arc hangs on it.
+
+        Raises :class:`CompanyIsolationError` when the filing has no resolvable CIK.
         """
+        if numbers not in ("html", "xbrl"):
+            raise ValueError(f"numbers must be 'html' or 'xbrl', not {numbers!r}")
+        try:
+            cik = canonical_cik(result.company.get("cik"))
+        except ValueError:
+            raise CompanyIsolationError(
+                f"{result.company.get('ticker')!r} filing {result.filing.get('id')!r} has no resolvable CIK"
+            ) from None
         counts: dict[str, int] = {}
-        counts["Company"] = self.add("Company", [result.company])
-        counts["Filing"] = self.add("Filing", [result.filing])
-        counts["MetricFact"] = self.add("MetricFact", metric_fact_rows(result))
+        counts["Company"] = self.add("Company", [{**result.company, "cik": cik}])
+        filing = {**result.filing, "cik": cik}
+        counts["Filing"] = self.add("Filing", [filing])
+        facts = metric_fact_rows(result)
+        metrics = result.metrics
+        if numbers == "xbrl":
+            keep = {edge["from"] for rel in _SEGMENT_RELS for edge in result.edges.get(rel, [])}
+            facts = [f for f in facts if f["id"] in keep]
+            metrics = {k: v for k, v in metrics.items() if k in keep}
+        counts["MetricFact"] = self.add("MetricFact", [{**f, "cik": cik} for f in facts])
         for name, nodes in (("Segment", result.segments), ("Event", result.events)):
-            counts[name] = self.add(name, list(nodes.values()))
-        chunk_rows = narrative_chunk_rows(result, self.embedder)
+            counts[name] = self.add(name, [{**n, "cik": cik} if name in CIK_TABLES else n for n in nodes.values()])
+        chunk_rows = [{**c, "cik": cik} for c in narrative_chunk_rows(result, self.embedder)]
         counts["NarrativeChunk"] = self.add("NarrativeChunk", chunk_rows)
         counts["EXPLAINED_BY"] = self.add(
             "EXPLAINED_BY",
-            explained_by_rows(result.metrics, chunk_rows, str(result.filing.get("form_type", ""))),
+            explained_by_rows(metrics, chunk_rows, str(result.filing.get("form_type", ""))),
         )
         for name, nodes in RESULT_NODE_SOURCES:
-            counts[name] = self.add(name, list(getattr(result, nodes).values()))
+            counts[name] = self.add(name, [{**n, "cik": cik} for n in getattr(result, nodes).values()])
         for rel, rows in result.edges.items():
             # The parser still emits edges of layers ADR-0007 dropped; they have
             # no table, so they are not staged.
-            if rel in REL_TABLES:
-                counts[rel] = self.add(rel, rows)
+            if rel not in REL_TABLES:
+                continue
+            if numbers == "xbrl" and rel in _METRIC_END:
+                end = _METRIC_END[rel]
+                rows = [r for r in rows if r[end] in keep]
+            counts[rel] = self.add(rel, rows)
+        self._filing_rows.append(filing)
+        self._chunk_refs.extend(
+            {"id": c["id"], "cik": cik, "item_code": c["item_code"], "text": c["text"],
+             "chunk_index": c["chunk_index"], "filing_id": filing["id"]} for c in chunk_rows)
+        return counts
+
+    def add_company_facts(self, facts: Sequence[dict[str, Any]]) -> dict[str, int]:
+        """Queue XBRL API facts (STATED and DERIVED rows) and their links.
+
+        *facts* are rows from :func:`~sandbox_engine.xbrl_companyfacts.normalize_company_facts`
+        and :func:`~sandbox_engine.derived_metrics.derive_metrics`; each carries
+        its own CIK, which is checked like any other row's. Links are made to
+        the filings and prose already staged by :meth:`add_result` (stage those
+        first): ``REPORTS_METRIC`` from the filing that reported the fact, and
+        ``EXPLAINED_BY`` to the same issuer's MD&A and notes for the same
+        fiscal period.
+        """
+        facts = list(facts)
+        counts = {"MetricFact": self.add("MetricFact", facts)}
+        stamped = [{**f, "cik": canonical_cik(f["cik"])} for f in facts]
+        counts["REPORTS_METRIC"] = self.add("REPORTS_METRIC", link_facts_to_filings(stamped, self._filing_rows))
+        counts["EXPLAINED_BY"] = self.add(
+            "EXPLAINED_BY", explained_by_fact_rows(stamped, self._chunk_refs, self._filing_rows))
         return counts
 
     # -- spill -------------------------------------------------------------
@@ -695,4 +795,7 @@ class StageBuffer:
         self._keys.clear()
         self._batches.clear()
         self._part.clear()
+        self._owner.clear()
+        self._filing_rows.clear()
+        self._chunk_refs.clear()
         self.report = BufferReport()

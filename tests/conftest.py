@@ -17,4 +17,8 @@ def _no_network(monkeypatch):
 
     monkeypatch.setattr("sandbox_engine.sec_http.sec_get", offline)
     monkeypatch.setattr("sandbox_engine.yahoo.get", offline)
+    # The Tier-1 budgeted GET (SEC Company Facts for a cold start) is the third door to the network.
+    monkeypatch.setattr("sandbox_engine.tier1_fetch.SECRuntimeFetcher.get_budgeted", offline)
+    from sandbox_engine import coldstart_overlay
+    monkeypatch.setattr(coldstart_overlay, "_DEFAULT", None)
     yield

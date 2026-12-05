@@ -52,12 +52,14 @@ from .provenance import (
     build_evidence_refs,
     citation_tags,
     grade_answer,
+    verify_answer,
     render_gap,
     serialise_evidence,
     serialise_evidence_refs,
     EvidenceRef,
     SECGradingAdapter,
 )
+from .hybrid_retrieval import scope_evidence
 from .router import EntityRoute, find_unregistered_company
 from .question_type import decide, request_scope
 from .filing_passages import passages_for, rank_passages
@@ -2524,9 +2526,12 @@ def _coldstart_answer(
         else:
             why = ""
         if text:
-            graded = grader.grade(text, refs, question)
-            if graded.verdict != REFUSED:
-                return text, graded, f"Model: {name}"
+            verified = verify_answer(text, [r.to_evidence() for r in refs], question)
+            if verified.graded.verdict != REFUSED:
+                how = f"Model: {name}"
+                if verified.stripped:
+                    how += f" (verifier removed {len(verified.stripped)} ungrounded sentence(s))"
+                return verified.text, verified.graded, how
             why = f"The grader refused {name}'s answer; quoting the filing instead"
     else:
         why = "No model available; quoting the filing's own words"
@@ -3837,6 +3842,8 @@ def ask_rag(
     # create one, which is the whole point -- a fabricated figure must not be
     # able to label itself STATED.
     evidence = build_evidence(nodes, kg, tag_map, edges, scope_ticker=routing.ticker)
+    # Pre-synthesis isolation check: another issuer's evidence never reaches the prompt.
+    evidence, _blocked = scope_evidence(evidence, routing.ticker)
     evidence_refs = [EvidenceRef.from_evidence(ev) for ev in evidence]
     evidence_block = serialise_evidence_refs(
         evidence_refs, line_chars=RAG_EVIDENCE_LINE_CHARS or None)
@@ -4012,9 +4019,17 @@ def ask_rag(
     # sentence fails, the corpus does not support the answer, so a GAP is
     # rendered instead of the unsupported prose -- with a pointer to where the
     # fact would live rather than a bare refusal.
-    grader = SECGradingAdapter()
-    graded = grader.grade(content, evidence_refs, question)
-    if content and graded.gap:
+    # Post-synthesis verifier (ADR-0010): a sentence that cannot be grounded is
+    # stripped, so one bad sentence no longer costs the reader the verified ones.
+    stripped: list[str] = []
+    if content:
+        verified = verify_answer(content, [e.to_evidence() for e in evidence_refs], question)
+        content, graded, stripped = verified.text, verified.graded, verified.stripped
+        if stripped:
+            detail("synthesis", f"Verifier removed {len(stripped)} sentence(s) it could not ground")
+    else:
+        graded = SECGradingAdapter().grade(content, evidence_refs, question)
+    if content and graded.verdict == REFUSED:
         content = render_gap(question, [e.to_evidence() for e in evidence_refs], _where_to_look(question))
         used_tags = []
 
@@ -4074,6 +4089,7 @@ def ask_rag(
         "ungrounded_figures": graded.ungrounded_figures,
         "misattributed": graded.misattributed,
         "violations": graded.violations(),
+        "stripped_sentences": stripped,
         # Keys shared with the COLD_START return so the UI reads the same field
         # names regardless of which path produced the response.
         "answer": content,

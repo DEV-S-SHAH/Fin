@@ -133,8 +133,19 @@ def annual_series(concept: Optional[dict[str, Any]]) -> list[AnnualFact]:
 
 
 def fetch_concept(cik: str, tag: str) -> Optional[dict[str, Any]]:
-    """One ``companyconcept`` document, or ``None`` (unknown concept, SEC down)."""
+    """One concept's ``units`` document, or ``None`` (unknown concept, SEC down).
+
+    Served from the issuer's single Company Facts document (one request inside the
+    Tier-1 budget, kept in an LRU overlay: :mod:`coldstart_overlay`) rather than one
+    request per tag. A CIK SEC's directory does not list falls back to the
+    ``companyconcept`` endpoint.
+    """
     from . import sec_http
+    from .coldstart_overlay import concept_for_cik
+
+    handled, concept = concept_for_cik(cik, tag)
+    if handled:
+        return concept
 
     url = _CONCEPT_URL.format(cik=str(cik).zfill(10), tag=tag)
     try:

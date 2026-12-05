@@ -13,9 +13,16 @@ provenance tag, which retrieval assigns from the node's source.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Sequence
 
-__all__ = ["MAX_LINKS_PER_FACT", "explained_by_rows"]
+from .xbrl_metrics import METRICS, WEAK_PHRASES
+
+__all__ = [
+    "MAX_LINKS_PER_FACT",
+    "explained_by_fact_rows",
+    "explained_by_rows",
+    "link_facts_to_filings",
+]
 
 #: Links kept per number: enough to cite, few enough to stay readable.
 MAX_LINKS_PER_FACT = 3
@@ -67,4 +74,111 @@ def explained_by_rows(
         for _, _, chunk_id, hits in sorted(scored)[:MAX_LINKS_PER_FACT]:
             rows.append({"from": metric_id, "to": chunk_id,
                          "method": "label-match", "score": float(hits)})
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# XBRL API facts (sandbox_engine.xbrl_companyfacts)
+# ---------------------------------------------------------------------------
+
+#: Items holding management's discussion and the notes, per form. 10-K Item 8 and
+#: 10-Q Item 1 are the financial statements and their footnotes.
+_NARRATIVE_ITEMS = {"10-K": {"7", "8"}, "10-Q": {"1", "2"}}
+
+
+def _digits(value: Any) -> str:
+    return re.sub(r"\D", "", str(value or ""))
+
+
+def _base_form(form: Any) -> str:
+    return str(form or "").upper().removesuffix("/A")
+
+
+def link_facts_to_filings(
+    facts: Sequence[dict[str, Any]], filings: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """``REPORTS_METRIC`` arcs from each staged filing to the facts it reported.
+
+    A fact belongs to the filing with its accession number and the same CIK. A
+    filing whose header gave no accession is matched by form and reporting
+    period instead: the fact's accession is taken to be that filing's when the
+    latest period it reports is the filing's ``period_end_date``. A fact whose
+    filing is not among *filings* gets no arc (it keeps its CIK stamp and
+    accession).
+    """
+    by_cik: dict[str, list[dict[str, Any]]] = {}
+    for filing in filings:
+        by_cik.setdefault(str(filing.get("cik", "")), []).append(filing)
+    own_end: dict[tuple[str, str], str] = {}
+    for fact in facts:
+        key = (fact["cik"], _digits(fact.get("accession_number")))
+        own_end[key] = max(own_end.get(key, ""), str(fact["period_end"]))
+    arcs: list[dict[str, Any]] = []
+    for fact in facts:
+        accession = _digits(fact.get("accession_number"))
+        for filing in by_cik.get(fact["cik"], []):
+            filed_accession = _digits(filing.get("accession_number"))
+            if filed_accession:
+                hit = filed_accession == accession
+            else:
+                hit = (_base_form(filing.get("form_type")) == _base_form(fact.get("form_type"))
+                       and str(filing.get("period_end_date", ""))[:10] == own_end[(fact["cik"], accession)])
+            if hit:
+                arcs.append({"from": filing["id"], "to": fact["id"],
+                             "value": float(fact["value"]), "currency": fact.get("unit", "")})
+    return arcs
+
+
+_PATTERNS: dict[str, re.Pattern[str]] = {}
+
+
+def _pattern(key: str) -> re.Pattern[str]:
+    if key not in _PATTERNS:
+        metric = METRICS[key]
+        phrases = [re.escape(metric.label.lower()), *(w for w in metric.words if w not in WEAK_PHRASES)]
+        _PATTERNS[key] = re.compile(r"(?<![a-z0-9])(?:" + "|".join(phrases) + r")(?![a-z0-9])")
+    return _PATTERNS[key]
+
+
+def explained_by_fact_rows(
+    facts: Sequence[dict[str, Any]],
+    chunks: Sequence[dict[str, Any]],
+    filings: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """``EXPLAINED_BY`` rows from XBRL API facts to the narrative of the same CIK and fiscal period.
+
+    *chunks* are ``NarrativeChunk`` rows (``id``, ``cik``, ``item_code``,
+    ``text``, ``chunk_index``) each with the ``filing_id`` it came from;
+    *filings* are the ``Filing`` rows. A fact is linked to a passage of its own
+    issuer's filing whose reporting period ends when the fact's period ends --
+    the filing's own year, quarter or year-to-date figures, not the prior-year
+    comparatives it also prints -- and only inside MD&A and the notes. The
+    passage must name the metric as whole words. Deterministic: ties on the
+    number of mentions break by document order. A filing whose CIK differs from
+    its chunk's is a pipeline fault, not a link.
+    """
+    filing_by_id = {f["id"]: f for f in filings}
+    pools: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for chunk in chunks:
+        filing = filing_by_id.get(chunk["filing_id"])
+        if filing is None or not str(filing.get("period_end_date", ""))[:10]:
+            continue
+        if str(filing.get("cik", "")) != str(chunk["cik"]):
+            raise ValueError(f"chunk {chunk['id']} (CIK {chunk['cik']}) sits under a filing of CIK {filing.get('cik')}")
+        if chunk["item_code"] not in _NARRATIVE_ITEMS.get(_base_form(filing["form_type"]), set()):
+            continue
+        pools.setdefault((str(chunk["cik"]), str(filing["period_end_date"])[:10]), []).append(chunk)
+
+    rows: list[dict[str, Any]] = []
+    for fact in facts:
+        if fact.get("provenance_tag") != "STATED" or fact["canonical_name"] not in METRICS:
+            continue
+        pattern = _pattern(fact["canonical_name"])
+        scored = []
+        for chunk in pools.get((fact["cik"], str(fact["period_end"])[:10]), []):
+            hits = len(pattern.findall(str(chunk["text"]).lower()))
+            if hits:
+                scored.append((-hits, chunk["chunk_index"], chunk["id"], hits))
+        for _, _, chunk_id, hits in sorted(scored)[:MAX_LINKS_PER_FACT]:
+            rows.append({"from": fact["id"], "to": chunk_id, "method": "xbrl-label-match", "score": float(hits)})
     return rows

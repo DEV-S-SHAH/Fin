@@ -508,6 +508,15 @@ class SECRuntimeFetcher:
                 ) from exc
             raise FetchError(f"Unexpected error fetching {url}: {exc}") from exc
 
+    def get_budgeted(self, url: str) -> bytes:
+        """GET *url* inside this fetcher's own budget (the Tier-1 2.5s SLA by default).
+
+        SSRF-checked, socket timeout capped at ``socket_timeout``, a single
+        jittered retry on 429 that fits the budget; typed errors, no silent drops.
+        For one JSON document (SEC Company Facts), not a filing.
+        """
+        return self._request(url, self.total_budget, time.monotonic())
+
     def fetch_latest_filing_html(
         self, ticker: str, form_type: str = "10-K", timeout: float = 2.0
     ) -> tuple[str, dict[str, Any]]:

@@ -23,7 +23,8 @@ def chunk_rows(n: int, text_bytes: int = 2000) -> list[dict]:
     return [
         {"id": f"c{i}", "ticker": "AAPL", "form_type": "10-K", "item_code": "7",
          "section": "Item 7", "section_path": "10-K > Item 7", "chunk_index": i,
-         "text": f"{i} {body}", "embedding": [0.01 * (i % 7 + 1)] * EMBEDDING_DIM}
+         "text": f"{i} {body}", "embedding": [0.01 * (i % 7 + 1)] * EMBEDDING_DIM,
+         "cik": "0000320193"}
         for i in range(n)
     ]
 

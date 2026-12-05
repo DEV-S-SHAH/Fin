@@ -29,15 +29,21 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterable
 
 import pyarrow as pa
 
 from .buffer import StageBuffer, BufferReport
 from .config import resolve_scope as config_resolve_scope
 from .ddl import ensure_schema
+from .derived_metrics import derive_metrics
 from .loader import BulkLoader, LoadReport
 from .parser import FilingParser, ExtractionResult, filing_identity
+from .xbrl_companyfacts import (
+    fetch_company_facts,
+    normalize_company_facts,
+    resolve_calendar,
+)
 from .ufgs_extract import (
     audit_status_for,
     extract_ufgs,
@@ -53,6 +59,7 @@ __all__ = [
     "parse_all",
     "apply_ufgs",
     "buffer_all",
+    "stage_xbrl_facts",
     "load_all",
     "run_pipeline",
     "PipelineReport",
@@ -268,10 +275,42 @@ def apply_ufgs(result: ExtractionResult, path: Path) -> ExtractionResult:
 # Stage 3: Buffering (Parquet spill)
 # ---------------------------------------------------------------------------
 
+def stage_xbrl_facts(
+    stage: StageBuffer,
+    issuers: Iterable[tuple[str, str]],
+    fetch: Callable[[str], dict[str, Any]] = fetch_company_facts,
+) -> dict[str, Any]:
+    """Stage SEC Company Facts for each ``(ticker, cik)``: STATED rows, DERIVED rows, links.
+
+    Call after the issuers' filings were added with :meth:`StageBuffer.add_result`
+    (so facts can be linked to them) and before ``spill``. One issuer's fetch
+    failing does not stop the others, and its numbers are *not* taken from the
+    HTML instead: they are reported under ``failed`` and stay a gap. Returns
+    ``{"issuers": {ticker: counts}, "failed": {ticker: reason}}``.
+    """
+    report: dict[str, Any] = {"issuers": {}, "failed": {}}
+    for ticker, cik in sorted(set(issuers)):
+        try:
+            payload = fetch(cik)
+            facts = normalize_company_facts(
+                payload, ticker=ticker, expected_cik=cik,
+                calendar=resolve_calendar(ticker, str(cik).zfill(10), payload))
+            derived = derive_metrics(facts)
+        except Exception as exc:  # noqa: BLE001 - one issuer's outage must not lose the others
+            log.warning("XBRL facts for %s (CIK %s) unavailable: %s", ticker, cik, exc)
+            report["failed"][ticker] = f"{type(exc).__name__}: {exc}"[:200]
+            continue
+        report["issuers"][ticker] = {
+            "stated": len(facts), "derived": len(derived), **stage.add_company_facts(facts + derived)}
+    return report
+
+
 def buffer_all(
     results: list[ExtractionResult],
     staging_dir: Path,
     batch_rows: int = 50000,
+    numbers: str = "html",
+    fetch_facts: Callable[[str], dict[str, Any]] = fetch_company_facts,
 ) -> StageBuffer:
     """Buffer extraction results to Parquet files in ``staging_dir``.
 
@@ -279,13 +318,21 @@ def buffer_all(
         results: List of ``ExtractionResult`` from individual filings.
         staging_dir: Directory to write Parquet parts to.
         batch_rows: Maximum rows per RecordBatch before flushing to disk.
+        numbers: ``"html"`` keeps the parser's statement-table figures;
+            ``"xbrl"`` takes every figure from SEC Company Facts and leaves
+            the HTML to prose and segment tables (see :meth:`StageBuffer.add_result`).
+        fetch_facts: Company Facts fetcher, replaceable for tests.
 
     Returns:
-        ``StageBuffer`` containing the staged data and report.
+        ``StageBuffer`` containing the staged data and report. With
+        ``numbers="xbrl"`` the per-issuer outcome is ``stage.xbrl_report``.
     """
     stage = StageBuffer(staging_dir, batch_rows=batch_rows)
     for result in results:
-        stage.add_result(result)
+        stage.add_result(result, numbers=numbers)
+    stage.xbrl_report = (
+        stage_xbrl_facts(stage, {(r.company["ticker"], r.company["cik"]) for r in results}, fetch_facts)
+        if numbers == "xbrl" else {})
     stage.spill()
     return stage
 
@@ -347,6 +394,7 @@ def run_pipeline(
     batch_rows: int = 50000,
     buffer_pool_bytes: int = 256 * 1024 * 1024,
     root: Path | None = None,
+    numbers: str = "html",
 ) -> PipelineReport:
     """Run the complete four-stage ingestion pipeline.
 
@@ -359,6 +407,7 @@ def run_pipeline(
         batch_rows: Max rows per RecordBatch in buffer stage.
         buffer_pool_bytes: Buffer pool size for database connection.
         root: Repository root path for resolving scope. Defaults to sandbox_engine parent.
+        numbers: ``"html"`` (default) or ``"xbrl"``; see :func:`buffer_all`.
 
     Returns:
         ``PipelineReport`` with all stage reports and timing.
@@ -400,7 +449,7 @@ def run_pipeline(
 
         # Stage 3: Buffer to Parquet
         log.info("Stage 3: Buffering to Parquet at %s...", staging_dir)
-        buffer = buffer_all(individual_results, staging_dir, batch_rows=batch_rows)
+        buffer = buffer_all(individual_results, staging_dir, batch_rows=batch_rows, numbers=numbers)
         report.buffer = buffer.report
         log.info(
             "Buffer complete: %d tables, %d batches, %.2f MB (%.2fs)",

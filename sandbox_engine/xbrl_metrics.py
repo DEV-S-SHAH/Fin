@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-__all__ = ["METRICS", "METRIC_WORDS", "Metric", "find_metrics"]
+__all__ = ["METRICS", "METRIC_WORDS", "Metric", "WEAK_PHRASES", "find_metrics"]
 
 
 @dataclass(frozen=True)
@@ -125,6 +125,9 @@ METRIC_WORDS: tuple[tuple[str, re.Pattern], ...] = tuple(
 _WEAK = frozenset({r"\bcash\b", r"\bprofit\b", r"\bsales\b", r"\bassets\b", r"\bliabilities\b", r"\bequity\b",
                    r"\bdebt\b", r"receivables?", r"\bdividends?\b", r"\bearnings\b(?! per)", r"administration",
                    r"depreciation", r"amortization"})
+
+#: Public name for the bare-noun phrases above.
+WEAK_PHRASES = _WEAK
 
 #: One phrase naming several metrics at once.
 _COMPOSITES: tuple[tuple[re.Pattern, tuple[str, ...]], ...] = (
