@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .provenance import DERIVED, EXTERNAL, GAP, INFERRED, REFUSED, STATED
+from .provenance import DERIVED, EXTERNAL, GAP, INFERRED, PARTIAL, REFUSED, STATED, _CITATION
 
 __all__ = [
     "EVAL_SET_PATH",
@@ -122,6 +122,13 @@ class EvalAnswer:
     ungrounded_figures: tuple[str, ...] = ()
     uncited_sentences: tuple[str, ...] = ()
     misattributed: tuple[str, ...] = ()
+    #: citations the answer made, and how many resolved to an entry the
+    #: retrieval code issued (the ledger). Traceability is traced / total.
+    citations_total: int = 0
+    citations_traced: int = 0
+    untraceable: tuple[str, ...] = ()
+    #: machinery that leaked into the prose (labels, JSON, fences, placeholders)
+    prose_defects: tuple[str, ...] = ()
     error: str = ""
 
     @property
@@ -155,6 +162,14 @@ class EvalScore:
     refused: int = 0
     #: answers whose verdict the server did not report at all
     unreported_verdict: int = 0
+    #: answers disclosed with declared gaps (ADR-0010): not a refusal
+    partial: int = 0
+    #: citations that resolved to a ledger entry / all citations; target 100%
+    citations_traced: int = 0
+    citations_total: int = 0
+    untraceable: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
+    #: answers whose prose carries machinery rather than analysis; target 0
+    prose_defects: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
     #: rows the runner could not ask at all, so were never scored
     errors: list[tuple[str, str]] = field(default_factory=list)
 
@@ -166,6 +181,9 @@ class EvalScore:
             f"ungrounded figures     {len(self.ungrounded_figures)}  (target 0)",
             f"uncited sentences      {len(self.uncited_sentences)}  (target 0)",
             f"misattributed issuers  {len(self.misattributed)}  (target 0)",
+            f"partial disclosures    {self.partial}",
+            f"citation traceability  {self.citations_traced}/{self.citations_total}  (target 100%)",
+            f"prose defects          {len(self.prose_defects)}  (target 0)",
         ]
         if self.unreported_verdict:
             lines.append(
@@ -270,6 +288,35 @@ def provenance_match_rate(
     return matched, len(questions)
 
 
+#: Machinery that belongs to the pipeline, not to an analyst's prose.
+_PROSE_DEFECTS = (
+    ("provenance label", re.compile(r"\b(?:STATED|DERIVED|INFERRED|EXTERNAL)\s*[\u00b7|:]\s")),
+    ("code fence", re.compile(r"```")),
+    ("evidence header", re.compile(r"EVIDENCE\s+[\u2014-]\s+every line")),
+    ("json fragment", re.compile(r"\{\s*\"[^\"]+\"\s*:")),
+    ("placeholder", re.compile(r"(?<![\w'])(?:None|null|nan|undefined|NaN)(?![\w'])")),
+    ("template marker", re.compile(r"<DOT>|\{\{|\}\}|<\w+>")),
+)
+
+
+def prose_defects(text: str) -> tuple[str, ...]:
+    """Names of the machinery leaks in *text*, ignoring citation brackets."""
+    body = _CITATION.sub(" ", text or "")
+    return tuple(name for name, rx in _PROSE_DEFECTS if rx.search(body))
+
+
+def contract_breaches(result: "EvalScore") -> int:
+    """Count of everything that is a target of zero, plus untraceable citations."""
+    return (
+        len(result.errors)
+        + len(result.ungrounded_figures)
+        + len(result.uncited_sentences)
+        + len(result.misattributed)
+        + len(result.untraceable)
+        + len(result.prose_defects)
+    )
+
+
 def score(
     questions: Sequence[EvalQuestion],
     answers: Mapping[str, EvalAnswer],
@@ -297,8 +344,16 @@ def score(
             result.uncited_sentences.append((question.id, answer.uncited_sentences))
         if answer.misattributed:
             result.misattributed.append((question.id, answer.misattributed))
+        result.citations_total += answer.citations_total
+        result.citations_traced += answer.citations_traced
+        if answer.untraceable:
+            result.untraceable.append((question.id, answer.untraceable))
+        if answer.prose_defects:
+            result.prose_defects.append((question.id, answer.prose_defects))
         if answer.verdict == REFUSED:
             result.refused += 1
+        elif answer.verdict == PARTIAL:
+            result.partial += 1
         elif not answer.verdict:
             result.unreported_verdict += 1
     return result
@@ -350,10 +405,22 @@ def _to_answer(question: EvalQuestion, response: Mapping[str, Any]) -> EvalAnswe
         for v in verdicts
         if v.get("provenance") in (STATED, DERIVED) and not v.get("cites")
     )
+    issued = set((response.get("tag_map") or {}).keys())
+    cited = [str(c) for v in verdicts for c in (v.get("cites") or ())]
+    unknown = [str(c) for v in verdicts for c in (v.get("unknown_cites") or ())]
+    # A cite is traced only if the retrieval code issued it. When the response
+    # carries no tag map, the grader's own known/unknown split is all there is.
+    traced = [c for c in cited if not issued or c in issued]
+    untraced = sorted(set(unknown) | {c for c in cited if issued and c not in issued})
+    text = str(response.get("answer", "") or response.get("text", ""))
     return EvalAnswer(
         question_id=question.id,
         tags=tags,
-        answer=str(response.get("answer", "") or response.get("text", "")),
+        answer=text,
+        citations_total=len(cited) + len(unknown),
+        citations_traced=len(traced),
+        untraceable=tuple(untraced),
+        prose_defects=prose_defects(text),
         # Defaulted to "" rather than to a verdict: a server that predates the
         # field, or a stub that omits it, must be reported as *unknown* and
         # never as a pass.
@@ -394,12 +461,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - live r
     # that misses any of them is a failure whatever the rate came out at. A run
     # with errors is worse than a failure -- nothing was measured -- so both
     # exit non-zero.
-    breaches = (
-        len(result.errors)
-        + len(result.ungrounded_figures)
-        + len(result.uncited_sentences)
-        + len(result.misattributed)
-    )
+    breaches = contract_breaches(result)
     if breaches:
         print(
             f"\n{breaches} contract breach(es) outside the headline rate. "

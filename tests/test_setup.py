@@ -135,6 +135,7 @@ class KeyShapeTest(unittest.TestCase):
             path = Path(tmp) / ".env"
             with mock.patch.object(setup_helper, "check_key", return_value=(False, "403 refused")), \
                  mock.patch.object(setup_helper, "ENV_PATH", path), \
+                 mock.patch.dict(os.environ, {"NVIDIA_API_KEY": ""}), \
                  mock.patch("getpass.getpass", return_value=FAKE_KEY):
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     code = setup_helper.main([])

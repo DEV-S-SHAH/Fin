@@ -262,6 +262,56 @@ class SecondaryMetricTests(unittest.TestCase):
         self.assertIn("misattributed issuers  1", text)
 
 
+class TraceabilityAndProseTests(unittest.TestCase):
+    """Every citation resolves to the ledger, and the prose carries no machinery."""
+
+    @staticmethod
+    def _response(text, cites, tag_map, unknown=(), verdict="SUPPORTED"):
+        return {
+            "text": text, "verdict": verdict, "tag_map": tag_map,
+            "provenance": [{"text": text, "provenance": "STATED", "cites": list(cites),
+                            "unknown_cites": list(unknown)}],
+        }
+
+    def _score(self, response):
+        from sandbox_engine.eval_set import EvalQuestion
+        # Built inline: these metrics do not depend on EVAL_SET.md being present.
+        q = EvalQuestion("S1", "What was Apple's revenue?", "STATED",
+                         frozenset({frozenset({"STATED"})}), "", "", "")
+        return run(lambda _q: response, [q])
+
+    def test_a_citation_that_resolves_is_traced(self):
+        r = self._score(self._response("Revenue was 416,161 [E1].", ["E1"], {"E1": "n1"}))
+        self.assertEqual((r.citations_traced, r.citations_total), (1, 1))
+        self.assertEqual(r.untraceable, [])
+        self.assertIn("citation traceability  1/1", r.summary())
+
+    def test_a_citation_outside_the_ledger_is_untraceable(self):
+        r = self._score(self._response("Revenue was 416,161 [E9].", ["E1"], {"E1": "n1"}, unknown=["E9"]))
+        self.assertEqual(r.citations_traced, 1)
+        self.assertEqual(r.citations_total, 2)
+        self.assertEqual(r.untraceable, [("S1", ("E9",))])
+
+    def test_machinery_in_the_prose_is_a_defect(self):
+        for leak in ("STATED · Revenue", "```json", "EVIDENCE \u2014 every line", "{\"tag\": 1}", "None", "<DOT>"):
+            with self.subTest(leak=leak):
+                r = self._score(self._response(f"Revenue was 416,161 [E1]. {leak}", ["E1"], {"E1": "n"}))
+                self.assertTrue(r.prose_defects, leak)
+
+    def test_clean_prose_has_no_defects(self):
+        r = self._score(self._response("Revenue was 416,161 [E1]. It grew 6%.", ["E1"], {"E1": "n"}))
+        self.assertEqual(r.prose_defects, [])
+
+    def test_partial_is_counted_and_is_not_a_refusal(self):
+        r = self._score(self._response("Revenue was 416,161 [E1].", ["E1"], {"E1": "n"}, verdict="PARTIAL"))
+        self.assertEqual((r.partial, r.refused), (1, 0))
+
+    def test_a_contract_breach_includes_untraceable_citations_and_prose_defects(self):
+        from sandbox_engine.eval_set import contract_breaches
+        r = self._score(self._response("Revenue was 416,161 [E9]. None", ["E1"], {"E1": "n"}, unknown=["E9"]))
+        self.assertGreaterEqual(contract_breaches(r), 2)
+
+
 class RunLoopTests(unittest.TestCase):
     """The loop, driven by a stub. This is the part that needed a model before."""
 

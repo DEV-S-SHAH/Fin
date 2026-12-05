@@ -162,7 +162,9 @@ class FormattingTests(unittest.TestCase):
         self.assertEqual(fr._amount(f, 6), "-$1,234 million")
 
     def test_the_restated_sentence_still_grades_supported(self):
-        src = Source(node_id="m", label="Net Sales", form_type="10-K", fiscal_year="2025", ticker="TEST")
+        # period_end is the date the sentence states: the verifier (ADR-0010) checks dates too.
+        src = Source(node_id="m", label="Net Sales", form_type="10-K", fiscal_year="2025", ticker="TEST",
+                     period_end="2025-09-27")
         ev = [Evidence(tag="E1", text="Net Sales: Reported value=416,161.00 USD", source=src)]
         text = ("Test Co (TEST) reported total net sales of $416,161 million ($416.2 billion) "
                 "for the fiscal year ended September 27, 2025 [E1].")

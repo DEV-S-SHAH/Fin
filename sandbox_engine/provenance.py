@@ -61,6 +61,12 @@ __all__ = [
     "SUPPORTED",
     "QUALIFIED",
     "REFUSED",
+    "PARTIAL",
+    "FIGURE_TOLERANCE",
+    "extract_dates",
+    "strip_ungrounded",
+    "verify_answer",
+    "VerifiedAnswer",
     "provenance_verdict",
     "EvidenceGrader",
     "SECGradingAdapter",
@@ -81,6 +87,9 @@ _ALL_TAGS = (STATED, DERIVED, INFERRED, EXTERNAL, GAP)
 SUPPORTED = "SUPPORTED"
 QUALIFIED = "QUALIFIED"
 REFUSED = "REFUSED"
+#: Some of the answer is verified and the rest is a *declared* gap: a metric or
+#: period the retrieval code itself recorded as unreported (ADR-0010).
+PARTIAL = "PARTIAL"
 
 # ---------------------------------------------------------------------------
 # Citations
@@ -339,6 +348,51 @@ def _derivable(figure: str, operands: set[float]) -> bool:
                     return True
     return False
 
+
+
+#: Relative tolerance for a restated figure (ADR-0010): rounding, not invention.
+FIGURE_TOLERANCE = 0.001
+
+
+def _within_tolerance(figure: str, grounded: set[float]) -> bool:
+    """Is *figure* within :data:`FIGURE_TOLERANCE` of a grounded figure, at any filing scale?"""
+    value = normalise_number(figure)
+    if value is None:
+        return False
+    core = figure.strip().rstrip("%").replace(",", "")
+    if "." in core and len(core.split(".", 1)[1]) > 4:
+        return False  # more precision than a restatement can justify
+    for base in grounded:
+        for step in _SCALE_STEPS:
+            target = base / step
+            if target and abs(value - target) <= FIGURE_TOLERANCE * abs(target):
+                return True
+    return False
+
+
+_MONTHS = {m: i for i, m in enumerate(
+    ("january", "february", "march", "april", "may", "june", "july", "august",
+     "september", "october", "november", "december"), 1)}
+_MONTH_NAMES = "|".join(_MONTHS)
+_DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_DATE_LONG = re.compile(
+    rf"\b({_MONTH_NAMES})\s+(?:(\d{{1,2}})(?:st|nd|rd|th)?,?\s+)?(\d{{4}})\b", re.IGNORECASE)
+
+
+def extract_dates(text: str) -> set[tuple[int, int, int]]:
+    """Dates in *text* as ``(year, month, day)``; day is 0 when only month and year are given."""
+    found: set[tuple[int, int, int]] = set()
+    text = "" if text is None else str(text)      # a Source may carry a datetime.date
+    for y, m, d in _DATE_ISO.findall(text):
+        found.add((int(y), int(m), int(d)))
+    for mon, day, year in _DATE_LONG.findall(text):
+        found.add((int(year), _MONTHS[mon.lower()], int(day) if day else 0))
+    return found
+
+
+def _date_grounded(date: tuple[int, int, int], ground: set[tuple[int, int, int]]) -> bool:
+    y, m, d = date
+    return any(gy == y and gm == m and (d == 0 or gd == d) for gy, gm, gd in ground)
 
 # ---------------------------------------------------------------------------
 # Source
@@ -907,6 +961,11 @@ class Verdict:
     reason: str = ""
     unknown_cites: list[str] = field(default_factory=list)
     misattributed: list[str] = field(default_factory=list)
+    #: A GAP the retrieval code disclosed (the sentence cites only ledger
+    #: entries the code tagged GAP). The model cannot set this: it is derived
+    #: from the provenance of the cited evidence.
+    declared: bool = False
+    ungrounded_dates: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -922,6 +981,7 @@ class GradedAnswer:
     invented_tags: list[str] = field(default_factory=list)
     ungrounded_figures: list[str] = field(default_factory=list)
     misattributed: list[str] = field(default_factory=list)
+    ungrounded_dates: list[str] = field(default_factory=list)
 
     @property
     def mix(self) -> dict[str, int]:
@@ -940,6 +1000,9 @@ class GradedAnswer:
         if self.ungrounded_figures:
             uniq = sorted(set(self.ungrounded_figures))
             out.append("figures not present in any cited source: " + ", ".join(uniq))
+        if self.ungrounded_dates:
+            out.append("dates not present in any cited source: "
+                       + ", ".join(sorted(set(self.ungrounded_dates))))
         if self.misattributed:
             uniq = sorted(set(self.misattributed))
             out.append(
@@ -962,8 +1025,11 @@ def provenance_verdict(graded: GradedAnswer) -> str:
     module, because every consumer needs the same reduction and a caller that
     derives its own gets a different answer.
 
-    **Refusal dominates.** An answer with one ``GAP`` sentence among nine
-    ``STATED`` ones is :data:`REFUSED`, not :data:`QUALIFIED`. A partial pass is
+    **Refusal dominates, except for declared gaps (ADR-0010).** A *declared*
+    gap is a sentence citing only ledger entries the retrieval code tagged
+    ``GAP``; beside verified sentences it makes the answer :data:`PARTIAL`.
+    Every other ``GAP`` still refuses: an answer with one invented ``GAP``
+    sentence among nine ``STATED`` ones is :data:`REFUSED`, not :data:`QUALIFIED`. A partial pass is
     the failure mode this whole module exists to prevent: the reader takes the
     nine good sentences and misses the one that was invented. So the refusal
     conditions are checked first and nothing weakens them:
@@ -993,8 +1059,13 @@ def provenance_verdict(graded: GradedAnswer) -> str:
         return REFUSED
     if graded.violations():
         return REFUSED
-    if any(v.provenance == GAP for v in graded.verdicts):
+    if any(v.provenance == GAP and not v.declared for v in graded.verdicts):
         return REFUSED
+    if all(v.provenance == GAP for v in graded.verdicts):
+        # Nothing verified is left once the declared gaps are set aside.
+        return REFUSED
+    if any(v.provenance == GAP for v in graded.verdicts):
+        return PARTIAL
     if any(v.provenance in (INFERRED, EXTERNAL) for v in graded.verdicts):
         return QUALIFIED
     return SUPPORTED
@@ -1470,8 +1541,19 @@ def grade_answer(
             f for f in figures
             if (normalise_number(f) is not None
                 and normalise_number(f) not in cited_ground
-                and not _restates(f, cited_ground))
+                and not _restates(f, cited_ground)
+                and not _within_tolerance(f, cited_ground))
         ]
+        cited_dates: set[tuple[int, int, int]] = set()
+        for c in known:
+            ev = by_tag[c]
+            cited_dates |= extract_dates(ev.text) | extract_dates(ev.source.cite())
+            cited_dates |= extract_dates(ev.source.period_end) | extract_dates(ev.source.filing_date)
+        bad_dates = [
+            f"{y:04d}-{m:02d}" + (f"-{d:02d}" if d else "")
+            for (y, m, d) in sorted(extract_dates(sentence))
+            if not _date_grounded((y, m, d), cited_dates)
+        ] if known else []
         # A figure check cannot see the worst error there is. Apple's net sales
         # restated as Microsoft's is not an ungrounded number -- it is a real
         # one, read off a real line -- so a sentence that names an issuer the
@@ -1494,6 +1576,7 @@ def grade_answer(
                 ungrounded=ungrounded,
                 unknown_cites=unknown,
                 misattributed=misattributed,
+                ungrounded_dates=bad_dates,
             )
         )
         cited_grounds.append(cited_ground)
@@ -1520,6 +1603,18 @@ def grade_answer(
                 + ", ".join(cited_by)
                 + ")"
             )
+            continue
+        if v.ungrounded_dates:
+            v.provenance = GAP
+            v.reason = "date(s) not present in any cited source: " + ", ".join(v.ungrounded_dates)
+            continue
+        if (v.cites and not v.ungrounded
+                and all(by_tag[c].provenance == GAP for c in v.cites)):
+            # The code, not the model, said this is missing; repeating it is
+            # disclosure. A figure beside it is not covered (ungrounded above).
+            v.provenance = GAP
+            v.declared = True
+            v.reason = "discloses a gap the retrieval code recorded"
             continue
         if _EXTERNAL_MARKERS.search(s):
             v.provenance = EXTERNAL
@@ -1598,8 +1693,53 @@ def grade_answer(
             {f for v in verdicts if v.provenance != DERIVED for f in v.ungrounded}
         ),
         misattributed=sorted({i for v in verdicts for i in v.misattributed}),
+        ungrounded_dates=sorted({d for v in verdicts for d in v.ungrounded_dates}),
     )
     return graded
+
+
+def strip_ungrounded(graded: GradedAnswer) -> tuple[str, list[str]]:
+    """Drop every sentence the grader could not ground; keep verified and declared ones.
+
+    Returns ``(cleaned_text, dropped_sentences)``. This is the post-synthesis
+    block-or-strip step: a model sentence that is a fabrication never reaches the
+    reader, and what is left is re-gradable to a non-REFUSED verdict.
+    """
+    kept: list[str] = []
+    dropped: list[str] = []
+    for v in graded.verdicts:
+        if v.provenance == GAP and not v.declared:
+            dropped.append(v.text)
+        else:
+            kept.append(v.text)
+    return " ".join(kept), dropped
+
+
+@dataclass
+class VerifiedAnswer:
+    """The post-synthesis result: what may be shown, how it graded, and what was cut."""
+
+    text: str
+    graded: GradedAnswer
+    stripped: list[str] = field(default_factory=list)
+
+
+def verify_answer(answer: str, evidence: list[Evidence], question: str = "") -> VerifiedAnswer:
+    """Grade *answer*, strip every sentence that cannot be grounded, and regrade.
+
+    Deterministic and model-free. An answer with some verified sentences keeps them
+    (and any declared gaps); one with none left stays refused, exactly as graded.
+    """
+    graded = grade_answer(answer, evidence, question)
+    if graded.verdict != REFUSED or graded.gap or not graded.verdicts:
+        return VerifiedAnswer(answer, graded)
+    cleaned, dropped = strip_ungrounded(graded)
+    if not dropped or not cleaned:
+        return VerifiedAnswer(answer, graded)
+    regraded = grade_answer(cleaned, evidence, question)
+    if regraded.verdict == REFUSED:
+        return VerifiedAnswer(answer, graded)
+    return VerifiedAnswer(cleaned, regraded, dropped)
 
 
 # ---------------------------------------------------------------------------

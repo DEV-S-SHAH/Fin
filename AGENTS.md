@@ -20,7 +20,7 @@ The canonical schema is five node tables (`Company`, `Filing`, `FiscalPeriod`, `
 **Assigned by retrieval code, never by the model.**
 - Five tags: `STATED` (direct from node), `DERIVED` (arithmetic shown), `INFERRED` (hedged + leans on STATED), `EXTERNAL` (outside corpus), `GAP` (corpus lacks answer — names what/where)
 - Model may ONLY cite tags emitted by retrieval
-- Grader reduces sentences to `SUPPORTED` / `QUALIFIED` / `REFUSED` — any `GAP` → `REFUSED`
+- Grader reduces sentences to `SUPPORTED` / `QUALIFIED` / `PARTIAL` / `REFUSED` (ADR-0010). A *declared* `GAP` (a sentence citing only retrieval-issued `GAP` ledger entries) beside verified sentences → `PARTIAL`. Any other `GAP`, any violation (ungrounded figure/date, misattribution, invented tag), or nothing verified → `REFUSED`. Figures match within 0.1%.
 
 ### Deterministic SEC Ingestion
 `parser.py` = zero-LLM, deterministic. LLMs allowed downstream (cold-start, synthesis) but **must not replace SEC parsing**.

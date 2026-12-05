@@ -43,7 +43,8 @@ sys.path.insert(0, str(ROOT))
 from sandbox_engine import query_ui as q  # noqa: E402
 from sandbox_engine.coldstart_extract import ColdStartExtractor, _norm_text  # noqa: E402
 from sandbox_engine.fact_resolver import resolve_fact_answer  # noqa: E402
-from sandbox_engine.provenance import EvidenceRef, build_evidence, serialise_evidence_refs  # noqa: E402
+from sandbox_engine.eval_set import prose_defects  # noqa: E402
+from sandbox_engine.provenance import EvidenceRef, build_evidence, citation_tags, serialise_evidence_refs  # noqa: E402
 from sandbox_engine.qa_eval import QUESTIONS, grade, norm  # noqa: E402
 from sandbox_engine.router import EntityRoute, route_query  # noqa: E402
 
@@ -79,8 +80,12 @@ def eval_answering(kg) -> dict:
         row["resolver_ms"] = round((time.perf_counter() - t0) * 1000, 1)
         if res is not None:
             verdict, note = grade(expect, negative, res.text, True)
+            cited = citation_tags(res.text)
             row.update(resolver="answered", resolver_verdict=verdict, resolver_note=note,
-                       resolver_grade=res.graded.verdict, resolver_text=res.text)
+                       resolver_grade=res.graded.verdict, resolver_text=res.text,
+                       cites_total=len(cited),
+                       cites_traced=sum(1 for c in cited if c in res.tag_map),
+                       prose_defects=list(prose_defects(res.text)))
         else:
             row.update(resolver="declined")
 
@@ -131,6 +136,9 @@ def eval_answering(kg) -> dict:
             "precision": round(len(correct) / len(answered), 3) if answered else None,
             "coverage_of_positives": round(sum(1 for x in pos if x["resolver"] == "answered") / len(pos), 3),
             "supported_verdicts": sum(1 for x in answered if x.get("resolver_grade") == "SUPPORTED"),
+            "citations_total": sum(x.get("cites_total", 0) for x in answered),
+            "citations_traced": sum(x.get("cites_traced", 0) for x in answered),
+            "prose_defect_answers": sum(1 for x in answered if x.get("prose_defects")),
             "negatives_answered": [x["question"] for x in neg if x["resolver"] == "answered"],
             "p50_ms": _pct([x["resolver_ms"] for x in answered], 50),
             "p95_ms": _pct([x["resolver_ms"] for x in answered], 95),
@@ -263,6 +271,9 @@ def render(answer: dict, extraction: dict) -> str:
         f"{r['precision']:.1%} | {r['p50_ms']} / {r['p95_ms']} ms |",
         "",
         f"- Resolver answers graded SUPPORTED by the provenance grader: **{r['supported_verdicts']} / {r['answered']}**.",
+        f"- Citation traceability (every cited tag resolves to an issued ledger entry): "
+        f"**{r['citations_traced']} / {r['citations_total']}** (target 100%).",
+        f"- Answers whose prose carries pipeline machinery: **{r['prose_defect_answers']}** (target 0).",
         f"- Negative controls the resolver answered: {len(r['negatives_answered'])} "
         f"({'; '.join(r['negatives_answered']) or 'none'}). See *Eval-set defects* below.",
         "",

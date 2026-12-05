@@ -366,7 +366,7 @@
 
 .verdict--SUPPORTED { border-color: rgba(52, 211, 153, 0.32); background: var(--green-soft); }
 
-.verdict--QUALIFIED { border-color: rgba(255, 176, 32, 0.32); background: var(--amber-soft); }
+.verdict--QUALIFIED, .verdict--PARTIAL { border-color: rgba(255, 176, 32, 0.32); background: var(--amber-soft); }
 
 .verdict--REFUSED { border-color: rgba(248, 113, 113, 0.32); background: var(--red-soft); }
 
@@ -391,7 +391,7 @@
 
 .verdict--SUPPORTED .verdict__icon { color: var(--green); }
 
-.verdict--QUALIFIED .verdict__icon { color: var(--amber); }
+.verdict--QUALIFIED .verdict__icon, .verdict--PARTIAL .verdict__icon { color: var(--amber); }
 
 .verdict--REFUSED .verdict__icon { color: var(--red); }
 
@@ -399,7 +399,7 @@
 
 .verdict--SUPPORTED .verdict__label { color: var(--green); }
 
-.verdict--QUALIFIED .verdict__label { color: var(--amber); }
+.verdict--QUALIFIED .verdict__label, .verdict--PARTIAL .verdict__label { color: var(--amber); }
 
 .verdict--REFUSED .verdict__label { color: var(--red); }
 
@@ -2407,6 +2407,7 @@ table.data td.mono { font-family: var(--font-mono); font-size: var(--text-xs); }
 .msg__answer .verdict--SUPPORTED .mixbar { max-width: 120px; height: 3px; margin-top: 2px; }
 
 .msg__answer .verdict--QUALIFIED,
+.msg__answer .verdict--PARTIAL,
 .msg__answer .verdict--REFUSED,
 .msg__answer .verdict--SYNTHESISED { order: 0; padding: 10px 14px; border-radius: 12px; }
 

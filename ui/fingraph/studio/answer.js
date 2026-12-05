@@ -32,6 +32,10 @@ const VERDICTS = {
     label: "Qualified",
     desc: "Nothing failed, but part of the answer is hedged or reaches past the filings."
   },
+  PARTIAL: {
+    label: "Partial",
+    desc: "Everything stated is backed by cited filings. A metric or period the filings do not report is flagged inline as a gap."
+  },
   REFUSED: {
     label: "Refused",
     desc: "At least one sentence is not supported by the evidence it cites."
@@ -362,7 +366,7 @@ class AnswerView {
     const spec = verdict ? res.route === "GENERAL" && GENERAL_VERDICT[verdict] || VERDICTS[verdict] || { label: verdict, desc: "the grader returned a verdict this page does not know" } : null;
     const mix = res.provenance_mix || {};
     const mixKeys = Object.keys(mix).sort();
-    const tone = verdict === "REFUSED" ? "bad" : sum.kind === "general" || verdict === "QUALIFIED" ? "warn" : "ok";
+    const tone = verdict === "REFUSED" ? "bad" : sum.kind === "general" || verdict === "QUALIFIED" || verdict === "PARTIAL" ? "warn" : "ok";
     const docs = sum.docs === 1 ? "1 document" : `${sum.docs} documents`;
     const head = [
       el("span", { class: "provline__dot", "aria-hidden": "true" }),
