@@ -111,13 +111,33 @@ def test_decide_outside_a_request_does_not_cache(monkeypatch):
     assert len(calls) == 2
 
 
-def test_decide_and_classify_agree(monkeypatch):
+def test_nested_scopes_share_one_lookup(monkeypatch):
+    from sandbox_engine import question_type as qt, router
+
+    calls = []
+    monkeypatch.setattr(router, "named_companies", lambda q, *a, **k: calls.append(q) or [])
+    with qt.request_scope():          # the stream handler
+        qt.decide("blue")
+        with qt.request_scope():      # ask_rag's wrapper
+            qt.decide("blue")
+    assert len(calls) == 1
+
+
+def test_company_count_comes_from_the_names_found(monkeypatch):
     from sandbox_engine import question_type as qt, router
 
     monkeypatch.setattr(router, "named_companies", lambda q, *a, **k: ["a", "b"])
-    q = "Compare Apple and Microsoft revenue in 2024"
-    assert qt.decide(q).type is qt.classify_question(q, company_count=2).type is T.CROSS_COMPANY
-    assert qt.decide(q).company_count == 2
+    plan = qt.decide("Compare Apple and Microsoft revenue in 2024")
+    assert plan.type is T.CROSS_COMPANY and plan.company_count == 2
+
+
+def test_the_corpus_resolver_only_sees_questions_the_classifier_sent_it():
+    """Classifier and corpus_answers cues agree: its form-type and item phrasing is CORPUS_EVENT/STRUCTURAL."""
+    from sandbox_engine.corpus_answers import _FORM_TYPES
+
+    for q in ("Which form types are present?", "What form types are in the corpus?"):
+        assert _FORM_TYPES.search(q)
+        assert classify_question(q).type in (T.CORPUS_EVENT, T.STRUCTURAL), q
 
 
 def test_telemetry_reads_the_decision_it_does_not_recompute(monkeypatch):

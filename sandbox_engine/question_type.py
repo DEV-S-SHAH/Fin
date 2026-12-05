@@ -224,7 +224,14 @@ _REQUEST: "contextvars.ContextVar[dict[str, QuestionPlan] | None]" = contextvars
 
 @contextlib.contextmanager
 def request_scope() -> Iterator[None]:
-    """Make :func:`decide` compute once per question for the length of one request."""
+    """Make :func:`decide` compute once per question for the length of one request.
+
+    Re-entrant: a scope opened inside another (the stream handler around
+    ``ask_rag``) joins it, so the two share one cache.
+    """
+    if _REQUEST.get() is not None:
+        yield
+        return
     token = _REQUEST.set({})
     try:
         yield

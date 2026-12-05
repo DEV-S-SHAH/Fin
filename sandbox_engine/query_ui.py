@@ -3668,9 +3668,11 @@ def _corpus_scope_intent(question: str, kg: Any) -> "Intent | None":
     merged evidence. A question that names an unknown company keeps its refusal.
     """
     qtype = _question_type(question)
-    if qtype not in ("corpus_event", "structural") or decide(question).companies:
+    if qtype not in ("corpus_event", "structural"):
         return None
     try:
+        if decide(question).companies:
+            return None
         from .router import _name_spans
 
         if not corpus_scope_applies(question, _name_spans(unquoted(question))):
@@ -4489,8 +4491,6 @@ def _question_plan(question: str) -> "dict[str, str]":
     Raises if the decision cannot be made; callers decide how to report that.
     It never picks a company or a tag.
     """
-    from .question_type import decide
-
     plan = decide(question)
     return {"question_type": plan.type.value, "question_strategy": plan.strategy.value}
 
@@ -4543,12 +4543,8 @@ def _with_question_type(fn: "Callable[..., dict[str, Any]]") -> "Callable[..., d
                 question = str((kwargs.get("question") if "question" in kwargs
                                 else (args[1] if len(args) > 1 else "")) or "")
                 if isinstance(result, dict) and "question_type" not in result:
-                    try:
+                    if _question_type(question) is not None:
                         result.update(_question_plan(question))
-                    except Exception as exc:
-                        log.error("question classification failed (%s: %s)", type(exc).__name__, exc,
-                                  exc_info=True)
-                        _CLASSIFICATION_ERROR.set(type(exc).__name__)
             degraded = _COLDSTART_DEGRADED.get()
             failed = _CLASSIFICATION_ERROR.get()
         finally:
@@ -4608,7 +4604,7 @@ def ask_rag(
     # A pinned subject is the one company this question is about; another name
     # in it is context ("how does it compete with Google"), not a co-subject.
     if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START) and not scope_ticker:
-        names = list(decide(question).companies)
+        names = list(decide(question).companies) if _question_type(question) is not None else []
         if len(names) >= 2:
             return _multi_company_response(question, names, timer)
 
@@ -5650,8 +5646,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _run_sse(self, *args: Any, **kwargs: Any) -> None:
         """Stream one answer; the question is decided once for the whole stream."""
-        with request_scope():
-            self._run_sse_stream(*args, **kwargs)
+        err_token = _CLASSIFICATION_ERROR.set(None)
+        try:
+            with request_scope():
+                self._run_sse_stream(*args, **kwargs)
+        finally:
+            _CLASSIFICATION_ERROR.reset(err_token)
 
     def _run_sse_stream(
         self,
