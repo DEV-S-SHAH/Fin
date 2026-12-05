@@ -69,7 +69,7 @@ BUFFER_POOL_BYTES = int(os.environ.get("LADYBUG_BUFFER_POOL_BYTES", 256 * 1024 *
 
 #: Hard RAM budget for a staged load (ADR-0007): the engine buffer pool plus the
 #: Arrow batches the loader holds at once must fit in it. The loader derives its
-#: batch size from this, and caps the buffer pool at half of it.
+#: batch size from this, and caps the buffer pool at 60% of it.
 MEMORY_BUDGET_BYTES = int(os.environ.get("FINGRAPH_MEMORY_BUDGET_BYTES", 500 * 1024 * 1024))
 
 #: Width of ``NarrativeChunk.embedding``. Fixed in the DDL, so changing it means

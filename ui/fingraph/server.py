@@ -1184,7 +1184,7 @@ class _NextHandler(_legacy._Handler):
             # Public and read-only like /api/landing/snapshot: counts, index
             # state and which tickers are indexed. No filing text, no secrets.
             from sandbox_engine.status import graph_status
-            return self._json(graph_status(lambda q: self.kg.execute(q)))
+            return self._json(graph_status(self.kg.execute))
         if p == "/api/federated/dbs":
             return self._api_federated_dbs()
         if p == "/api/markets":

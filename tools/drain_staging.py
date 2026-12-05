@@ -380,6 +380,10 @@ def _write_overlay_to_lbug(
         entity_type = attrs.get("entity_type", "")
         table = _ENTITY_TABLE.get(entity_type)
         if table is None:
+            # ADR-0007 dropped the Competitor/Supplier/Customer tables; say so
+            # rather than lose the overlay node without a trace.
+            log.warning("cold-start %s node %s has no table in the canonical schema; not drained",
+                        entity_type or "untyped", node_id)
             continue
 
         # Check existing before inserting to avoid the BulkLoader hang described
