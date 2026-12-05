@@ -9,13 +9,12 @@ future; neither is sourced, so both are refused and say why.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
-import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
+from . import yahoo
 from .provenance import EXTERNAL, Evidence, Source
 from .sec_facts import FactsAnswer
 
@@ -44,21 +43,13 @@ def market_kind(question: str) -> Optional[str]:
     return None
 
 
-_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range=1d&interval=1d"
-
-
 def fetch_quote(ticker: str) -> Optional[dict[str, Any]]:
     """The latest Yahoo Finance quote for *ticker*, or ``None``. Never raises."""
-    from .company_profile import _yahoo_get
-
-    try:
-        meta = json.loads(_yahoo_get(_CHART.format(ticker=urllib.parse.quote(ticker)), 2.5))[
-            "chart"]["result"][0]["meta"]
-        return {"price": float(meta["regularMarketPrice"]), "currency": meta.get("currency") or "USD",
-                "time": int(meta.get("regularMarketTime") or 0)}
-    except Exception as exc:
-        log.info("Yahoo quote unavailable for %s: %s", ticker, exc)
+    quote = yahoo.quote(ticker, timeout=2.5)
+    if quote is None:
+        log.info("Yahoo quote unavailable for %s", ticker)
         return None
+    return {"price": quote["price"], "currency": quote["currency"], "time": quote["time"]}
 
 
 _WHY = {

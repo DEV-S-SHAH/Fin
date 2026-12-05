@@ -37,7 +37,7 @@ from .company_resolver import (
     KIND_UNLISTED_FILER,
     CompanyRecord,
 )
-from . import sec_http
+from . import sec_http, yahoo
 from .general_answer import _external_grade, _verdict_rows
 
 __all__ = [
@@ -103,23 +103,12 @@ def fetch_sec_submissions(cik: str) -> Optional[dict[str, Any]]:
 
 
 _YAHOO_SEARCH = "https://query2.finance.yahoo.com/v1/finance/search?q={q}&quotesCount=5&newsCount=0"
-_WEB_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; FinGraph)", "Accept": "application/json"}
-
-
-def _yahoo_get(url: str, timeout: float) -> bytes:
-    from .ssrf import DEFAULT_CONFIG, safe_urlopen, validate_url
-
-    valid, error = validate_url(url, DEFAULT_CONFIG)
-    if not valid:
-        raise ValueError(f"SSRF validation failed for {url}: {error}")
-    with safe_urlopen(url, timeout=timeout, config=DEFAULT_CONFIG, headers=_WEB_HEADERS) as resp:
-        return resp.read()
 
 
 def fetch_web_summary(
     ticker: str,
     *,
-    http_get: Callable[[str, float], bytes] = _yahoo_get,
+    http_get: Optional[Callable[[str, float], bytes]] = None,
 ) -> Optional[dict[str, Any]]:
     """Exchange, sector and industry for *ticker* from Yahoo Finance search.
 
@@ -129,6 +118,7 @@ def fetch_web_summary(
     """
     if not ticker:
         return None
+    http_get = http_get or yahoo.get
     url = _YAHOO_SEARCH.format(q=urllib.parse.quote(ticker))
     try:
         quotes = json.loads(http_get(url, PROFILE_FETCH_TIMEOUT)).get("quotes") or []

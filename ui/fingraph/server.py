@@ -74,14 +74,8 @@ from sandbox_engine.shutdown import (
     restore_signal_handlers,
     serve_until_signalled,
 )
-from sandbox_engine.observability import (
-    get_request_id,
-    record_yahoo_fetch,
-    record_external_api_failure,
-    record_retry,
-    record_rate_limit_rejection,
-)
-from sandbox_engine.ssrf import DEFAULT_CONFIG, SSRFConfig, validate_url
+from sandbox_engine import catalogue, yahoo
+from sandbox_engine.ssrf import SSRFConfig, validate_url
 from urllib.error import URLError
 
 
@@ -334,52 +328,8 @@ def default_ui_port() -> int:
 # ── the issuer overview ──────────────────────────────────────────────────────
 
 def companies(kg: KnowledgeGraph) -> list[dict[str, Any]]:
-    """Summarise the issuers in the graph, newest filing first.
-
-    One query returns every filing row -- a graph with three issuers holds a few
-    dozen -- and the aggregation happens here, so the page needs a single round
-    trip to build its overview.
-    """
-    try:
-        rows = kg.execute(
-            "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) "
-            "RETURN c.ticker, c.legal_name, f.form_type, "
-            "f.fiscal_year, f.fiscal_period, f.period_end_date "
-            "ORDER BY c.ticker, f.fiscal_year DESC, f.fiscal_period DESC"
-        )
-    except Exception as exc:  # a graph with no SUBMITTED edges is empty, not broken
-        log.warning("company overview unavailable: %s", exc)
-        return []
-
-    by_ticker: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
-    for ticker, name, form, fy, fp, period_end in rows:
-        key = str(ticker or "").strip().upper()
-        if not key:
-            continue
-        entry = by_ticker.setdefault(
-            key,
-            {"ticker": key, "name": str(name or key), "filings": 0,
-             "forms": [], "periods": []},
-        )
-        entry["filings"] += 1
-        form_s = str(form or "?")
-        if form_s not in entry["forms"]:
-            entry["forms"].append(form_s)
-        entry["periods"].append(
-            {"form": form_s, "fiscal_year": fy,
-             "period": fp, "period_end": str(period_end) if period_end else None}
-        )
-
-    for entry in by_ticker.values():
-        # The query sorted year-descending, so the head is the newest filing --
-        # unless a null year sorted first, which a filter also handles.
-        entry["periods"].sort(
-            key=lambda p: (str(p.get("fiscal_year") or ""), str(p.get("period_end") or "")),
-            reverse=True,
-        )
-        entry["latest"] = entry["periods"][0] if entry["periods"] else None
-        entry["forms"].sort()
-    return list(by_ticker.values())
+    """Summarise the issuers in the graph, newest filing first."""
+    return catalogue.companies(kg)
 
 
 # ── company search ───────────────────────────────────────────────────────────
@@ -399,11 +349,8 @@ def _loaded_tickers(kg: Any) -> frozenset[str]:
     cached = _loaded_tickers_cache.get(key)
     if cached is not None:
         return cached
-    try:
-        rows = kg.execute("MATCH (c:Company) RETURN c.ticker")
-        tickers = frozenset(str(row[0]).strip().upper() for row in rows if row and row[0])
-    except Exception as exc:
-        log.warning("catalog status unavailable: %s", exc)
+    tickers = catalogue.loaded_tickers(kg)
+    if tickers is None:
         return frozenset()  # not cached: retry on the next request
     _loaded_tickers_cache.set(key, tickers)
     return tickers
@@ -447,43 +394,19 @@ _markets_cache = _TTLCache(ttl_seconds=60.0, max_size=1)
 _landing_snapshot_cache = _TTLCache(ttl_seconds=600.0, max_size=1)
 
 
-def _fetch_one(ticker: str) -> dict[str, Any] | None:
-    import requests
+def _round_cents(value: Any) -> float | None:
+    return round(float(value), 2) if value is not None else None
 
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1d&range=1d"
-    
-    # Validate URL against SSRF protection
-    valid, error = validate_url(url, FINGRAPH_SSRF_CONFIG)
-    if not valid:
-        log.warning("yahoo_fetch_ssrf_blocked", extra={"ticker": ticker, "error": error, "url": url})
-        return None
-    
-    resp = requests.get(url, timeout=(5.0, 10.0), headers={"User-Agent": "Mozilla/5.0"})
-    resp.raise_for_status()
-    data = resp.json()
-    result = data.get("chart", {}).get("result")
-    if not result:
-        return None
-    meta = result[0].get("meta", {})
-    price = meta.get("regularMarketPrice")
-    if price is None:
-        return None
-    prev_close = meta.get("chartPreviousClose")
-    change = (price - prev_close) if prev_close else None
-    pct = (change / prev_close * 100) if (change is not None and prev_close) else None
-    return {
-        "ticker": ticker,
-        "price": round(float(price), 2),
-        "change": round(float(change), 2) if change is not None else None,
-        "pct": round(float(pct), 2) if pct is not None else None,
-    }
+
+def _tape_row(q: dict[str, Any]) -> dict[str, Any]:
+    return {"ticker": q["ticker"], "price": _round_cents(q["price"]),
+            "change": _round_cents(q["change"]), "pct": _round_cents(q["pct"])}
 
 
 def markets() -> list[dict[str, Any]]:
     """Live quotes for :data:`MARKET_TICKERS`, cached for a minute.
 
-    Uses Yahoo Finance's public chart API directly via requests -- one request
-    per symbol, fetched concurrently. A failure returns the last good batch
+    One request per symbol through the Yahoo client, fetched concurrently. A failure returns the last good batch
     when there is one, and an empty list otherwise.
     """
     # Check cache first
@@ -496,8 +419,8 @@ def markets() -> list[dict[str, Any]]:
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            results = list(pool.map(_fetch_one, MARKET_TICKERS))
-        rows = [r for r in results if r is not None]
+            results = list(pool.map(yahoo.quote, MARKET_TICKERS))
+        rows = [_tape_row(r) for r in results if r is not None]
     except Exception as exc:
         log.warning("market quotes unavailable: %s", exc)
         # On failure, return cached data if available (even if expired)
@@ -519,46 +442,6 @@ _company_detail_cache = _TTLCache(ttl_seconds=300.0, max_size=128)
 _company_quote_cache = _TTLCache(ttl_seconds=60.0, max_size=256)
 
 
-def _fetch_company_quote(ticker: str) -> dict[str, Any] | None:
-    """Fetch basic quote data from Yahoo Finance chart API."""
-    import requests
-
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1d&range=1d"
-    
-    # Validate URL against SSRF protection
-    valid, error = validate_url(url, FINGRAPH_SSRF_CONFIG)
-    if not valid:
-        log.warning("yahoo_fetch_ssrf_blocked", extra={"ticker": ticker, "error": error, "url": url})
-        return None
-    
-    try:
-        resp = requests.get(url, timeout=(5.0, 10.0), headers=_YAHOO_HEADERS)
-        resp.raise_for_status()
-        data = resp.json()
-        result = data.get("chart", {}).get("result")
-        if not result:
-            return None
-        meta = result[0].get("meta", {})
-        price = meta.get("regularMarketPrice")
-        if price is None:
-            return None
-        prev_close = meta.get("chartPreviousClose")
-        change = (price - prev_close) if prev_close else None
-        pct = (change / prev_close * 100) if (change is not None and prev_close) else None
-        return {
-            "ticker": ticker,
-            "price": round(float(price), 2),
-            "change": round(float(change), 2) if change is not None else None,
-            "pct": round(float(pct), 2) if pct is not None else None,
-            "currency": meta.get("currency", "USD"),
-            "exchange": meta.get("exchangeName", ""),
-            "market_state": meta.get("marketState", ""),
-        }
-    except Exception as exc:
-        log.warning("company quote fetch failed for %s: %s", ticker, exc)
-        return None
-
-
 def _serialize_for_json(obj: Any) -> Any:
     """Recursively convert date/datetime/decimal objects to JSON-serializable types."""
     if obj is None or isinstance(obj, (str, int, float, bool)):
@@ -571,245 +454,6 @@ def _serialize_for_json(obj: Any) -> Any:
         return [_serialize_for_json(v) for v in obj]
     # Fallback: convert to string
     return str(obj)
-
-
-def _fetch_with_retry(
-    url: str,
-    max_retries: int = 3,
-    base_delay: float = 1.0,
-    connect_timeout: float = 5.0,
-    read_timeout: float = 15.0,
-) -> requests.Response | None:
-    """Fetch URL with exponential backoff retry.
-
-    Uses separate connect and read timeouts. Retries only transient failures
-    (429, 500, 502, 503, 504) with exponential backoff + jitter.
-    Parses Retry-After header for 429 responses. Does NOT retry on
-    client errors (400, 401, 403, 404) as they indicate non-transient issues.
-    """
-    import requests
-    import time
-    import random
-
-    RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
-    timeout = (connect_timeout, read_timeout)
-    request_id = get_request_id()
-
-    for attempt in range(max_retries):
-        try:
-            resp = requests.get(url, timeout=timeout, headers=_YAHOO_HEADERS)
-            if resp.status_code == 429:
-                record_yahoo_fetch(success=False)
-                record_rate_limit_rejection("yahoo_finance")
-                record_external_api_failure("yahoo_finance", "rate_limited")
-                if attempt < max_retries - 1:
-                    # Parse Retry-After header
-                    retry_after = 1.0
-                    retry_after_hdr = resp.headers.get("Retry-After")
-                    if retry_after_hdr:
-                        try:
-                            retry_after = float(retry_after_hdr)
-                        except (ValueError, TypeError):
-                            pass
-                    # Exponential backoff + jitter, but respect Retry-After
-                    delay = max(base_delay * (2 ** attempt), retry_after) + random.uniform(0.1, 0.5)
-                    record_retry("yahoo_finance", attempt + 1)
-                    log.warning(
-                        "yahoo_rate_limit_retry",
-                        extra={
-                            "request_id": request_id,
-                            "url": url,
-                            "retry_after": retry_after,
-                            "delay_ms": round(delay * 1000, 2),
-                            "attempt": attempt + 1,
-                        },
-                    )
-                    time.sleep(delay)
-                    continue
-            elif resp.status_code in RETRY_STATUSES:
-                record_yahoo_fetch(success=False)
-                record_external_api_failure("yahoo_finance", f"http_{resp.status_code}")
-                if attempt < max_retries - 1:
-                    delay = base_delay * (2 ** attempt) + random.uniform(0.1, 0.5)
-                    record_retry("yahoo_finance", attempt + 1)
-                    log.warning(
-                        "yahoo_transient_retry",
-                        extra={
-                            "request_id": request_id,
-                            "url": url,
-                            "status_code": resp.status_code,
-                            "delay_ms": round(delay * 1000, 2),
-                            "attempt": attempt + 1,
-                        },
-                    )
-                    time.sleep(delay)
-                    continue
-            resp.raise_for_status()
-            record_yahoo_fetch(success=True)
-            return resp
-        except requests.Timeout:
-            record_yahoo_fetch(success=False)
-            record_external_api_failure("yahoo_finance", "timeout")
-            if attempt == max_retries - 1:
-                log.warning("yahoo_request_timeout", extra={"request_id": request_id, "url": url, "attempts": max_retries})
-                return None
-            delay = base_delay * (2 ** attempt) + random.uniform(0.1, 0.5)
-            record_retry("yahoo_finance", attempt + 1)
-            time.sleep(delay)
-        except requests.ConnectionError:
-            record_yahoo_fetch(success=False)
-            record_external_api_failure("yahoo_finance", "connection_error")
-            if attempt == max_retries - 1:
-                log.warning("yahoo_connection_failed", extra={"request_id": request_id, "url": url, "attempts": max_retries})
-                return None
-            delay = base_delay * (2 ** attempt) + random.uniform(0.1, 0.5)
-            record_retry("yahoo_finance", attempt + 1)
-            time.sleep(delay)
-        except requests.HTTPError as exc:
-            record_yahoo_fetch(success=False)
-            # Don't retry on client errors (4xx except 429)
-            if exc.response is not None and 400 <= exc.response.status_code < 500 and exc.response.status_code != 429:
-                record_external_api_failure("yahoo_finance", f"client_error_{exc.response.status_code}")
-                log.warning(
-                    "yahoo_client_error_no_retry",
-                    extra={"request_id": request_id, "url": url, "status_code": exc.response.status_code},
-                )
-                return None
-            record_external_api_failure("yahoo_finance", f"http_{exc.response.status_code if exc.response else 'unknown'}")
-            if attempt == max_retries - 1:
-                log.warning(
-                    "yahoo_request_failed",
-                    extra={"request_id": request_id, "url": url, "attempts": max_retries, "error": str(exc)},
-                )
-                return None
-            delay = base_delay * (2 ** attempt) + random.uniform(0.1, 0.5)
-            record_retry("yahoo_finance", attempt + 1)
-            time.sleep(delay)
-        except requests.RequestException as exc:
-            record_yahoo_fetch(success=False)
-            record_external_api_failure("yahoo_finance", "request_exception")
-            if attempt == max_retries - 1:
-                log.warning(
-                    "yahoo_request_failed",
-                    extra={"request_id": request_id, "url": url, "attempts": max_retries, "error": str(exc)},
-                )
-                return None
-            delay = base_delay * (2 ** attempt) + random.uniform(0.1, 0.5)
-            record_retry("yahoo_finance", attempt + 1)
-            time.sleep(delay)
-    return None
-
-
-# Common headers for Yahoo Finance requests
-_YAHOO_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept": "application/json, text/plain, */*",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
-    "Origin": "https://finance.yahoo.com",
-    "Referer": "https://finance.yahoo.com/",
-    "Connection": "keep-alive",
-    "Sec-Fetch-Dest": "empty",
-    "Sec-Fetch-Mode": "cors",
-    "Sec-Fetch-Site": "same-site",
-}
-
-
-def _fetch_company_detail(ticker: str) -> dict[str, Any] | None:
-    """Fetch detailed company data from Yahoo Finance quote summary API."""
-    import requests
-
-    # Use modules parameter to get all needed data in one request
-    modules = [
-        "summaryDetail",      # Market cap, P/E, beta, 52wk high/low, dividend yield
-        "financialData",      # Revenue, earnings, profit margins
-        "defaultKeyStatistics", # More valuation metrics
-        "calendarEvents",     # Earnings dates
-        "assetProfile",       # Company description, sector, employees
-        "quoteType",          # Quote type info
-    ]
-    modules_str = ",".join(modules)
-    url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{ticker}?modules={modules_str}"
-    
-    # Validate URL against SSRF protection
-    valid, error = validate_url(url, FINGRAPH_SSRF_CONFIG)
-    if not valid:
-        log.warning("yahoo_fetch_ssrf_blocked", extra={"ticker": ticker, "error": error, "url": url})
-        return None
-
-    try:
-        resp = _fetch_with_retry(url)
-        if resp is None:
-            return None
-        data = resp.json()
-        result = data.get("quoteSummary", {}).get("result")
-        if not result:
-            return None
-        return _serialize_for_json(result[0])
-    except Exception as exc:
-        log.warning("company detail fetch failed for %s: %s", ticker, exc)
-        return None
-
-
-def _fetch_chart_data(ticker: str, range_: str = "1mo", interval: str = "1d") -> dict[str, Any] | None:
-    """Fetch chart data for price history."""
-    import requests
-
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval={interval}&range={range_}"
-    
-    # Validate URL against SSRF protection
-    valid, error = validate_url(url, FINGRAPH_SSRF_CONFIG)
-    if not valid:
-        log.warning("yahoo_fetch_ssrf_blocked", extra={"ticker": ticker, "error": error, "url": url})
-        return None
-    
-    try:
-        resp = _fetch_with_retry(url)
-        if resp is None:
-            return None
-        data = resp.json()
-        result = data.get("chart", {}).get("result")
-        if not result:
-            return None
-        return _serialize_for_json(result[0])
-    except Exception as exc:
-        log.warning("chart data fetch failed for %s: %s", ticker, exc)
-        return None
-
-
-def _fetch_news(ticker: str) -> list[dict[str, Any]]:
-    """Fetch recent news for a ticker."""
-    import requests
-
-    url = f"https://query1.finance.yahoo.com/v1/finance/search?q={ticker}&quotesCount=0&newsCount=10"
-    
-    # Validate URL against SSRF protection
-    valid, error = validate_url(url, FINGRAPH_SSRF_CONFIG)
-    if not valid:
-        log.warning("yahoo_fetch_ssrf_blocked", extra={"ticker": ticker, "error": error, "url": url})
-        return []
-    
-    try:
-        resp = _fetch_with_retry(url)
-        if resp is None:
-            return []
-        data = resp.json()
-        news = data.get("news", [])
-        # Normalize news items
-        normalized = []
-        for item in news[:8]:
-            normalized.append({
-                "title": item.get("title", ""),
-                "publisher": item.get("publisher", ""),
-                "link": item.get("link", ""),
-                "thumbnail": item.get("thumbnail", {}).get("resolutions", [{}])[0].get("url", "") if item.get("thumbnail") else "",
-                "provider_publish_time": item.get("providerPublishTime", 0),
-                "uuid": item.get("uuid", ""),
-            })
-        return normalized
-    except Exception as exc:
-        log.warning("news fetch failed for %s: %s", ticker, exc)
-        return []
 
 
 def _compute_technicals(chart_data: dict[str, Any]) -> dict[str, Any]:
@@ -886,8 +530,9 @@ def _compute_technicals(chart_data: dict[str, Any]) -> dict[str, Any]:
     macd_line = None
     signal_line = None
     histogram = None
-    if ema_12 and ema_26 and len(ema_12) == len(ema_26):
-        macd_values = [a - b for a, b in zip(ema_12, ema_26)]
+    if ema_12 and ema_26:
+        # The 12-period EMA starts earlier; align both series on their last day.
+        macd_values = [a - b for a, b in zip(ema_12[-len(ema_26):], ema_26)]
         if len(macd_values) >= 9:
             signal_values = ema(macd_values, 9)
             if signal_values:
@@ -1040,23 +685,24 @@ def company_detail(ticker: str, kg: Any = None) -> dict[str, Any] | None:
     # Check quote cache (short TTL)
     quote = _company_quote_cache.get(ticker)
     if quote is None:
-        quote = _fetch_company_quote(ticker)
+        raw = yahoo.quote(ticker)
+        quote = {**_tape_row(raw), **{k: raw[k] for k in ("currency", "exchange", "market_state")}} if raw else None
         if quote:
             _company_quote_cache.set(ticker, quote)
 
     # Check detail cache (longer TTL)
     detail_cached = _company_detail_cache.get(ticker)
     if detail_cached is None:
-        detail_raw = _fetch_company_detail(ticker)
+        detail_raw = yahoo.quote_summary(ticker)
         if detail_raw:
             fundamentals = _extract_fundamentals(detail_raw)
             detail_cached = {"fundamentals": fundamentals, "raw": detail_raw}
             _company_detail_cache.set(ticker, detail_cached)
 
     # Fetch chart data for technicals (1mo, 1d interval)
-    chart_1mo = _fetch_chart_data(ticker, "1mo", "1d")
-    chart_3mo = _fetch_chart_data(ticker, "3mo", "1d")
-    chart_1y = _fetch_chart_data(ticker, "1y", "1d")
+    chart_1mo = yahoo.chart(ticker, "1mo", "1d")
+    chart_3mo = yahoo.chart(ticker, "3mo", "1d")
+    chart_1y = yahoo.chart(ticker, "1y", "1d")
 
     technicals = _compute_technicals(chart_1mo) if chart_1mo else {}
 
@@ -1071,42 +717,13 @@ def company_detail(ticker: str, kg: Any = None) -> dict[str, Any] | None:
             technicals["price_vs_sma50"] = tech_1y["price_vs_sma50"]
 
     # Fetch news
-    news = _fetch_news(ticker)
+    news = yahoo.news(ticker)
 
-    # Get company info from graph if available
-    graph_info = None
-    try:
-        if kg is not None:
-            rows = kg.execute(
-                "MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing) "
-                "RETURN f.form_type, f.fiscal_year, f.fiscal_period, f.period_end_date "
-                "ORDER BY f.fiscal_year DESC, f.fiscal_period DESC LIMIT 10",
-                {"ticker": ticker}
-            )
-            filings = [
-                {"form": form, "fiscal_year": fy, "period": fp, "period_end": pe}
-                for form, fy, fp, pe in rows
-            ]
-            graph_info = {"filings": filings, "in_graph": bool(filings)}
-        else:
-            from sandbox_engine.query_ui import KnowledgeGraph, resolve_db_path
-            kg_temp = KnowledgeGraph(resolve_db_path(), read_only=True)
-            try:
-                rows = kg_temp.execute(
-                    "MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing) "
-                    "RETURN f.form_type, f.fiscal_year, f.fiscal_period, f.period_end_date "
-                    "ORDER BY f.fiscal_year DESC, f.fiscal_period DESC LIMIT 10",
-                    {"ticker": ticker}
-                )
-                filings = [
-                    {"form": form, "fiscal_year": fy, "period": fp, "period_end": pe}
-                    for form, fy, fp, pe in rows
-                ]
-                graph_info = {"filings": filings, "in_graph": bool(filings)}
-            finally:
-                kg_temp.close()
-    except Exception:
-        graph_info = {"in_graph": False}
+    # Filings come from the caller's graph handle; opening a second one would
+    # contend for LadybugDB's lock.
+    filings = catalogue.recent_filings(kg, ticker) if kg is not None else None
+    graph_info = ({"filings": filings, "in_graph": bool(filings)} if filings is not None
+                  else {"in_graph": False})
 
     # Build response and serialize everything for JSON
     now = time.monotonic()
@@ -1656,15 +1273,7 @@ class _NextHandler(_legacy._Handler):
         if rpt is None:
             return {"error": f"Unknown report: {report_id}"}
         
-        cypher = rpt["cypher"]
-        if ticker:
-            cypher = cypher.replace(
-                "MATCH (c:Company)-[:SUBMITTED]->(f:Filing)",
-                f"MATCH (c:Company {{ticker: $ticker}})-[:SUBMITTED]->(f:Filing)"
-            )
-            params = {"ticker": ticker}
-        else:
-            params = {}
+        cypher, params = catalogue.scope_to_company(rpt["cypher"], ticker)
         
         try:
             rows = self.kg.execute(cypher, params)

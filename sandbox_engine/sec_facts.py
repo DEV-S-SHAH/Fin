@@ -170,14 +170,14 @@ def fetch_yahoo_series(ticker: str, key: str) -> list[dict[str, Any]]:
     """
     import urllib.parse
 
-    from .company_profile import _yahoo_get
+    from . import yahoo
 
     ytype = _YAHOO_TYPES.get(key)
     if not ytype or not ticker:
         return []
     url = _YAHOO_URL.format(ticker=urllib.parse.quote(ticker), type=ytype)
     try:
-        result = json.loads(_yahoo_get(url, FETCH_TIMEOUT))["timeseries"]["result"][0]
+        result = json.loads(yahoo.get(url, FETCH_TIMEOUT))["timeseries"]["result"][0]
         rows = result.get(ytype) or []
     except Exception as exc:
         log.info("Yahoo %s unavailable for %s: %s", ytype, ticker, exc)
