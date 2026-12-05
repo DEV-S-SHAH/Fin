@@ -1,6 +1,9 @@
 """Scope: which issuer a question is about, decided in one place.
 
-AGENTS.md section 2 (company isolation) is enforced here and nowhere else:
+AGENTS.md section 2 (company isolation): the rules that decide which issuer a
+question is scoped to live here, and only here. (``query_ui.route_scope`` adds
+direct answers that need no issuer, and the refusal text for ``multi_company``;
+neither chooses an issuer.)
 
 * A **pinned** subject (the issuer a session selected) is the one company the
   question is about. Another name in the question is context, never a

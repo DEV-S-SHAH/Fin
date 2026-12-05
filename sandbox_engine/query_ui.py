@@ -3655,7 +3655,8 @@ def route_scope(question: str, kg: Any, scope_ticker: "str | None" = None, *,
     return decision._replace(intent=intent)
 
 
-def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None) -> "tuple[Intent | None, Any]":
+def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None, *,
+                 resolver: "Resolver | None" = None) -> "tuple[Intent | None, Any]":
     """``(intent, routing)`` for :func:`route_scope`; kept for the transports and the route probe.
 
     ``routing`` is ``None`` when the question was answered before the router (a
@@ -3663,7 +3664,7 @@ def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None) -> "
     result when it was answered after. Shared by both transports and the route
     probe, so the three can never disagree about which path a question takes.
     """
-    decision = route_scope(question, kg, scope_ticker)
+    decision = route_scope(question, kg, scope_ticker, resolver=resolver)
     return decision.intent, decision.routing
 
 
