@@ -19,10 +19,12 @@ is ``OTHER``; only that residue may later be sent to an LLM classifier.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import re
 from datetime import date
 from enum import Enum
-from typing import NamedTuple
+from typing import Any, Iterator, NamedTuple
 
 
 class QuestionType(str, Enum):
@@ -55,6 +57,12 @@ class QuestionPlan(NamedTuple):
     type: QuestionType
     strategy: Strategy
     reason: str
+    #: Issuers the router named, set by :func:`decide`; empty from ``classify_question``.
+    companies: tuple[Any, ...] = ()
+
+    @property
+    def company_count(self) -> int:
+        return len(self.companies)
 
 
 #: Strategy per type. ``MANAGEMENT_COMMENTARY`` has no ingested source today
@@ -201,3 +209,43 @@ def _asks_future(q: str) -> bool:
 
 def _plan(t: QuestionType, reason: str) -> QuestionPlan:
     return QuestionPlan(t, STRATEGY[t], reason)
+
+
+# --------------------------------------------------------------------------
+# The decision: one answer per request
+# --------------------------------------------------------------------------
+
+#: Decisions made in the current request, by question. ``None`` outside a
+#: :func:`request_scope`, where nothing is cached so a long-lived thread never
+#: serves a stale decision.
+_REQUEST: "contextvars.ContextVar[dict[str, QuestionPlan] | None]" = contextvars.ContextVar(
+    "question_decisions", default=None)
+
+
+@contextlib.contextmanager
+def request_scope() -> Iterator[None]:
+    """Make :func:`decide` compute once per question for the length of one request."""
+    token = _REQUEST.set({})
+    try:
+        yield
+    finally:
+        _REQUEST.reset(token)
+
+
+def decide(question: str) -> QuestionPlan:
+    """The one question-type decision that routing, the ask path and telemetry share.
+
+    Names the issuers (one resolver lookup) and classifies with that count.
+    Raises when either step fails: a caller that cannot classify must say so,
+    because "no type" silently turns off every answer that depends on one.
+    """
+    cache = _REQUEST.get()
+    if cache is not None and question in cache:
+        return cache[question]
+    from .router import named_companies  # lazy: router does not import this module
+
+    names = tuple(named_companies(question))
+    plan = classify_question(question, company_count=max(1, len(names)))._replace(companies=names)
+    if cache is not None:
+        cache[question] = plan
+    return plan

@@ -83,19 +83,79 @@ def test_ask_rag_reports_the_question_type_without_changing_the_answer():
     assert res["question_type"] == "market_data" and res["question_strategy"] == "market_data"
 
 
-def test_a_classifier_failure_never_breaks_a_request(monkeypatch):
-    from sandbox_engine import query_ui, question_type
+def test_ask_rag_is_wrapped():
+    from sandbox_engine import query_ui
 
-    monkeypatch.setattr(question_type, "classify_question", lambda *a, **k: 1 / 0)
+    assert query_ui.ask_rag.__name__ == "ask_rag" and hasattr(query_ui.ask_rag, "__wrapped__")
+
+
+# --- one decision, consumed by routing, the ask path and telemetry -----------
+
+def test_decide_looks_up_the_companies_once_per_request(monkeypatch):
+    from sandbox_engine import question_type as qt, router
+
+    calls = []
+    monkeypatch.setattr(router, "named_companies", lambda q, *a, **k: calls.append(q) or [])
+    q = "How many 8-Ks did Apple file in 2025?"
+    with qt.request_scope():
+        first, second = qt.decide(q), qt.decide(q)
+    assert first is second and len(calls) == 1
+
+
+def test_decide_outside_a_request_does_not_cache(monkeypatch):
+    from sandbox_engine import question_type as qt, router
+
+    calls = []
+    monkeypatch.setattr(router, "named_companies", lambda q, *a, **k: calls.append(q) or [])
+    qt.decide("blue"), qt.decide("blue")
+    assert len(calls) == 2
+
+
+def test_decide_and_classify_agree(monkeypatch):
+    from sandbox_engine import question_type as qt, router
+
+    monkeypatch.setattr(router, "named_companies", lambda q, *a, **k: ["a", "b"])
+    q = "Compare Apple and Microsoft revenue in 2024"
+    assert qt.decide(q).type is qt.classify_question(q, company_count=2).type is T.CROSS_COMPANY
+    assert qt.decide(q).company_count == 2
+
+
+def test_telemetry_reads_the_decision_it_does_not_recompute(monkeypatch):
+    from sandbox_engine import query_ui, question_type as qt
+
+    seen = []
+    real = qt.classify_question
+    monkeypatch.setattr(qt, "classify_question", lambda *a, **k: seen.append(1) or real(*a, **k))
+
+    @query_ui._with_question_type
+    def fake(kg, question):
+        qt.decide(question)  # the ask path consumes the decision first
+        return {"answer": "x"}
+
+    res = fake(object(), "What is Apple's stock price?")
+    assert res["question_type"] == "market_data" and len(seen) == 1
+
+
+def test_a_classifier_failure_is_reported_not_swallowed(monkeypatch, caplog):
+    from sandbox_engine import query_ui, question_type as qt
+
+    monkeypatch.setattr(qt, "classify_question", lambda *a, **k: 1 / 0)
 
     @query_ui._with_question_type
     def fake(kg, question):
         return {"answer": "x"}
 
-    assert fake(object(), "anything") == {"answer": "x"}
+    with caplog.at_level("ERROR"):
+        res = fake(object(), "anything")
+    assert res["answer"] == "x" and res["degraded"] is True
+    assert res["classification_error"] == "ZeroDivisionError"
+    assert any("classif" in r.message.lower() for r in caplog.records)
 
 
-def test_ask_rag_is_wrapped():
-    from sandbox_engine import query_ui
+def test_corpus_scope_intent_uses_the_decision_and_reports_failure(monkeypatch, caplog):
+    from sandbox_engine import query_ui, question_type as qt
 
-    assert query_ui.ask_rag.__name__ == "ask_rag" and hasattr(query_ui.ask_rag, "__wrapped__")
+    monkeypatch.setattr(qt, "classify_question", lambda *a, **k: 1 / 0)
+    with caplog.at_level("ERROR"):
+        assert query_ui._corpus_scope_intent("Which form types are present?", object()) is None
+    assert caplog.records, "a disabled corpus answer must leave a trace"

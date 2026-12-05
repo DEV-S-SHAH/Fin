@@ -62,7 +62,8 @@ from .provenance import (
     EvidenceRef,
     SECGradingAdapter,
 )
-from .router import EntityRoute, find_unregistered_company, named_companies, route_query
+from .router import EntityRoute, find_unregistered_company, route_query
+from .question_type import decide, request_scope
 from .filing_passages import passages_for, rank_passages
 from .passage_answer import quote_answer
 from .source_needs import source_need
@@ -3666,10 +3667,10 @@ def _corpus_scope_intent(question: str, kg: Any) -> "Intent | None":
     answered one issuer at a time (:func:`resolve_corpus_scope`), never from
     merged evidence. A question that names an unknown company keeps its refusal.
     """
+    qtype = _question_type(question)
+    if qtype not in ("corpus_event", "structural") or decide(question).companies:
+        return None
     try:
-        qtype = _question_plan(question).get("question_type")
-        if qtype not in ("corpus_event", "structural") or named_companies(question):
-            return None
         from .router import _name_spans
 
         if not corpus_scope_applies(question, _name_spans(unquoted(question))):
@@ -3677,13 +3678,14 @@ def _corpus_scope_intent(question: str, kg: Any) -> "Intent | None":
         if resolve_corpus_scope(kg, question, qtype) is None:
             return None
     except Exception:
+        log.warning("corpus-scope check failed; the question keeps its refusal", exc_info=True)
         return None
     return Intent("corpus_scope", reason="a question about the corpus, answered once per company")
 
 
 def _corpus_scope_response(kg: Any, question: str, timer: Any) -> dict[str, Any]:
     """The payload for a corpus-wide question: one cited answer per issuer."""
-    qtype = _question_plan(question).get("question_type")
+    qtype = _question_type(question)
     with timer.stage("traversal"):
         resolved = resolve_corpus_scope(kg, question, qtype)
     if resolved is None:
@@ -4482,23 +4484,37 @@ def _resolver_declined_payload(
 
 
 def _question_plan(question: str) -> "dict[str, str]":
-    """``question_type`` and ``question_strategy`` for the response; ``{}`` on any failure.
+    """``question_type`` and ``question_strategy`` for the response, from the shared decision.
 
-    Telemetry only: the type does not yet change which path answers (ticket 12
-    wires the handlers in one at a time). It never picks a company or a tag.
+    Raises if the decision cannot be made; callers decide how to report that.
+    It never picks a company or a tag.
+    """
+    from .question_type import decide
+
+    plan = decide(question)
+    return {"question_type": plan.type.value, "question_strategy": plan.strategy.value}
+
+
+#: The exception class name when the request's classification failed. Read by
+#: :func:`_with_question_type` so the response says so.
+_CLASSIFICATION_ERROR: "contextvars.ContextVar[str | None]" = contextvars.ContextVar(
+    "classification_error", default=None)
+
+
+def _question_type(question: str) -> "str | None":
+    """The question type from the shared decision, or ``None`` after reporting why.
+
+    ``None`` sends the question down the generic path, which loses the graph
+    answers that need a type. So the failure is logged at ERROR and recorded for
+    the response (``degraded`` and ``classification_error``), never swallowed.
     """
     try:
-        from .question_type import classify_question
-
-        try:
-            count = len(named_companies(question))
-        except Exception:
-            count = 1
-        plan = classify_question(question, company_count=max(1, count))
-        return {"question_type": plan.type.value, "question_strategy": plan.strategy.value}
-    except Exception:
-        log.debug("question type unavailable", exc_info=True)
-        return {}
+        return _question_plan(question)["question_type"]
+    except Exception as exc:
+        log.error("question classification failed (%s: %s); corpus and structural answers are off "
+                  "for this request", type(exc).__name__, exc, exc_info=True)
+        _CLASSIFICATION_ERROR.set(type(exc).__name__)
+        return None
 
 
 #: Set while an ask runs when the live cold-start pipeline raised and the answer
@@ -4510,20 +4526,39 @@ _COLDSTART_DEGRADED: "contextvars.ContextVar[bool]" = contextvars.ContextVar(
 
 
 def _with_question_type(fn: "Callable[..., dict[str, Any]]") -> "Callable[..., dict[str, Any]]":
-    """Add ``question_type``, ``question_strategy`` and ``degraded`` to what *fn* returns."""
+    """Add ``question_type``, ``question_strategy`` and ``degraded`` to what *fn* returns.
+
+    Opens the request scope, so every consumer of the decision shares one
+    resolver lookup, and reads that decision for telemetry instead of
+    classifying again. A failed classification marks the result
+    ``degraded`` with ``classification_error``.
+    """
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
         token = _COLDSTART_DEGRADED.set(False)
+        err_token = _CLASSIFICATION_ERROR.set(None)
         try:
-            result = fn(*args, **kwargs)
+            with request_scope():
+                result = fn(*args, **kwargs)
+                question = str((kwargs.get("question") if "question" in kwargs
+                                else (args[1] if len(args) > 1 else "")) or "")
+                if isinstance(result, dict) and "question_type" not in result:
+                    try:
+                        result.update(_question_plan(question))
+                    except Exception as exc:
+                        log.error("question classification failed (%s: %s)", type(exc).__name__, exc,
+                                  exc_info=True)
+                        _CLASSIFICATION_ERROR.set(type(exc).__name__)
             degraded = _COLDSTART_DEGRADED.get()
+            failed = _CLASSIFICATION_ERROR.get()
         finally:
             _COLDSTART_DEGRADED.reset(token)
-        if degraded and isinstance(result, dict):
-            result["degraded"] = True
-        question = kwargs.get("question") if "question" in kwargs else (args[1] if len(args) > 1 else "")
-        if isinstance(result, dict) and "question_type" not in result:
-            result.update(_question_plan(str(question or "")))
+            _CLASSIFICATION_ERROR.reset(err_token)
+        if isinstance(result, dict):
+            if degraded or failed:
+                result["degraded"] = True
+            if failed:
+                result["classification_error"] = failed
         return result
     return wrapper
 
@@ -4573,7 +4608,7 @@ def ask_rag(
     # A pinned subject is the one company this question is about; another name
     # in it is context ("how does it compete with Google"), not a co-subject.
     if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START) and not scope_ticker:
-        names = named_companies(question)
+        names = list(decide(question).companies)
         if len(names) >= 2:
             return _multi_company_response(question, names, timer)
 
@@ -4770,7 +4805,7 @@ def ask_rag(
         # Questions about the corpus itself ("how many 8-Ks", "which 10-K item holds
         # risk factors") are exact graph queries over one issuer: no model, and a
         # miss falls through to the path below unchanged.
-        qtype = _question_plan(question).get("question_type")
+        qtype = _question_type(question)
         if qtype in ("corpus_event", "structural"):
             with timer.stage("traversal"):
                 corpus = resolve_corpus_answer(kg, question, routing.ticker, qtype)
@@ -5613,7 +5648,12 @@ class _Handler(BaseHTTPRequestHandler):
         self._sse_deadline = None
         self._send_sse(event, data)
 
-    def _run_sse(
+    def _run_sse(self, *args: Any, **kwargs: Any) -> None:
+        """Stream one answer; the question is decided once for the whole stream."""
+        with request_scope():
+            self._run_sse_stream(*args, **kwargs)
+
+    def _run_sse_stream(
         self,
         question: str,
         fiscal_year: int | None = None,
