@@ -146,9 +146,10 @@ def chart(ticker: str, range_: str = "1mo", interval: str = "1d", **kw: Any) -> 
     return result[0] if result else None
 
 
-def quote(ticker: str, timeout: float = 5.0, **kw: Any) -> Optional[dict[str, Any]]:
+def quote(ticker: str, timeout: float = 5.0,
+          sleep: Callable[[float], None] = time.sleep) -> Optional[dict[str, Any]]:
     """The latest price with day change, unrounded, in one attempt; ``None`` when unavailable."""
-    result = chart(ticker, "1d", "1d", max_retries=1, timeout=timeout, **kw)
+    result = chart(ticker, "1d", "1d", max_retries=1, timeout=timeout, sleep=sleep)
     meta = (result or {}).get("meta") or {}
     price = meta.get("regularMarketPrice")
     if price is None:

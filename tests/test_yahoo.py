@@ -161,6 +161,11 @@ class EndpointTests(_Net):
                          ("USD", "NMS", "REGULAR", 1700000000))
         self.assertIn("/chart/AAPL?", self.calls[0][0])
 
+    def test_quote_is_always_a_single_attempt(self):
+        self.script(_http_error(503))
+        self.assertIsNone(yahoo.quote("AAPL", sleep=self.sleeps.append))
+        self.assertEqual((len(self.calls), self.sleeps), (1, []))
+
     def test_quote_without_a_price_is_none(self):
         self.script(_ok({"chart": {"result": [{"meta": {}}]}}))
         self.assertIsNone(yahoo.quote("AAPL"))
