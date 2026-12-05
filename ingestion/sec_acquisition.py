@@ -13,7 +13,6 @@ import json
 import time
 import urllib.error
 import urllib.request
-import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
@@ -427,14 +426,3 @@ class SECAcquisition:
                 raise
         raise RuntimeError(f"exhausted retries for {url}") from last_error
 
-
-def load_filing_content(path: Path) -> str:
-    """Load and parse a downloaded filing HTML file."""
-    import document_loader as dl
-    
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        try:
-            return dl.load_document(path).content
-        except dl.DocumentLoadError:
-            return dl.load_document(path, file_type="html").content

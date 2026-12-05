@@ -119,7 +119,6 @@ built by an older version is rejected with rebuild instructions: delete the
 ```bash
 # Whole suite (offline — no network, no key, no DB build)
 python -m pytest tests/ -q
-python -m pytest sandbox_engine/ -q          # parser/entity-resolver unit tests
 ```
 
 `pytest` is what the pre-commit hook runs; it collects both the unittest classes

@@ -104,7 +104,6 @@ git checkout -b feature/your-feature-name
 ```bash
 # Whole suite (offline — no network, no key, no DB build)
 python -m pytest tests/ -q
-python -m pytest sandbox_engine/ -q
 
 # Fast subset while iterating, e.g.
 python -m pytest tests/test_router.py tests/test_provenance.py -q

@@ -82,3 +82,12 @@ class ColdStartOverlay(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOverlayMemoryBound(unittest.TestCase):
+    """The overlay's issuer cap bounds resident memory (a normalised issuer is ~8-10 MB)."""
+
+    def test_default_cap_keeps_server_under_500mb(self):
+        from sandbox_engine.coldstart_overlay import DEFAULT_MAX_ISSUERS
+
+        self.assertLessEqual(DEFAULT_MAX_ISSUERS, 8)

@@ -1688,20 +1688,6 @@ def _where_to_look(question: str) -> list[str]:
     return out
 
 
-def _cold_start_response(ticker: str | None, question: str) -> dict[str, Any]:
-    msg = "Entity not indexed. Triggering JIT pipeline..."
-    return {
-        "status": "cold_start_required",
-        "entity": ticker,
-        "message": msg,
-        "text": msg,
-        "question": question,
-        "grounded": False,
-        "used_tags": [],
-        "tag_map": {},
-    }
-
-
 def _ambiguous_response(
     question: str, candidates: "tuple[dict[str, Any], ...] | list[dict[str, Any]]" = (),
     unmatched: "str | None" = None,
@@ -2938,73 +2924,6 @@ ROUTE_PLAN: dict[str, tuple[str, ...]] = {
         "synthesis",
     ),
 }
-
-
-class _StageTimer:
-    """Wall-clock accounting for the stages of one request.
-
-    Every stage the pipeline can take is declared up front, so a stage that did
-    not run reports ``0.0`` rather than going missing. That distinction is the
-    reason this exists: a client cannot tell "extraction took 4ms" from
-    "extraction never ran" when the key is simply absent, and the benchmark
-    scores cold-start and known paths against each other. Absent-vs-zero is
-    also why a stage a route does not use is zeroed rather than filled with
-    the request's own duration.
-
-    Not thread-safe, and does not need to be: one instance belongs to one
-    request.
-    """
-
-    def __init__(self, on_enter: "Callable[[str], None] | None" = None) -> None:
-        self._start = time.perf_counter()
-        self._stages: dict[str, float] = {name: 0.0 for name in WIRE_STAGES}
-        # Called as each stage begins, so a client watching the request can see
-        # the pipeline advance instead of waiting on a silent socket. It is
-        # deliberately not called on exit: the duration is only known then, and a
-        # client that renders "retrieval: 412ms" before the model has been called
-        # is reporting work that has not happened yet.
-        self._on_enter = on_enter
-
-    @contextlib.contextmanager
-    def stage(self, name: str):
-        """Time the enclosed block and add it to ``name``'s total.
-
-        Accumulates, so nesting or re-entry adds up rather than overwrites.
-        Exceptions still record the time spent before unwinding: a stage that
-        raised did consume wall clock, and reporting 0.0 for it would make a
-        timeout look instant.
-        """
-        started = time.perf_counter()
-        if self._on_enter is not None:
-            # Outside the try: a broken progress callback must not be able to
-            # swallow the stage it is reporting on, which would turn a UI
-            # convenience into a request failure.
-            try:
-                self._on_enter(name)
-            except Exception:  # pragma: no cover - defensive
-                log.debug("stage callback failed for %s", name, exc_info=True)
-        try:
-            yield
-        finally:
-            self._stages[name] = self._stages.get(name, 0.0) + (
-                time.perf_counter() - started
-            ) * 1000.0
-
-    def elapsed_ms(self) -> float:
-        return (time.perf_counter() - self._start) * 1000.0
-
-    def as_wire(self) -> dict[str, float]:
-        """The ``stage_latencies_ms`` block, rounded for the wire.
-
-        ``total`` is measured from the timer's construction rather than summed
-        from the stages, because the two differ by real work -- payload
-        assembly, provenance formatting, background scheduling -- and a total
-        that does not match the sum of its parts is the only way a client can
-        notice unaccounted time.
-        """
-        out = {name: round(self._stages[name], 2) for name in WIRE_STAGES}
-        out["total"] = round(self.elapsed_ms(), 2)
-        return out
 
 
 def _hop_depth_from_paths(paths: Sequence[Sequence[dict[str, Any]]]) -> int:

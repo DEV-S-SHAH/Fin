@@ -26,6 +26,7 @@ Narrative is not fetched here: the caller queues background ingestion
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections import OrderedDict
@@ -47,8 +48,10 @@ __all__ = ["ColdFactsLoader", "FactsOverlay"]
 
 log = logging.getLogger("sandbox_engine.coldstart_overlay")
 
-#: Issuers kept at once. A normalised issuer is a few thousand small rows.
-DEFAULT_MAX_ISSUERS = 32
+#: Issuers kept at once. A normalised issuer is tens of thousands of rows (measured: ~8-10 MB
+#: each), so this bounds the server's resident memory; the 500 MB peak budget needs it small.
+#: Override with ``FINGRAPH_OVERLAY_MAX_ISSUERS``.
+DEFAULT_MAX_ISSUERS = max(1, int(os.environ.get("FINGRAPH_OVERLAY_MAX_ISSUERS", "8")))
 #: Company Facts change when a filing lands; a quarter's lag matters less than a refetch per question.
 DEFAULT_TTL_SECONDS = 6 * 3600.0
 

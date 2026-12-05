@@ -284,11 +284,6 @@ class CounterSet:
 _COUNTERS = CounterSet()
 
 
-def get_counters() -> CounterSet:
-    """Get the global counter registry."""
-    return _COUNTERS
-
-
 # Convenience counter names
 class CounterNames:
     REQUESTS_TOTAL = "requests_total"
@@ -472,19 +467,6 @@ def configure_structured_logging(
 # ──────────────────────────────────────────────────────────────────────────────
 # Request context decorator for functions
 # ──────────────────────────────────────────────────────────────────────────────
-
-def with_request_context(request_id: str | None = None):
-    """Decorator to ensure request ID context is set for a function."""
-    def decorator(func: Callable) -> Callable:
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            token = set_request_id(request_id)
-            try:
-                return func(*args, **kwargs)
-            finally:
-                clear_request_id(token)
-        return wrapper
-    return decorator
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Context manager for request lifecycle
