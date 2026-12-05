@@ -210,13 +210,13 @@ def route_query(
     ticker = res.ticker
     entity_name = _entity_name(res)
     cik = res.company.cik if res.company is not None else None
-    temporal["cik"] = cik
     if graph_has_company(kg_connection, ticker):
         return RoutingResult(
             route=EntityRoute.KNOWN,
             ticker=ticker,
             entity_name=entity_name,
             reason=f"Entity '{ticker}' found in knowledge graph",
+            cik=cik,
             **temporal,
         )
     return RoutingResult(
@@ -224,6 +224,7 @@ def route_query(
         ticker=ticker,
         entity_name=entity_name,
         reason=f"Entity '{ticker}' not found in knowledge graph. Cold start required",
+        cik=cik,
         **temporal,
     )
 
