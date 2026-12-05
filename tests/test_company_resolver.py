@@ -536,3 +536,84 @@ class TestPersonNamesAndFormPlurals(unittest.TestCase):
         self.assertEqual(self.index.find_in_text("How many 8-Ks did Apple file?").ticker, "AAPL")
         # A company really called KS Bancorp still resolves.
         self.assertEqual(self.index.find_in_text("What is KS Bancorp's revenue?").ticker, "KSBI")
+
+
+class TestUniversalLookup(unittest.TestCase):
+    """Ticker, normalised name and 10-digit CIK all reach the same company."""
+
+    def setUp(self):
+        self.index = sample_index()
+
+    def test_ticker_lookup_ignores_case_cashtag_and_share_class_dot(self):
+        for typed in ("AAPL", "aapl", "$AAPL", " aapl "):
+            self.assertEqual(self.index.lookup_ticker(typed).name, "Apple Inc.", typed)
+        self.assertEqual(self.index.lookup_ticker("BRK.B").cik, "0001067983")
+        self.assertIsNone(self.index.lookup_ticker("NOPE"))
+
+    def test_name_matching_ignores_legal_form_case_and_punctuation(self):
+        for typed in ("Rivian Automotive", "RIVIAN AUTOMOTIVE, INC. / DE", "rivian automotive inc"):
+            res = self.index.resolve_name(typed)
+            self.assertEqual((res.status, res.ticker), ("resolved", "RIVN"), typed)
+        self.assertEqual(self.index.resolve_name("Amazon.com").ticker, "AMZN")
+        self.assertEqual(self.index.resolve_name("JPMorgan Chase & Co.").ticker, "JPM")
+
+    def test_cik_is_zero_padded_to_ten_digits_at_every_width(self):
+        # SEC stores CIKs as bare integers: 7 digits here, 6 for Microsoft.
+        self.assertEqual(self.index.lookup_ticker("TSLA").cik, "0001318605")
+        self.assertEqual(self.index.lookup_ticker("MSFT").cik, "0000789019")
+        for record in self.index.records:
+            self.assertRegex(record.cik, r"^\d{10}$")
+
+    def test_cik_lookup_accepts_int_padded_and_unpadded_forms(self):
+        for typed in (789019, "789019", "0000789019", " 789019 "):
+            self.assertEqual(self.index.lookup_cik(typed).ticker, "MSFT", typed)
+        self.assertIsNone(self.index.lookup_cik("not a cik"))
+        self.assertIsNone(self.index.lookup_cik("999999999"))
+
+    def test_share_classes_are_one_company_with_one_cik(self):
+        googl, goog = self.index.lookup_ticker("GOOGL"), self.index.lookup_ticker("GOOG")
+        self.assertIs(googl, goog)
+        self.assertEqual(googl.tickers, ("GOOGL", "GOOG"))
+
+
+class TestOfflineCacheFallback(unittest.TestCase):
+    """No network: yesterday's cache, then the shipped seed, never a crash."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.payload = (FIXTURES / "company_tickers_sample.json").read_bytes()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def offline():
+        raise OSError("network unreachable")
+
+    def test_corrupt_cache_falls_back_to_seed(self):
+        cache, seed = self.dir / "cache.json", self.dir / "seed.json"
+        cache.write_text("<html>rate limited</html>")
+        seed.write_bytes(self.payload)
+        self.assertEqual(load_index(cache, seed_path=seed).lookup_ticker("AAPL").cik, "0000320193")
+
+    def test_stale_cache_is_still_served_when_the_refresh_fails(self):
+        cache = self.dir / "cache.json"
+        cache.write_bytes(self.payload)
+        old = time.time() - 3 * 86400
+        os.utime(cache, (old, old))
+        resolver = CompanyResolver(cache, seed_path=None, fetch_index=self.offline)
+        resolver.refresh(background=False)
+        self.assertEqual(resolver.index.lookup_ticker("MSFT").cik, "0000789019")
+        self.assertEqual(cache.read_bytes(), self.payload)
+
+    def test_cold_offline_start_resolves_from_the_shipped_seed(self):
+        resolver = CompanyResolver(self.dir / "never-downloaded.json", fetch_index=self.offline)
+        resolver.refresh(background=False)
+        self.assertGreater(len(resolver.index), 5000)  # the real SEC snapshot
+        self.assertEqual(resolver.index.lookup_ticker("AAPL").cik, "0000320193")
+
+    def test_nothing_readable_gives_an_empty_index_not_an_exception(self):
+        index = load_index(self.dir / "absent.json", seed_path=None)
+        self.assertEqual(len(index), 0)
+        self.assertIsNone(index.lookup_ticker("AAPL"))

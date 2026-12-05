@@ -39,7 +39,9 @@ class _Queue:
         return ticker == "TSLA"
 
 
-class CompanySearchApiTests(unittest.TestCase):
+class _ApiCase(unittest.TestCase):
+    """Server on an ephemeral port with a pinned SEC sample index."""
+
     @classmethod
     def setUpClass(cls):
         index = CompanyIndex.from_sec_payload(
@@ -68,6 +70,8 @@ class CompanySearchApiTests(unittest.TestCase):
         finally:
             conn.close()
 
+
+class CompanySearchApiTests(_ApiCase):
     def search(self, q, extra=""):
         status, body = self.get(f"/api/companies/search?q={quote(q)}{extra}")
         self.assertEqual(status, 200, body)
@@ -116,3 +120,28 @@ class CompanySearchApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RegistryApiTests(_ApiCase):
+    """GET /api/registry: coverage of the SEC directory and per-ticker CIKs."""
+
+    def test_reports_coverage_without_tickers(self):
+        status, body = self.get("/api/registry")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["tickers"], 24)
+        self.assertEqual(body["source"], "pinned")
+        self.assertEqual(body["checks"], [])
+
+    def test_verifies_listed_ticker_absent_from_the_graph(self):
+        # The graph holds AAPL only; TSLA still resolves to its CIK.
+        status, body = self.get("/api/registry?tickers=aapl,tsla,zzzzz")
+        self.assertEqual(status, 200, body)
+        got = {c["query"]: (c["status"], c["cik"]) for c in body["checks"]}
+        self.assertEqual(got["aapl"], ("resolved", "0000320193"))
+        self.assertEqual(got["tsla"][0], "resolved")
+        self.assertEqual(len(got["tsla"][1]), 10)
+        self.assertEqual(got["zzzzz"], ("not_found", None))
+
+    def test_too_many_tickers_is_a_400(self):
+        status, _ = self.get("/api/registry?tickers=" + ",".join(f"T{i}" for i in range(101)))
+        self.assertEqual(status, 400)

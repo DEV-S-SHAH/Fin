@@ -781,18 +781,29 @@ def refresh_index(
         return True
 
 
-def load_index(path: Path | str, *, seed_path: Path | str | None = SEED_PATH) -> CompanyIndex:
-    """Load the downloaded index, else the shipped seed, else an empty index."""
-    for candidate in (path, seed_path):
+def load_index_with_source(
+    path: Path | str, *, seed_path: Path | str | None = SEED_PATH
+) -> tuple[CompanyIndex, str]:
+    """Like :func:`load_index`, also saying where the index came from.
+
+    The source is ``"cache"`` (the downloaded file), ``"seed"`` (the shipped
+    snapshot) or ``"empty"`` (neither could be read).
+    """
+    for candidate, source in ((path, "cache"), (seed_path, "seed")):
         if candidate is None:
             continue
         try:
-            return _parse_payload(Path(candidate).read_bytes())
+            return _parse_payload(Path(candidate).read_bytes()), source
         except FileNotFoundError:
             continue
         except Exception as exc:
             log.warning("company index %s unreadable: %s", candidate, exc)
-    return CompanyIndex(())
+    return CompanyIndex(()), "empty"
+
+
+def load_index(path: Path | str, *, seed_path: Path | str | None = SEED_PATH) -> CompanyIndex:
+    """Load the downloaded index, else the shipped seed, else an empty index."""
+    return load_index_with_source(path, seed_path=seed_path)[0]
 
 
 # ── EDGAR company search (registrants with no ticker) ────────────────────────
@@ -912,6 +923,7 @@ class CompanyResolver:
         self.max_age = max_age
         self._lock = threading.Lock()
         self._loaded: Optional[CompanyIndex] = None
+        self._loaded_source = "empty"
         self._loaded_mtime: Optional[float] = None
         self._refreshing = False
         self._edgar_cache: "dict[str, tuple[float, list[CompanyRecord]]]" = {}
@@ -928,7 +940,8 @@ class CompanyResolver:
             mtime = None
         with self._lock:
             if self._loaded is None or mtime != self._loaded_mtime:
-                self._loaded = load_index(self.index_path, seed_path=self.seed_path)
+                self._loaded, self._loaded_source = load_index_with_source(
+                    self.index_path, seed_path=self.seed_path)
                 self._loaded_mtime = mtime
             return self._loaded
 
@@ -1004,6 +1017,46 @@ class CompanyResolver:
         if not records:
             return [_match(self._private(query), "unlisted", 0.0)]
         return [_match(r, "edgar", 0.5) for r in records[:limit]]
+
+    def coverage(self, tickers: Iterable[str] = ()) -> dict[str, Any]:
+        """What the registry holds, where it came from, and how *tickers* resolve.
+
+        Offline: tickers are looked up in the index only, never EDGAR. A
+        ticker the SEC registry does not list is ``not_found``; a listed one
+        carries its canonical 10-digit CIK whether or not any filing for it is
+        in the graph.
+        """
+        index = self.index
+        if self._pinned is not None:
+            source = "pinned"
+        else:
+            with self._lock:
+                source = self._loaded_source
+        age: Optional[float] = None
+        if source == "cache":
+            try:
+                age = max(0.0, time.time() - self.index_path.stat().st_mtime)
+            except OSError:
+                age = None
+        checks = []
+        for raw in tickers:
+            record = index.lookup_ticker(raw)
+            checks.append({
+                "query": raw,
+                "status": RESOLVED if record is not None else NOT_FOUND,
+                "ticker": _normalize_ticker(raw) if record is not None else None,
+                "cik": record.cik if record is not None else None,
+                "name": record.name if record is not None else None,
+            })
+        return {
+            "source": source,
+            "companies": len(index),
+            "tickers": sum(len(r.tickers) for r in index.records),
+            "cache_age_seconds": age,
+            "stale": source != "pinned" and (age is None or age >= self.max_age),
+            "max_age_seconds": self.max_age,
+            "checks": checks,
+        }
 
     # -- helpers -------------------------------------------------------------
 

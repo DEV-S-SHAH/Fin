@@ -28,6 +28,12 @@ Endpoints
     the graph), ``building`` (ingestion in flight) or ``not_loaded``. A name
     SEC lists no ticker for falls back to EDGAR, else ``kind: private_unlisted``.
 
+``GET /api/registry?tickers=AAPL,TSLA``
+    Coverage of the SEC company registry (company and ticker counts, whether it
+    came from the daily cache or the shipped seed, its age) and, for each ticker
+    asked about, whether it resolves and to which 10-digit CIK -- whether or not
+    any filing for it is in the graph. At most 100 tickers.
+
 ``GET /api/route?q=...``
     Which retrieval route a question would take: ``KNOWN``, ``COLD_START``, or
     ``AMBIGUOUS`` (with ``candidates`` when several companies match).
@@ -335,6 +341,8 @@ def companies(kg: KnowledgeGraph) -> list[dict[str, Any]]:
 
 #: Hard cap on rows returned by /api/companies/search.
 COMPANY_SEARCH_LIMIT = 10
+#: Most tickers one /api/registry call will verify.
+REGISTRY_MAX_TICKERS = 100
 #: Longest query accepted; company names are far shorter.
 COMPANY_SEARCH_MAX_QUERY = 200
 
@@ -1170,6 +1178,17 @@ class _NextHandler(_legacy._Handler):
                 "query": query,
                 "results": company_search(self.kg, background, query, limit),
             })
+        if p == "/api/registry":
+            qs = parse_qs(parsed.query)
+            raw = (qs.get("tickers") or [""])[0]
+            tickers = [t.strip() for t in raw.split(",") if t.strip()]
+            if len(tickers) > REGISTRY_MAX_TICKERS:
+                return self._err(400, f"at most {REGISTRY_MAX_TICKERS} tickers per request")
+            if any(len(t) > 20 for t in tickers):
+                return self._err(400, "ticker is longer than 20 characters")
+            resolver = get_default_resolver()
+            resolver.refresh()  # no-op unless the daily index is stale; never blocks
+            return self._json(resolver.coverage(tickers))
         if p == "/api/landing/snapshot":
             # Public like /api/stats and /api/company: a narrow, read-only view
             # (graph size + three headline lines per issuer) for the landing
@@ -1206,6 +1225,7 @@ class _NextHandler(_legacy._Handler):
             return self._json({
                 "route": routing.route.name,
                 "ticker": routing.ticker,
+                "cik": routing.cik,
                 "candidates": list(routing.candidates),
             })
         if p.startswith("/api/company/"):

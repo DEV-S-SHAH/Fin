@@ -46,6 +46,9 @@ class RoutingResult(NamedTuple):
     form_type: Optional[str] = None
     #: Pick list when several companies match; each ``{ticker, name, cik, kind}``.
     candidates: tuple[dict[str, Any], ...] = ()
+    #: Canonical 10-digit CIK from the SEC registry, whether or not the graph
+    #: holds any filing for the company. ``None`` when no company resolved.
+    cik: Optional[str] = None
 
 
 class RouterDatabaseError(RuntimeError):
@@ -206,6 +209,8 @@ def route_query(
 
     ticker = res.ticker
     entity_name = _entity_name(res)
+    cik = res.company.cik if res.company is not None else None
+    temporal["cik"] = cik
     if graph_has_company(kg_connection, ticker):
         return RoutingResult(
             route=EntityRoute.KNOWN,
