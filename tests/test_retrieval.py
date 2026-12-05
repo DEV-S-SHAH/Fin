@@ -10,6 +10,7 @@ from ``ddl.ensure_schema`` rather than over each helper.
 
 from __future__ import annotations
 
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -180,6 +181,24 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(graph.queries, spent)
         retriever.retrieve("net sales two", ticker="AAPL")
         self.assertGreater(graph.queries, spent)
+
+    def test_concurrent_asks_do_not_corrupt_a_small_cache(self):
+        retriever = Retriever(self.kg, cache_size=2)
+        errors: list[BaseException] = []
+
+        def hammer(n):
+            try:
+                for i in range(30):
+                    retriever.retrieve(f"net sales {(n + i) % 5}", ticker="AAPL")
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=hammer, args=(n,)) for n in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

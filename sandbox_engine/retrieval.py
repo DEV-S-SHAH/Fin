@@ -21,14 +21,19 @@ cache by constructing a fresh ``Retriever``. Provenance is not decided here:
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import re
+import threading
 import weakref
 from collections import Counter, OrderedDict
 from typing import Any, Iterable, NamedTuple, Sequence
 
 from .provenance import _Alias, issuer_forms, issuer_in_text
 from .question_terms import _terms, _topic_terms
+
+
+log = logging.getLogger(__name__)
 
 
 class Retrieval(NamedTuple):
@@ -355,6 +360,8 @@ class Retriever:
         self.kg = kg
         self.cache_size = cache_size
         self._cache: "OrderedDict[tuple, Retrieval]" = OrderedDict()
+        #: The server answers on threads; an LRU reorders on every hit.
+        self._lock = threading.Lock()
 
     def retrieve(
         self,
@@ -372,19 +379,18 @@ class Retriever:
         copies, so mutating a result never changes what the next ask is served.
         """
         key = _cache_key(question, ticker, fiscal_year, fiscal_quarter, form_type)
-        hit = self._cache.get(key)
+        with self._lock:
+            hit = self._cache.get(key)
+            if hit is not None:
+                self._cache.move_to_end(key)
         if hit is None:
             hit = _retrieve(self.kg, question, ticker, fiscal_year, fiscal_quarter, form_type)
             if self.cache_size > 0:
-                self._cache[key] = hit
-                while len(self._cache) > self.cache_size:
-                    self._cache.popitem(last=False)
-        else:
-            self._cache.move_to_end(key)
+                with self._lock:
+                    self._cache[key] = hit
+                    while len(self._cache) > self.cache_size:
+                        self._cache.popitem(last=False)
         return Retrieval(list(hit.nodes), list(hit.edges), dict(hit.tag_map), list(hit.seed_ids))
-
-    def clear(self) -> None:
-        self._cache.clear()
 
 
 _RETRIEVERS: "weakref.WeakKeyDictionary[Any, Retriever]" = weakref.WeakKeyDictionary()
@@ -393,8 +399,12 @@ _RETRIEVERS: "weakref.WeakKeyDictionary[Any, Retriever]" = weakref.WeakKeyDictio
 def retriever_for(kg: Any) -> Retriever:
     """The retriever bound to *kg*, made on first use and dropped with the graph."""
     try:
-        return _RETRIEVERS.setdefault(kg, Retriever(kg))
+        found = _RETRIEVERS.get(kg)
+        if found is None:
+            found = _RETRIEVERS.setdefault(kg, Retriever(kg))
+        return found
     except TypeError:  # not weak-referenceable: no sharing, so no stale cache
+        log.debug("%s cannot be weak-referenced; retrieval is uncached for it", type(kg).__name__)
         return Retriever(kg, cache_size=0)
 
 
@@ -408,7 +418,7 @@ def _retrieve(
 ) -> Retrieval:
     """Retrieves relevant entities and relations matching the question and tags them [E1], [E2]...
 
-    Returns ``(nodes, edges, tag_map, seed_ids)``. There is no formatted
+    Returns a :class:`Retrieval` ``(nodes, edges, tag_map, seed_ids)``. There is no formatted
     context string: the prompt is assembled from the evidence block, which
     carries each line's provenance, so a parallel rendering of the same graph
     would be a second thing to keep in step and nothing would read it.

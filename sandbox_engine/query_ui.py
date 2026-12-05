@@ -1518,26 +1518,6 @@ class KnowledgeGraph:
 
 # ── RAG Retrieval & QA Engine ─────────────────────────────────────────────────
 
-# Cache for retrieve_financial_context results
-# Key: (question_hash, ticker, fiscal_year, fiscal_quarter, form_type)
-# Value: (nodes, edges, tag_map, seed_ids)
-_RETRIEVAL_CACHE: dict[tuple, tuple] = {}
-_RETRIEVAL_CACHE_MAX = 128
-
-
-def _make_cache_key(
-    question: str, 
-    ticker: str | None, 
-    fiscal_year: int | None, 
-    fiscal_quarter: str | None, 
-    form_type: str | None
-) -> tuple:
-    """Create a hashable cache key from query parameters."""
-    import hashlib
-    q_hash = hashlib.sha256(question.lower().encode()).hexdigest()[:16]
-    return (q_hash, ticker or "", fiscal_year or 0, fiscal_quarter or "", form_type or "")
-
-
 #: Words a sentence describing what a business does is made of. Used to pick
 #: the quoted sentence for an overview question, which shares no topical words
 #: with its answer ("What does NVIDIA do?" vs "...accelerated computing...").
