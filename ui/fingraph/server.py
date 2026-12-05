@@ -66,6 +66,7 @@ from sandbox_engine.query_ui import (
     resolve_db_path,
 )
 from sandbox_engine.company_resolver import get_default_resolver
+from sandbox_engine.subject_scope import normalise_scope
 from sandbox_engine.tier1_fetch import user_agent_advice
 from sandbox_engine.shutdown import (
     ShutdownCoordinator,
@@ -1572,12 +1573,16 @@ class _NextHandler(_legacy._Handler):
         if p == "/api/markets":
             return self._json({"markets": markets()})
         if p == "/api/route":
-            question = (parse_qs(parsed.query).get("q") or [""])[0].strip()
+            qs = parse_qs(parsed.query)
+            question = (qs.get("q") or [""])[0].strip()
             if not question:
                 return self._err(400, "q is required")
             # The same decision ask_rag makes, so the probe never announces a
-            # graph search for a question that will be answered directly.
-            intent, routing = _legacy.route_intent(question, self.kg)
+            # graph search for a question that will be answered directly, and
+            # the same pinned issuer: "what does it do" is about the session's
+            # company, not about nothing.
+            scope_ticker = normalise_scope((qs.get("scope_ticker") or [""])[0])
+            intent, routing = _legacy.route_intent(question, self.kg, scope_ticker)
             if intent is not None:
                 return self._json({"route": _legacy.GENERAL_ROUTE, "ticker": None,
                                    "candidates": [], "intent": intent.kind})

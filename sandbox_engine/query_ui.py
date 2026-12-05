@@ -26,6 +26,7 @@ import os
 import re
 import socket
 import threading
+import contextvars
 import functools
 import html
 import math
@@ -4500,11 +4501,26 @@ def _question_plan(question: str) -> "dict[str, str]":
         return {}
 
 
+#: Set while an ask runs when the live cold-start pipeline raised and the answer
+#: came from the graph fallback. Explicit rather than inferred from timings: a
+#: fast degraded run and a fast clean run look identical on the clock, and a
+#: client scoring the answer needs to know which one it got.
+_COLDSTART_DEGRADED: "contextvars.ContextVar[bool]" = contextvars.ContextVar(
+    "coldstart_degraded", default=False)
+
+
 def _with_question_type(fn: "Callable[..., dict[str, Any]]") -> "Callable[..., dict[str, Any]]":
-    """Add ``question_type`` / ``question_strategy`` to what *fn* returns."""
+    """Add ``question_type``, ``question_strategy`` and ``degraded`` to what *fn* returns."""
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        result = fn(*args, **kwargs)
+        token = _COLDSTART_DEGRADED.set(False)
+        try:
+            result = fn(*args, **kwargs)
+            degraded = _COLDSTART_DEGRADED.get()
+        finally:
+            _COLDSTART_DEGRADED.reset(token)
+        if degraded and isinstance(result, dict):
+            result["degraded"] = True
         question = kwargs.get("question") if "question" in kwargs else (args[1] if len(args) > 1 else "")
         if isinstance(result, dict) and "question_type" not in result:
             result.update(_question_plan(str(question or "")))
@@ -4561,6 +4577,10 @@ def ask_rag(
         if len(names) >= 2:
             return _multi_company_response(question, names, timer)
 
+    if routing.route == EntityRoute.COLD_START:
+        detail("routing",
+               f"COLD_START · {routing.ticker}" + (f" ({routing.entity_name})" if routing.entity_name else ""),
+               f"{routing.ticker} is not in the knowledge graph yet, so its filing is read live from SEC EDGAR")
     if routing.route == EntityRoute.KNOWN:
         detail("routing",
                f"KNOWN · {routing.ticker}" + (f" ({routing.entity_name})" if routing.entity_name else ""),
@@ -4591,6 +4611,10 @@ def ask_rag(
                 fetcher = _tier1_fetcher()
                 raw_html, _meta = fetcher.fetch_best_filing_html(ticker, timeout=2.0)
                 cleaned_text = _clean_filing(raw_html, _meta)
+            detail("fetching",
+                   f"{_meta.get('form') or 'filing'} · {_meta.get('accession_number') or ''}".rstrip(" ·"),
+                   f"{len(cleaned_text):,} characters of narrative kept after cleaning",
+                   str(_meta.get("url") or ""))
 
             # Step 3: Extract 15-30 financial triples
             with timer.stage("extraction"):
@@ -4598,6 +4622,13 @@ def ask_rag(
                 # The instance method, not the ``extract`` classmethod: that one
                 # builds a fresh default extractor and would drop verify_quotes.
                 payload = extractor.extract_triples(cleaned_text, target_ticker=ticker)
+            entity_names = {e.id: e.name for e in payload.entities}
+            detail("extraction",
+                   f"{len(payload.relationships)} relationships, {len(payload.entities)} entities"
+                   + (f" ({payload.rejected_count} rejected)" if payload.rejected_count else ""),
+                   *[f"{getattr(r.relation, 'value', r.relation)} → "
+                     f"{entity_names.get(r.target_id, r.target_id)}: “{r.evidence_quote}”"
+                     for r in payload.relationships[:3]])
 
             # Step 4: Stitch ephemeral overlay onto backbone
             with timer.stage("stitching"):
@@ -4616,6 +4647,12 @@ def ask_rag(
                     question=question, filing_html=raw_html,
                 )
                 evidence_block = serialise_evidence_refs(evidence_refs)
+            quoted = [r for r in evidence_refs if r.kind == "Business overview"]
+            detail("traversal",
+                   f"{len(subgraph.get('nodes', []))} nodes · "
+                   f"{len(subgraph.get('paths', []))} paths within 2 hops of {ticker}",
+                   *([f"{len(quoted)} sentence(s) quoted verbatim from the filing's "
+                      f"{quoted[0].source_section or 'business'} section"] if quoted else []))
 
             # Step 7: Synthesize full 5-section investment analysis with EvidenceRefs
             with timer.stage("synthesis"):
@@ -4628,6 +4665,7 @@ def ask_rag(
                     "evidence_refs": evidence_refs,
                 }
                 answer_text, _cold_graded, _how = _coldstart_answer(context, evidence_refs, question)
+            detail("synthesis", _how)
 
             # Step 8: Grade the synthesis using SEC provenance rules
             with timer.stage("grading"):
@@ -4643,10 +4681,10 @@ def ask_rag(
 
             latency_ms = round((time.perf_counter() - t0) * 1000, 2)
 
-            # Step 10: Return structured response.
-            # Include all GRADER_KEYS so the AST-based payload-consistency test
-            # (test_provenance_ui) can verify that every key in this dict also
-            # exists in the main success payload returned at the bottom of ask_rag.
+            # Step 10: Return structured response, carrying every grader field.
+            # tests/test_ask_pipeline.py asserts that, per outcome and per
+            # transport; test_provenance_ui still polices the model path's
+            # success payload against its error stub.
             return {
                 "answer": answer_text,
                 "text": answer_text,
@@ -4714,6 +4752,7 @@ def ask_rag(
             )
             # Fall through to the standard KNOWN path below, using whatever
             # context the graph holds.  routing.ticker is already set correctly.
+            _COLDSTART_DEGRADED.set(True)
 
     if routing.route == EntityRoute.AMBIGUOUS:
         return _unresolved_response(question, routing)
@@ -5680,7 +5719,11 @@ class _Handler(BaseHTTPRequestHandler):
                 })
                 return
 
-            if routing.route == EntityRoute.KNOWN:
+            if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START):
+                # One pipeline for both routes: ask_rag owns the whole sequence
+                # (the cold-start fetch, extraction and fallbacks included) and
+                # this handler only chooses how its stages are delivered.
+                #
                 # The known path is the one people actually wait on. Retrieval is
                 # quick, and then the model is silent for as long as it takes, so
                 # the client used to get one "retrieval" line and nothing until
@@ -5691,7 +5734,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # stages, not a scripted animation: a stage that never fires never
                 # shows up, which is why the plan is sent first and the events
                 # that follow are matched against it.
-                plan = ROUTE_PLAN["KNOWN"]
+                plan = ROUTE_PLAN[routing.route.name]
                 self._send_sse("status", {
                     "step": "start",
                     "ticker": routing.ticker,
@@ -5703,7 +5746,7 @@ class _Handler(BaseHTTPRequestHandler):
 
                 def announce(stage: str) -> None:
                     # ``stage`` accumulates, so a re-entry must not replay it.
-                    if stage in announced:
+                    if stage in announced or stage not in plan:
                         return
                     announced.add(stage)
                     self._send_sse("status", {
@@ -5716,6 +5759,8 @@ class _Handler(BaseHTTPRequestHandler):
 
                 def announce_exit(stage: str, duration_ms: float) -> None:
                     # Send stage completion with actual duration
+                    if stage not in plan:
+                        return
                     self._send_sse("status", {
                         "step": stage,
                         "message": STAGE_MESSAGES.get(stage, stage),
@@ -5779,10 +5824,14 @@ class _Handler(BaseHTTPRequestHandler):
                 # failure -- a run that died still has to say so in prose.
                 self._send_sse("done", {
                     **result,
+                    # ``retry`` and ``not_found`` are real outcomes of a cold
+                    # start that could not read its filing; they pass through.
                     "status": (
-                        "error" if result.get("status") == "error" else "complete"
+                        result["status"]
+                        if result.get("status") in ("error", "retry", "not_found")
+                        else "complete"
                     ),
-                    "route": "KNOWN",
+                    "route": result.get("route") or routing.route.name,
                     "ticker": result.get("ticker") or routing.ticker,
                     "answer": ans,
                     "stage_latencies_ms": stages,
@@ -5792,292 +5841,13 @@ class _Handler(BaseHTTPRequestHandler):
                     "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
                 })
                 # After ``done``: the verdict, sources and graph never wait on it.
-                self._send_followups({**result, "route": "KNOWN",
+                self._send_followups({**result,
+                                      "route": result.get("route") or routing.route.name,
                                       "ticker": result.get("ticker") or routing.ticker})
                 return
 
-            # COLD_START — run the full foreground JIT pipeline with SSE progress
-            ticker = routing.ticker or "UNKNOWN"
-            answer_text = ""
-            subgraph_result: dict[str, Any] = {"nodes": [], "paths": []}
-            cold_refs: list[EvidenceRef] = []
-            cold_tags: dict[str, str] = {}
-            # Same plan contract as the known route, so one timeline in the client
-            # serves both without having to know which route it is watching.
-            self._send_sse("status", {
-                "step": "start",
-                "ticker": ticker,
-                "stages": list(ROUTE_PLAN["COLD_START"]),
-                "message": STAGE_MESSAGES["routing"],
-            })
-            #: Set when the live pipeline raised and the answer came from the
-            #: fallback. Explicit rather than inferred from timings: a fast
-            #: degraded run and a fast clean run look identical on the clock,
-            #: and a client scoring the answer needs to know which it got.
-            degraded = False
-            self._send_sse("detail", {"step": "routing", "lines": [
-                f"COLD_START · {ticker}" + (f" ({routing.entity_name})" if routing.entity_name else ""),
-                f"{ticker} is not in the knowledge graph yet, so its filing is read live from SEC EDGAR",
-            ]})
-
-            def send_stage_complete(stage: str) -> None:
-                """Send stage completion with actual duration from timer."""
-                # Get the duration from timer's recorded stages
-                stage_key = f"{stage}_ms"
-                duration = timer._stages.get(stage, 0.0)
-                if duration > 0:
-                    self._send_sse("status", {
-                        "step": stage,
-                        "message": STAGE_MESSAGES.get(stage, stage),
-                        "stage_duration_ms": round(duration, 2),
-                        "stage_complete": True,
-                    })
-
-            names = [] if scope_ticker else named_companies(question)
-            if len(names) >= 2:
-                multi = _multi_company_response(question, names, timer)
-                self._send_words(str(multi["answer"]))
-                self._send_sse("done", {
-                    "status": "complete", **multi,
-                    "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
-                })
-                return
-
-            # A reported figure is read from SEC's XBRL data, not from the 10-K's
-            # narrative: no filing download, and the figure is cited.
-            self._send_sse("status", {
-                "step": "fetching",
-                "message": f"Reading {ticker}'s reported figures from SEC XBRL...",
-            })
-            facts_payload = _facts_cold_start_payload(question, routing, timer)
-            if facts_payload is not None:
-                send_stage_complete("fetching")
-                self._send_words(str(facts_payload["answer"]))
-                self._send_sse("done", {
-                    "status": "complete",
-                    **facts_payload,
-                    "stage_latencies_ms": timer.as_wire(),
-                    "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
-                })
-                self._send_followups({
-                    "question": question, "answer": facts_payload["answer"], "route": "COLD_START",
-                    "ticker": ticker, "evidence_refs": facts_payload["evidence_refs"],
-                })
-                return
-
-            try:
-                # Step 1: Fetch SEC 10-K filing
-                self._send_sse("status", {
-                    "step": "fetching",
-                    "message": f"Fetching the latest SEC filing for {ticker}...",
-                })
-                with timer.stage("fetching"):
-                    fetcher = _tier1_fetcher()
-                    raw_html, _meta = fetcher.fetch_best_filing_html(ticker, timeout=2.0)
-                    cleaned_text = _clean_filing(raw_html, _meta)
-                send_stage_complete("fetching")
-                self._send_sse("detail", {"step": "fetching", "lines": [_clip(x) for x in [
-                    f"{_meta.get('form') or 'filing'} · {_meta.get('accession_number') or ''}".rstrip(" ·"),
-                    f"{len(cleaned_text):,} characters of narrative kept after cleaning",
-                    str(_meta.get("url") or ""),
-                ] if x]})
-
-                # Step 2: Triple extraction
-                self._send_sse("status", {
-                    "step": "extraction",
-                    "message": "Extracting financial triples...",
-                })
-                with timer.stage("extraction"):
-                    extractor = ColdStartExtractor(verify_quotes=True)
-                    # The instance method, not the ``extract`` classmethod: that one
-                    # builds a fresh default extractor and would drop verify_quotes.
-                    payload = extractor.extract_triples(cleaned_text, target_ticker=ticker)
-                send_stage_complete("extraction")
-                names = {e.id: e.name for e in payload.entities}
-                self._send_sse("detail", {"step": "extraction", "lines": [
-                    f"{len(payload.relationships)} relationships, {len(payload.entities)} entities"
-                    + (f" ({payload.rejected_count} rejected)" if payload.rejected_count else ""),
-                    *[_clip(f"{getattr(r.relation, 'value', r.relation)} → "
-                            f"{names.get(r.target_id, r.target_id)}: “{r.evidence_quote}”")
-                      for r in payload.relationships[:3]],
-                ]})
-
-                # Step 3: Overlay stitching
-                self._send_sse("status", {
-                    "step": "stitching",
-                    "message": "Stitching to in-memory graph...",
-                })
-                with timer.stage("stitching"):
-                    overlay = InMemoryOverlayGraph(kg_connection=self.kg)
-                    stitch_coldstart_payload(overlay, payload, target_ticker=ticker)
-                send_stage_complete("stitching")
-
-                # Step 4: 2-hop traversal
-                self._send_sse("status", {
-                    "step": "traversal",
-                    "message": "Running 2-hop traversal...",
-                })
-                with timer.stage("traversal"):
-                    traverser = HybridGraphTraverser(overlay)
-                    subgraph_result = traverser.traverse_neighborhood(ticker, max_hops=2)
-                send_stage_complete("traversal")
-                cold_refs, cold_tags, _cold_edges = _coldstart_evidence(
-                    self.kg, ticker, routing.entity_name, subgraph_result, cleaned_text, _meta,
-                    question=question, filing_html=raw_html,
-                )
-                quoted = [r for r in cold_refs if r.kind == "Business overview"]
-                self._send_sse("detail", {"step": "traversal", "lines": [
-                    f"{len(subgraph_result.get('nodes', []))} nodes · "
-                    f"{len(subgraph_result.get('paths', []))} paths within 2 hops of {ticker}",
-                    *([f"{len(quoted)} sentence(s) quoted verbatim from the filing's "
-                       f"{quoted[0].source_section or 'business'} section"] if quoted else []),
-                ]})
-
-                # Step 5: Stream synthesis tokens
-                self._send_sse("status", {
-                    "step": "synthesis",
-                    "message": "Composing answer...",
-                })
-                with timer.stage("synthesis"):
-                    context = {
-                        "target_ticker": ticker,
-                        "company_name": routing.entity_name or ticker,
-                        "query": question,
-                        "paths": subgraph_result.get("paths", []),
-                        "filing_text": cleaned_text,
-                        "evidence_refs": cold_refs,
-                    }
-                    # Written whole, graded, then streamed: a model answer the
-                    # grader refuses is replaced, so it must not reach the
-                    # screen token by token first.
-                    answer_text, _cold_graded, how = _coldstart_answer(context, cold_refs, question)
-                self._send_sse("detail", {"step": "synthesis", "lines": [_clip(how)]})
-                words = answer_text.split(" ")
-                for i, w in enumerate(words):
-                    self._send_sse("token", {"token": w + (" " if i < len(words) - 1 else "")})
-                send_stage_complete("synthesis")
-
-                # Step 7 (spec): Non-blocking background ingestion
-                background_queue.enqueue_coldstart_sync(ticker)
-
-            except Exception as jit_exc:
-                failure = _coldstart_failure(question, ticker, jit_exc, timer)
-                if failure is not None:
-                    # The same payload ask_rag returns, streamed.
-                    self._send_sse("detail", {"step": "fetching", "lines": [
-                        _clip(failure["error"]),
-                        "Fetching the filing in the background — ask again in a few seconds"
-                        if failure["status"] == "retry" else "No readable filing on SEC EDGAR",
-                    ]})
-                    self._send_words(failure["answer"])
-                    self._send_sse("done", {
-                        **failure,
-                        "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
-                    })
-                    return
-                # Fallback guard — inform the client then fall back to standard QA.
-                degraded = True
-                log.warning(
-                    "SSE COLD_START JIT pipeline failed for %s (%s: %s); "
-                    "falling back to standard graph QA",
-                    ticker,
-                    type(jit_exc).__name__,
-                    jit_exc,
-                )
-                self._send_sse("status", {
-                    "step": "fallback",
-                    "message": (
-                        f"Live fetch failed ({type(jit_exc).__name__}). "
-                        "Answering from available graph context..."
-                    ),
-                })
-                try:
-                    fallback_result = ask_rag(
-                        self.kg, question, 
-                        on_stage=lambda s: None,  # Don't duplicate start events
-                        on_stage_exit=lambda s, d: None,  # Don't duplicate complete events
-                        request_id=request_id
-                    )
-                    answer_text = str(
-                        fallback_result.get("answer")
-                        or fallback_result.get("text")
-                        or ""
-                    )
-                    words = answer_text.split(" ")
-                    for i, w in enumerate(words):
-                        self._send_sse("token", {
-                            "token": w + (" " if i < len(words) - 1 else "")
-                        })
-                except Exception:
-                    pass
-
-            # A stage that raised still records the time it spent before
-            # unwinding, so a degraded run reports where its wall clock went
-            # instead of a set of zeros that looks like a fast success.
-            from .traversal import format_provenance_ledger
-            cold_paths = subgraph_result.get("paths", [])
-            # Graded like the known route when the live pipeline produced the
-            # evidence, so the reader gets a verdict and sources, not an
-            # ungraded "live retrieval" badge. A degraded run has no refs.
-            cold_graded = (
-                SECGradingAdapter().grade(answer_text, cold_refs, question)
-                if cold_refs and answer_text and not degraded else None
-            )
-            cold_used = sorted({t for t in citation_tags(answer_text) if t in cold_tags},
-                               key=lambda x: int(x[1:]))
-            graded_fields: dict[str, Any] = {}
-            if cold_graded is not None:
-                graded_fields = {
-                    "verdict": cold_graded.verdict,
-                    "gap": cold_graded.gap,
-                    "provenance_mix": cold_graded.mix,
-                    "violations": cold_graded.violations(),
-                    "invented_tags": cold_graded.invented_tags,
-                    "ungrounded_figures": cold_graded.ungrounded_figures,
-                    "misattributed": cold_graded.misattributed,
-                    "provenance": [
-                        {"text": v.text, "provenance": v.provenance, "cites": v.cites,
-                         "figures": v.figures, "ungrounded": v.ungrounded,
-                         "unknown_cites": v.unknown_cites, "misattributed": v.misattributed,
-                         "reason": v.reason}
-                        for v in cold_graded.verdicts
-                    ],
-                    "used_tags": cold_used,
-                    "tag_map": cold_tags,
-                    "sources": _sources_for(cold_refs, cold_used),
-                    "evidence_refs": [r.block() for r in cold_refs],
-                    "flow": "FLOW (cold start — live SEC filing):\n" + format_provenance_ledger(cold_paths),
-                }
-            self._send_sse("done", {
-                "status": "complete",
-                "answer": answer_text,
-                "provenance": format_provenance_ledger(cold_paths),
-                "graph": {
-                    "nodes": subgraph_result.get("nodes", []),
-                    "edges": [
-                        hop
-                        for path in cold_paths
-                        for hop in path
-                    ],
-                },
-                "route": "COLD_START",
-                "ticker": ticker,
-                "stage_latencies_ms": timer.as_wire(),
-                "graph_metrics": _graph_metrics(
-                    max_hop_depth=_hop_depth_from_paths(cold_paths),
-                    node_count=len(subgraph_result.get("nodes", [])),
-                    edge_count=sum(len(path) for path in cold_paths),
-                ),
-                "degraded": degraded,
-                "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
-                "background_task_scheduled": True,
-                **graded_fields,
-            })
-            if answer_text and not degraded:
-                self._send_followups({
-                    "question": question, "answer": answer_text, "route": "COLD_START",
-                    "ticker": ticker, "evidence_refs": graded_fields.get("evidence_refs", []),
-                })
+            # AMBIGUOUS, direct answers and both entity routes are handled above.
+            return
         except _SseDeadlineExceeded:
             # Not a failure of the question: the stream hit its lifetime limit.
             # The broad handler below would report this as an error frame and
