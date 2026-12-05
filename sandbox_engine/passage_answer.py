@@ -26,7 +26,11 @@ _QUANTITY = re.compile(r"\bhow (?:much|many)\b|\bwhat (?:is|are|was|were) (?:the
 _BOILERPLATE = re.compile(r"as used herein|unless the context|incorporated (?:herein )?by reference|"
                           r"forward-looking statements", re.I)
 MAX_QUOTES = 3
+#: Sentences kept from one passage when the question asks for an explanation; a quantity wants one.
+SENTENCES_PER_PASSAGE = 2
 QUOTE_CHARS = 320
+#: Words that fix the period, not the topic: they must not raise the bar a sentence has to clear.
+_PERIOD_TERMS = frozenset({"fiscal", "year", "years", "quarter", "annual", "period"})
 
 
 def _clip(text: str, limit: int = QUOTE_CHARS) -> str:
@@ -54,7 +58,8 @@ def quote_answer(question: str, passages: Sequence[tuple[str, str, bool]], *, is
     groups = topic_groups(question, drop_terms=issuer_names)
     if not groups:
         return ""
-    need = 1 if len(groups) < 3 else math.ceil(len(groups) / 2)
+    topical = [g for g in groups if not any(t.isdigit() or t in _PERIOD_TERMS for t in g)]
+    need = 1 if len(topical) < 3 else math.ceil(len(topical) / 2)
     want_number = bool(_QUANTITY.search(question))
     quotes: list[str] = []
     seen: set[str] = set()
@@ -62,8 +67,8 @@ def quote_answer(question: str, passages: Sequence[tuple[str, str, bool]], *, is
         if is_table:
             body = _table_rows(text, groups, need) if all(rx.search(text) for rx in required) else ""
         else:
-            best, best_key = "", (-1, -1)
-            for sentence in _SENT.split(" ".join(text.split())):
+            scored: list[tuple[tuple[int, int], int, str]] = []
+            for position, sentence in enumerate(_SENT.split(" ".join(text.split()))):
                 if len(sentence) < 25 or _BOILERPLATE.search(sentence):
                     continue
                 if required and not all(rx.search(sentence) for rx in required):
@@ -74,17 +79,21 @@ def quote_answer(question: str, passages: Sequence[tuple[str, str, bool]], *, is
                 # A quantity question wants the sentence that states a figure before the one that
                 # merely mentions the topic more often.
                 has_number = int(want_number and bool(_DIGIT.search(sentence)))
-                key = (has_number, hits)
-                if key > best_key:
-                    best, best_key = sentence, key
-            body = best
+                scored.append(((has_number, hits), position, sentence))
+            # An explanation is spread over the passage: keep its best sentences, in reading order,
+            # so the answer synthesises across the top passages rather than quoting one line.
+            keep = 1 if want_number else SENTENCES_PER_PASSAGE
+            best = sorted(sorted(scored, key=lambda t: t[0], reverse=True)[:keep], key=lambda t: t[1])
+            body = [sentence for _k, _p, sentence in best]
         if not body:
             continue
-        sig = re.sub(r"\W+", " ", body.lower())[:80]
+        # Each sentence carries its own tag: the grader reads a sentence at a time.
+        pieces = body if isinstance(body, list) else [body]
+        sig = re.sub(r"\W+", " ", pieces[0].lower())[:80]
         if sig in seen:
             continue
         seen.add(sig)
-        quotes.append(f"> {_clip(body)} [{tag}].")
+        quotes.append("> " + " ".join(f"{_clip(piece)} [{tag}]." for piece in pieces))
         if len(quotes) >= MAX_QUOTES:
             break
     return "**What the filings say**\n\n" + "\n".join(quotes) if quotes else ""

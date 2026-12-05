@@ -45,6 +45,8 @@ from datetime import date, timedelta
 from itertools import combinations
 from typing import Any, Iterable, Optional
 
+from .fact_ask import decompose_question
+from .question_cues import narrative_cue
 from .provenance import (
     EvidenceRef,
     GradedAnswer,
@@ -1325,11 +1327,44 @@ _QUALIFIER_STOP = {"total", "net", "quarterly", "annual", "operating", "gross", 
                    "company", "consolidated", "reported", "worldwide", "global", "the"}
 
 
+#: A lower-case qualifier right before a revenue word ("data center revenue", "cloud sales").
+_LOWER_PRE_RE = re.compile(r"\b([a-z][a-z-]*(?:\s+[a-z][a-z-]*)?)\s+(?:net\s+sales|revenues?|sales)\b")
+#: ...or a named line after it: "revenue from the gaming segment".
+_LOWER_POST_RE = re.compile(
+    r"\b(?:net\s+sales|revenues?|sales)\s+(?:from|of|in|for|by|generated\s+(?:by|from))\s+(?:the\s+)?"
+    r"([a-z][a-z-]*(?:\s+[a-z][a-z-]*){0,2}?)\s+(?:segment|business|division|unit|product\s+line|products?)\b")
+_QUALIFIER_FILLER = {"yearly", "annualized", "overall", "combined", "entire", "whole", "full-year", "full", "gross",
+                     "operating", "net", "reported", "consolidated"}
+
+
+def _lowercase_qualifiers(question: str) -> list[str]:
+    """Qualifiers written in lower case, which the capitalised-name rule cannot see.
+
+    "NVIDIA's data center revenue" drops "data center" the moment the resolver
+    sees only "revenue". Words capitalised as written are the other rule's
+    (a product or an issuer name); words that are filler, a period or a month are not qualifiers.
+    """
+    from .fact_ask import FILLER_WORDS
+
+    plain = re.sub(r"['’]s\b", "", question or "")
+    out: list[str] = []
+    for rx in (_LOWER_PRE_RE, _LOWER_POST_RE):
+        for m in rx.finditer(plain):
+            words = [w for w in m.group(1).split()
+                     if w not in FILLER_WORDS and w not in _QUALIFIER_STOP and w not in _QUALIFIER_FILLER
+                     and w not in {x.lower() for x in _MONTHS}
+                     and not re.fullmatch(r"q[1-4]|fy\d*|h[12]|\d+", w)]
+            if words:
+                out.append(" ".join(words))
+    return out
+
+
 def unreported_qualifier(question: str, ticker: str, store: "FactStore",
                          company_name: str = "") -> Optional[str]:
-    """The product the question names that this issuer reports no line for.
+    """The product or segment the question names that this issuer reports no line for.
 
-    "NVIDIA's iPhone revenue" names Apple's product; NVIDIA reports no such
+    "NVIDIA's iPhone revenue" names Apple's product, and "its data center
+    revenue" a segment an issuer may not report; the issuer reports no such
     line, so its total net sales are not the answer. Returns the qualifier, or
     ``None`` when every qualifier is the issuer's own product, segment or name.
     """
@@ -1344,6 +1379,9 @@ def unreported_qualifier(question: str, ticker: str, store: "FactStore",
             continue
         phrase = " ".join(words)
         if not re.search(rf"(?<![a-z0-9]){re.escape(phrase.lower())}(?![a-z0-9])", known):
+            return phrase
+    for phrase in _lowercase_qualifiers(question):
+        if not re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", known):
             return phrase
     return None
 
@@ -1422,6 +1460,10 @@ def resolve_fact_answer(
     no issuer, no concept, an ambiguous or missing period, or an answer the
     rule grader would not accept as fully supported. The caller falls back.
     """
+    if question and (narrative_cue(question) or len(decompose_question(question)) > 1):
+        # It asks why, or about a risk or a relationship, or it has a second ask: a figure alone would
+        # answer one half and drop the other, so the text of the filings answers it instead.
+        return None
     if ticker and question and _CALENDAR_RE.search(question):
         try:
             return resolve_fiscal_calendar(kg, question, ticker)

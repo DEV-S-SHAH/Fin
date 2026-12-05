@@ -34,6 +34,7 @@ from typing import Any, Mapping, Optional
 
 from .company_resolver import Resolver, get_default_resolver
 from .derived_metrics import RATIOS
+from .question_cues import CAUSAL as _SHARED_CAUSAL
 from .router import extract_temporal_filters, named_companies
 from .xbrl_metrics import METRICS, find_metrics
 
@@ -197,7 +198,7 @@ def _periods(question: str) -> tuple[Period, ...]:
 def _intent(question: str, issuers: int, periods: int) -> QueryIntent:
     if issuers == 0 or (issuers != 1 and _SCREENING.search(question)):
         return QueryIntent.SCREENING
-    if _CAUSAL.search(question):
+    if _CAUSAL.search(question) or _SHARED_CAUSAL.search(question):
         return QueryIntent.CAUSAL
     if issuers >= 2 or periods >= 2:
         return QueryIntent.COMPARISON

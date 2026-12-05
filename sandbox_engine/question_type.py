@@ -26,6 +26,8 @@ from datetime import date
 from enum import Enum
 from typing import Any, Iterator, NamedTuple
 
+from .question_cues import CAUSAL, RELATION, RISK
+
 
 class QuestionType(str, Enum):
     GENERAL = "general"
@@ -126,6 +128,8 @@ _RELATION = re.compile(
     r"|executives?|officers?|causal layer|rivals?)\b",
     _I,
 )
+# What the shared cues add: "relationship with TSMC", "supply chain", "partnership".
+_RELATION_CUES = RELATION
 _CHANGE = re.compile(
     r"\b(change[sd]?|changing|evolv\w+|compared (to|with) (the )?(prior|previous|last)|since the|after the|before the"
     r"|restat\w+|amend\w+|over time|trend|add(ed)?|remov(ed)?|new risk|disappear\w*)\b",
@@ -146,6 +150,7 @@ _FIGURE = re.compile(
 # "Does the 10-K cite/disclose/mention ...": asks what a document says, even when
 # the topic is a supplier or a customer.
 _DISCLOSURE = re.compile(r"^\s*(does|do|did|is|are)\b.*\b(cite[sd]?|disclos\w+|mention\w*|describ\w+|risk factors?)\b", _I)
+_NAMES_PARTIES = re.compile(r"\b(?:who|whom|which|list|name)\b", _I)
 _YEAR = re.compile(r"\b(20\d{2})\b")
 _FIGURE_FRAME = re.compile(r"\b(what (was|were|is|are)|what did .{0,40}\breport|how much|how many|total|fy\s?\d{2,4}|20\d{2}|q[1-4])\b", _I)
 
@@ -181,15 +186,23 @@ def classify_question(question: str, *, company_count: int = 1) -> QuestionPlan:
     has_figure = has_figure_word and bool(_FIGURE_FRAME.search(q))
     if company_count >= 2 and (has_figure_word or _RELATION.search(q)):
         return _plan(QuestionType.CROSS_COMPANY, "several issuers: resolve each in isolation, compare in code")
-    if _CHANGE.search(q) and (_NARRATIVE.search(q) or _RELATION.search(q)):
+    wants_text = bool(CAUSAL.search(q) or RISK.search(q))
+    relational = bool(_RELATION.search(q) or _RELATION_CUES.search(q))
+    if relational and RISK.search(q) and not _NAMES_PARTIES.search(q):
+        relational = False   # "how does Apple manage supply chain risk": the risk text, not a list of parties
+    if wants_text and has_figure_word and not relational and not _DISCLOSURE.search(q):
+        # "Why did operating margin fall in 2023?" names a metric and a year, but it asks for the reason:
+        # the filing's text answers it, so a figure lookup (which would drop the "why") must not.
+        return _plan(QuestionType.NARRATIVE, "asks why or about a risk; the numbers it names do not make it a lookup")
+    if _CHANGE.search(q) and (_NARRATIVE.search(q) or relational):
         return _plan(QuestionType.CHANGE_OVER_TIME, "needs links between documents of one issuer")
     if _DISCLOSURE.search(q):
         return _plan(QuestionType.NARRATIVE, "asks what a document states; retrieve chunks seeded by the graph")
-    if _RELATION.search(q):
+    if relational:
         return _plan(QuestionType.RELATIONSHIP, "neighbourhood of the seed ticker")
     if has_figure:
         return _plan(QuestionType.FIGURE, "a reported figure or a derivation from reported figures")
-    if _NARRATIVE.search(q):
+    if _NARRATIVE.search(q) or wants_text:
         return _plan(QuestionType.NARRATIVE, "text the filing states; retrieve chunks seeded by the graph")
     return _plan(QuestionType.OTHER, "no rule matched")
 

@@ -3175,6 +3175,10 @@ def readable_evidence(ev: "EvidenceRef") -> str:
     return ev.text
 
 
+#: Sentences quoted from one passage when it holds more than one that addresses the question.
+_SENTENCES_PER_PASSAGE = 2
+
+
 def extractive_answer(
     question: str,
     refs: "Sequence[EvidenceRef]",
@@ -3218,7 +3222,7 @@ def extractive_answer(
         # as being about the business itself ("NVIDIA has a platform...").
         topic_words = q_words
     figures: list[tuple[float, int, EvidenceRef, tuple[str, str, str, str]]] = []
-    passages: list[tuple[float, int, EvidenceRef, str]] = []
+    passages: list[tuple[float, int, EvidenceRef, str, list[str]]] = []
     for rank, ev in enumerate(refs):
         if ev.kind in ("Company", "Filing") or not ev.source_accession:
             continue
@@ -3237,7 +3241,10 @@ def extractive_answer(
             # itself share two words with the question -- or, for "what does X
             # do?", describe the business in two or more distinct terms.
             best_hits, best_sentence = 0, ""
-            for sentence in _split_sentences(_passage(ev)):
+            #: Every sentence that clears the bar, with its reading position: an explanation is spread
+            #: over a passage, so a second one is quoted beside the best (never for an overview).
+            qualifying: list[tuple[int, int, str]] = []
+            for position, sentence in enumerate(_split_sentences(_passage(ev))):
                 if concepts and not all(rx.search(sentence) for rx in concepts):
                     continue
                 if ev.kind in ("Filing excerpt", "Business overview") and _DOCUMENT_BOILERPLATE.search(sentence):
@@ -3254,10 +3261,18 @@ def extractive_answer(
                                 r"(?:design|develop|manufactur|sell|offer|provide|is|are|has|pioneer|build)",
                                 sentence, re.I):
                         hits += 2
+                if hits >= (2 if overview else needed):
+                    qualifying.append((hits, position, sentence))
                 if hits > best_hits:
                     best_hits, best_sentence = hits, sentence
             if best_hits >= (2 if overview else needed):
-                passages.append((float(best_hits), rank, ev, best_sentence))
+                if not overview and len(qualifying) > 1:
+                    top = sorted(sorted(qualifying, key=lambda t: (-t[0], t[1]))[:_SENTENCES_PER_PASSAGE],
+                                 key=lambda t: t[1])
+                    extra = [t[2] for t in top]
+                else:
+                    extra = [best_sentence]
+                passages.append((float(best_hits), rank, ev, best_sentence, extra))
 
     lines: list[str] = []
     if figures:
@@ -3283,13 +3298,14 @@ def extractive_answer(
         passages.sort(key=lambda p: (-p[0], p[1]))
         quotes: list[str] = []
         seen_text: set[str] = set()
-        for _score, _rank, ev, sentence in passages:
+        for _score, _rank, ev, sentence, sentences in passages:
             key = sentence[:80].lower()
             if key in seen_text:
                 continue
             seen_text.add(key)
-            sentence = sentence.rstrip(" .")
-            quotes.append(f"> {_clip_words(sentence, _QUOTE_CHARS)} [{ev.tag}].")
+            # Each sentence carries its own tag: the grader reads a sentence at a time.
+            quotes.append("> " + " ".join(
+                f"{_clip_words(s.rstrip(' .'), _QUOTE_CHARS)} [{ev.tag}]." for s in sentences))
             if len(quotes) >= _MAX_QUOTES:
                 break
         if lines:

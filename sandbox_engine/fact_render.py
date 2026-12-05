@@ -235,21 +235,32 @@ def _sum(ask: FactAsk, led: Ledger, ms: list[Metric], picked: dict[str, Any], fy
                       f"= {money(total, digits=3)}{_via(any_fact)} {cites}{note}.")
 
 
-def _rows(ask: FactAsk, series: Mapping[str, Sequence[Any]]) -> list[int]:
+def _rows(ask: FactAsk, series: Mapping[str, Sequence[Any]], who: str = "", labels: str = "") -> list[int]:
     keys = list(ask.metrics)
     common = set.intersection(*(({f.fy for f in series[k]}) for k in keys))
+    if len(ask.fys) >= 2:
+        # The years the question named, every one: a year the filer has not reported is said, never left out.
+        missing = sorted(y for y in set(ask.fys) if y not in common)
+        if missing:
+            have = ", ".join(str(y) for y in sorted(common)[-4:])
+            raise Gap(f"{who} has not reported {labels} for fiscal {', '.join(map(str, missing))} in a 10-K "
+                      f"(latest years on file: {have}).")
+        return sorted(set(ask.fys))
     return sorted(common)[-max(ask.years, 2):]
 
 
 def _table(ask: FactAsk, led: Ledger, ms: list[Metric], series: Mapping[str, Sequence[Any]]) -> Rendered:
     keys = list(ask.metrics)
-    years = _rows(ask, series)
+    years = _rows(ask, series, led.name, " and ".join(m.label for m in ms))
     if len(years) < 2 and len(keys) == 1:
         raise Gap(f"{led.name}'s 10-Ks give {ms[0].label} for fewer than two fiscal years.")
     if not years:
         raise Gap(f"{led.name}'s 10-Ks do not report {' and '.join(m.label for m in ms)} for the same fiscal year.")
     label = ask.label or ms[0].label
-    lines = [f"{led.name}'s {label} over the last {len(years)} fiscal years:"]
+    named = [str(y) for y in years]
+    span = (f"for fiscal {', '.join(named[:-1])} and {named[-1]}" if len(ask.fys) >= 2
+            else f"over the last {len(years)} fiscal years")
+    lines = [f"{led.name}'s {label} {span}:"]
     firsts: list[tuple[int, float, str]] = []
     prev: Any = None
     for fy in years:
