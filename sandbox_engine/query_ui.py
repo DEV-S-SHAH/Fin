@@ -63,7 +63,7 @@ from .hybrid_retrieval import scope_evidence
 from .router import EntityRoute, find_unregistered_company
 from .question_type import decide, request_scope
 from .filing_passages import passages_for, rank_passages
-from .passage_answer import quote_answer
+from .passage_answer import SENTENCES_PER_PASSAGE, quote_answer
 from .source_needs import source_need
 from .scope import ScopeDecision, decide_scope, normalise_scope
 from .company_resolver import Resolver
@@ -3175,10 +3175,6 @@ def readable_evidence(ev: "EvidenceRef") -> str:
     return ev.text
 
 
-#: Sentences quoted from one passage when it holds more than one that addresses the question.
-_SENTENCES_PER_PASSAGE = 2
-
-
 def extractive_answer(
     question: str,
     refs: "Sequence[EvidenceRef]",
@@ -3267,7 +3263,7 @@ def extractive_answer(
                     best_hits, best_sentence = hits, sentence
             if best_hits >= (2 if overview else needed):
                 if not overview and len(qualifying) > 1:
-                    top = sorted(sorted(qualifying, key=lambda t: (-t[0], t[1]))[:_SENTENCES_PER_PASSAGE],
+                    top = sorted(sorted(qualifying, key=lambda t: (-t[0], t[1]))[:SENTENCES_PER_PASSAGE],
                                  key=lambda t: t[1])
                     extra = [t[2] for t in top]
                 else:

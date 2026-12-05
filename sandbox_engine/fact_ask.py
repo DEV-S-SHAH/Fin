@@ -33,7 +33,7 @@ from typing import Iterable, Optional
 from .question_cues import narrative_cue
 from .xbrl_metrics import METRICS, find_metrics
 
-__all__ = ["FILLER_WORDS", "FactAsk", "SubAsk", "decompose_question", "is_fact_question", "parse_fact_question",
+__all__ = ["FILLER_WORDS", "is_text_or_compound", "FactAsk", "SubAsk", "decompose_question", "is_fact_question", "parse_fact_question",
            "unexplained_terms"]
 
 
@@ -122,6 +122,11 @@ def _years(q: str) -> int:
     return 5
 
 
+def is_text_or_compound(question: str) -> bool:
+    """Whether a single figure cannot answer *question*: it asks why, or about a risk or relationship, or has two asks."""
+    return bool(narrative_cue(question)) or len(decompose_question(question)) > 1
+
+
 def parse_fact_question(question: str) -> Optional[FactAsk]:
     """The operation, metrics and fiscal years a question asks for, or ``None``.
 
@@ -130,7 +135,7 @@ def parse_fact_question(question: str) -> Optional[FactAsk]:
     :func:`decompose_question` finds. A figure lookup would answer one half and
     drop the other, so those go to retrieval over the filing's text.
     """
-    if narrative_cue(question) or len(decompose_question(question)) > 1:
+    if is_text_or_compound(question):
         return None
     return _parse_figure(question)
 
@@ -214,10 +219,9 @@ def _across_years(ask: FactAsk, fys: tuple[int, ...]) -> Optional[FactAsk]:
         return replace(ask, fys=fys)
     if ask.op == "growth" and len(fys) == 2 and abs(fys[0] - fys[1]) == 1:
         return replace(ask, fy=max(fys), fys=fys)   # "FY2024 versus FY2023": the change into the later year
-    spans = (ask.op in ("value", "growth", "margin", "table")
-             or (ask.op == "ratio" and any(k in ask.label for k in _TABLE_RATIOS) or " to " in ask.label
-                 and ask.op == "ratio")
-             or (ask.op == "sum" and bool(ask.signs) and "working capital" in ask.label))
+    table_ratio = ask.op == "ratio" and (any(k in ask.label for k in _TABLE_RATIOS) or " to " in ask.label)
+    working_capital = ask.op == "sum" and bool(ask.signs) and "working capital" in ask.label
+    spans = ask.op in ("value", "growth", "margin", "table") or table_ratio or working_capital
     if not spans:
         return None
     return replace(ask, op="table", fys=fys, years=len(fys))

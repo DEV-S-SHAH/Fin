@@ -45,8 +45,7 @@ from datetime import date, timedelta
 from itertools import combinations
 from typing import Any, Iterable, Optional
 
-from .fact_ask import decompose_question
-from .question_cues import narrative_cue
+from .fact_ask import FILLER_WORDS, is_text_or_compound
 from .provenance import (
     EvidenceRef,
     GradedAnswer,
@@ -1344,8 +1343,6 @@ def _lowercase_qualifiers(question: str) -> list[str]:
     sees only "revenue". Words capitalised as written are the other rule's
     (a product or an issuer name); words that are filler, a period or a month are not qualifiers.
     """
-    from .fact_ask import FILLER_WORDS
-
     plain = re.sub(r"['’]s\b", "", question or "")
     out: list[str] = []
     for rx in (_LOWER_PRE_RE, _LOWER_POST_RE):
@@ -1460,7 +1457,7 @@ def resolve_fact_answer(
     no issuer, no concept, an ambiguous or missing period, or an answer the
     rule grader would not accept as fully supported. The caller falls back.
     """
-    if question and (narrative_cue(question) or len(decompose_question(question)) > 1):
+    if question and is_text_or_compound(question):
         # It asks why, or about a risk or a relationship, or it has a second ask: a figure alone would
         # answer one half and drop the other, so the text of the filings answers it instead.
         return None

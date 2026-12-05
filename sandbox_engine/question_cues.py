@@ -32,7 +32,7 @@ CAUSAL = re.compile(
 #: Risk and uncertainty questions: the 10-K answers them in Item 1A, not in a tag.
 RISK = re.compile(
     r"\brisks?\b|\brisky\b|\bexposures?\b|\bexposed\b|\buncertaint\w+|\bthreats?\b|\bheadwinds?\b|\bvulnerab\w+"
-    r"|\bchallenges\b|\bconcentrations?\b",
+    r"|\bchallenges\b",
     _I,
 )
 #: Who or what an issuer is connected to. Words like "customers" or "officers" are left out: they
