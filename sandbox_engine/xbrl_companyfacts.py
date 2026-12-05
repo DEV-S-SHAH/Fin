@@ -41,6 +41,7 @@ __all__ = [
     "CompanyIsolationError",
     "FACT_ORIGIN",
     "TAG_TO_METRIC",
+    "calendar_from_fiscal_year_end",
     "canonical_cik",
     "fetch_company_facts",
     "fiscal_position",
@@ -107,8 +108,34 @@ def fetch_company_facts(
 # Fiscal calendar
 # ---------------------------------------------------------------------------
 
-def resolve_calendar(ticker: str, cik: str, payload: dict[str, Any]) -> Any:
-    """The company's ``FiscalCalendar``: registry first, else its own 10-K period ends.
+def calendar_from_fiscal_year_end(fiscal_year_end: str) -> Any:
+    """``FiscalCalendar`` for SEC's ``fiscalYearEnd`` ("MMDD", as in the submissions document).
+
+    52/53-week filers close on the weekend nearest a month end, while SEC lists one
+    day of it (``1228``, ``0103``). A day in the last week snaps to the month's last
+    day, and a day in the first three to the previous month's, so a year that closed
+    a few days either side of the listed date still lands in its own fiscal year.
+    """
+    import calendar as _cal
+
+    from ingestion.registry import FiscalCalendar
+
+    text = str(fiscal_year_end or "").strip()
+    if len(text) != 4 or not text.isdigit() or not 1 <= int(text[:2]) <= 12 or int(text[2:]) < 1:
+        raise ValueError(f"not a fiscalYearEnd (MMDD): {fiscal_year_end!r}")
+    month, day = int(text[:2]), int(text[2:])
+    last = _cal.monthrange(2024, month)[1]            # a leap year: Feb is 29
+    if day > last:
+        raise ValueError(f"not a fiscalYearEnd (MMDD): {fiscal_year_end!r}")
+    if day <= 3:
+        month, day = (month - 2) % 12 + 1, _cal.monthrange(2024, (month - 2) % 12 + 1)[1]
+    elif day >= 25:
+        day = last
+    return FiscalCalendar(year_end_month=month, year_end_day=day)
+
+
+def resolve_calendar(ticker: str, cik: str, payload: dict[str, Any], fiscal_year_end: str | None = None) -> Any:
+    """The company's ``FiscalCalendar``: registry first, then SEC's ``fiscalYearEnd``, else its own 10-K period ends.
 
     A ticker in the registry must carry the same CIK (isolation). An unknown
     ticker gets the calendar its own annual reports imply -- the most common
@@ -121,6 +148,8 @@ def resolve_calendar(ticker: str, cik: str, payload: dict[str, Any]) -> Any:
         if known.cik != cik:
             raise CompanyIsolationError(f"{ticker} is registered under CIK {known.cik}, not {cik}")
         return known.fiscal_calendar
+    if fiscal_year_end:
+        return calendar_from_fiscal_year_end(fiscal_year_end)
     ends: Counter[tuple[int, int]] = Counter()
     for node in (payload.get("facts", {}).get("us-gaap", {})).values():
         for entries in node.get("units", {}).values():
@@ -195,7 +224,8 @@ def _statement(key: str, instant: bool) -> str:
 
 
 def normalize_company_facts(
-    payload: dict[str, Any], *, ticker: str, calendar: Any | None = None, expected_cik: Any | None = None
+    payload: dict[str, Any], *, ticker: str, calendar: Any | None = None, expected_cik: Any | None = None,
+    fiscal_year_end: str | None = None,
 ) -> list[dict[str, Any]]:
     """Canonical ``MetricFact`` rows for one company's Company Facts payload.
 
@@ -209,7 +239,7 @@ def normalize_company_facts(
     if expected_cik is not None and canonical_cik(expected_cik) != cik:
         raise CompanyIsolationError(f"facts for CIK {cik} offered for {ticker.upper()} (CIK {canonical_cik(expected_cik)})")
     ticker = ticker.upper()
-    calendar = calendar or resolve_calendar(ticker, cik, payload)
+    calendar = calendar or resolve_calendar(ticker, cik, payload, fiscal_year_end)
 
     best: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for tag, node in (payload.get("facts", {}).get("us-gaap", {})).items():

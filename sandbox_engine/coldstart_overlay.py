@@ -9,6 +9,13 @@ rows with :mod:`xbrl_companyfacts` and :mod:`derived_metrics`, and keeps them in
 :class:`FactsOverlay` -- an in-memory, **LRU-bounded** table keyed by CIK -- so
 the question is answered at once and the next one costs nothing.
 
+Alongside the facts, the issuer's **submissions** document
+(``data.sec.gov/submissions``) is fetched in parallel: it gives the exact
+``fiscalYearEnd`` that puts every fact on the issuer's own fiscal calendar, plus the
+entity's identity and its recent 10-K/10-Q/8-K accession numbers, kept in the overlay
+beside the rows. It is supplementary: if it fails or is late, the answer is built from
+the facts alone, with the year-end read off the facts' own annual periods.
+
 Narrative is not fetched here: the caller queues background ingestion
 (:mod:`background`), and until it lands the issuer's text is a reported GAP.
 
@@ -35,6 +42,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable, Optional
 
 from .derived_metrics import derive_metrics
+from .edgar_submissions import entity_profile, fetch_submissions
 from .query_plan import Issuer
 from .tier1_fetch import (
     MAX_SOCKET_TIMEOUT_SECONDS,
@@ -74,21 +82,36 @@ class FactsOverlay:
         self.max_issuers = max_issuers
         self.ttl = ttl
         self._clock = clock
-        self._rows: "OrderedDict[str, tuple[float, tuple[dict[str, Any], ...], dict[str, Any]]]" = OrderedDict()
+        # cik -> (stored_at, rows, raw concept nodes, entity profile from the submissions document)
+        self._rows: "OrderedDict[str, tuple[float, tuple[dict[str, Any], ...], dict[str, Any], Optional[dict[str, Any]]]]" = OrderedDict()
         self._lock = threading.Lock()
+
+    def _live(self, key: str) -> Optional[tuple[float, tuple[dict[str, Any], ...], dict[str, Any], Optional[dict[str, Any]]]]:
+        """The entry for *key* if fresh, marked most recently used; a stale one is dropped. Caller holds the lock."""
+        held = self._rows.get(key)
+        if held is None:
+            return None
+        if self._clock() - held[0] > self.ttl:
+            del self._rows[key]
+            return None
+        self._rows.move_to_end(key)
+        return held
 
     def get(self, cik: str) -> Optional[tuple[dict[str, Any], ...]]:
         key = canonical_cik(cik)
         with self._lock:
-            held = self._rows.get(key)
-            if held is None:
-                return None
-            stored_at, rows, _concepts = held
-            if self._clock() - stored_at > self.ttl:
-                del self._rows[key]
-                return None
-            self._rows.move_to_end(key)
-            return rows
+            held = self._live(key)
+            return held[1] if held is not None else None
+
+    def entity(self, cik: str) -> Optional[dict[str, Any]]:
+        """The issuer's submissions profile (name, fiscal year-end, recent accessions), or ``None``.
+
+        It lives and dies with the rows: same TTL, same LRU slot.
+        """
+        key = canonical_cik(cik)
+        with self._lock:
+            held = self._live(key)
+            return held[3] if held is not None else None
 
     def concept(self, cik: str, tag: str) -> Optional[dict[str, Any]]:
         """The raw ``companyconcept``-shaped node of one us-gaap tag, kept for the canonical tags only."""
@@ -97,13 +120,16 @@ class FactsOverlay:
             held = self._rows.get(key)
             return held[2].get(tag) if held is not None else None
 
-    def put(self, cik: str, rows: "list[dict[str, Any]]", concepts: Optional[dict[str, Any]] = None) -> None:
+    def put(self, cik: str, rows: "list[dict[str, Any]]", concepts: Optional[dict[str, Any]] = None,
+            entity: Optional[dict[str, Any]] = None) -> None:
         key = canonical_cik(cik)
         foreign = {r.get("cik") for r in rows} - {key}
+        if entity is not None and entity.get("cik") != key:
+            foreign.add(entity.get("cik"))
         if foreign:
             raise ValueError(f"rows for {sorted(map(str, foreign))} offered to the overlay of CIK {key}")
         with self._lock:
-            self._rows[key] = (self._clock(), tuple(rows), dict(concepts or {}))
+            self._rows[key] = (self._clock(), tuple(rows), dict(concepts or {}), dict(entity) if entity else None)
             self._rows.move_to_end(key)
             while len(self._rows) > self.max_issuers:
                 evicted, _ = self._rows.popitem(last=False)
@@ -125,6 +151,16 @@ def _live_payload(cik: str, budget: float, socket_timeout: float) -> dict[str, A
     return fetch_company_facts(cik, get=lambda url, _timeout: fetcher.get_budgeted(url))
 
 
+def _live_submissions(cik: str, budget: float, socket_timeout: float) -> dict[str, Any]:
+    fetcher = SECRuntimeFetcher(total_budget=budget, socket_timeout=socket_timeout)
+    return fetch_submissions(cik, get=lambda url, _timeout: fetcher.get_budgeted(url))
+
+
+#: The share of the budget the submissions document may take. The facts are the answer;
+#: this leaves the rest of the budget to normalise them once both have landed.
+_SUBMISSIONS_SHARE = 0.8
+
+
 class ColdFactsLoader:
     """Fetch, normalise and cache one issuer's XBRL facts within the Tier-1 budget."""
 
@@ -133,6 +169,7 @@ class ColdFactsLoader:
         overlay: Optional[FactsOverlay] = None,
         *,
         fetch_payload: Optional[Callable[[str], dict[str, Any]]] = None,
+        fetch_submissions: Optional[Callable[[str], dict[str, Any]]] = None,
         budget: float = MAX_TOTAL_BUDGET_SECONDS,
         socket_timeout: float = MAX_SOCKET_TIMEOUT_SECONDS,
         max_workers: int = 4,
@@ -140,19 +177,43 @@ class ColdFactsLoader:
         self.overlay = overlay if overlay is not None else FactsOverlay()
         self.budget = budget
         self._fetch = fetch_payload or (lambda cik: _live_payload(cik, budget, socket_timeout))
+        self._fetch_submissions = fetch_submissions or (lambda cik: _live_submissions(cik, budget, socket_timeout))
+        #: Never longer than the socket timeout, and always short of the whole budget.
+        self._submissions_wait = min(socket_timeout, _SUBMISSIONS_SHARE * budget)
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="cold-facts")
+        # Separate from the facts pool: a load waits on its submissions, so sharing one could deadlock.
+        self._submissions_pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="cold-submissions")
         self._inflight: dict[str, "Future[tuple[dict[str, Any], ...]]"] = {}
         self._lock = threading.Lock()
 
+    def _profile(self, pending: "Future[dict[str, Any]]", issuer: Issuer, started: float) -> Optional[dict[str, Any]]:
+        """The issuer's submissions profile, or ``None`` (logged) if it failed, was late or was another issuer's."""
+        wait = max(0.0, self._submissions_wait - (time.monotonic() - started))
+        try:
+            return entity_profile(pending.result(timeout=wait), expected_cik=issuer.cik)
+        except FutureTimeout:
+            log.warning("submissions for %s (CIK %s) not back in %.1fs; using the facts' own year-ends",
+                        issuer.ticker, issuer.cik, self._submissions_wait)
+        except Exception as exc:  # noqa: BLE001 - supplementary: any failure leaves the facts-only answer
+            log.warning("submissions for %s (CIK %s) unavailable: %s: %s",
+                        issuer.ticker, issuer.cik, type(exc).__name__, exc)
+        return None
+
     def _load(self, issuer: Issuer) -> tuple[dict[str, Any], ...]:
+        started = time.monotonic()
+        pending = self._submissions_pool.submit(self._fetch_submissions, issuer.cik)   # in parallel with the facts
         payload = self._fetch(issuer.cik)
-        stated = normalize_company_facts(payload, ticker=issuer.ticker, expected_cik=issuer.cik)
+        profile = self._profile(pending, issuer, started)
+        stated = normalize_company_facts(
+            payload, ticker=issuer.ticker, expected_cik=issuer.cik,
+            fiscal_year_end=profile["fiscal_year_end"] if profile else None,
+        )
         rows = stated + derive_metrics(stated)
         # Raw nodes for the canonical tags only (a few dozen of the ~500 a filer reports), so the
         # existing per-concept renderers read this one document instead of fetching one per tag.
         nodes = (payload.get("facts", {}).get("us-gaap", {}))
         concepts = {tag: {"tag": tag, "units": nodes[tag].get("units", {})} for tag in TAG_TO_METRIC if tag in nodes}
-        self.overlay.put(issuer.cik, rows, concepts)
+        self.overlay.put(issuer.cik, rows, concepts, entity=profile)
         return tuple(rows)
 
     def _flight(self, issuer: Issuer) -> "Future[tuple[dict[str, Any], ...]]":
@@ -207,6 +268,7 @@ class ColdFactsLoader:
 
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
+        self._submissions_pool.shutdown(wait=False, cancel_futures=True)
 
 
 # ---------------------------------------------------------------------------
