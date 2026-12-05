@@ -242,13 +242,13 @@ class PluralFormNameTests(unittest.TestCase):
     """"8-Ks" is a form plural, not a company called "Ks"."""
 
     def test_the_router_finds_no_company_name_in_a_form_plural(self):
-        from sandbox_engine.router import _name_spans
+        from sandbox_engine.router import name_spans
 
         for q in ("How many 8-Ks in the corpus disclose Item 2.02?",
                   "How many 10-Qs are in the corpus?",
                   "How many of Microsoft's 8-Ks disclose Item 2.02?"):
-            self.assertNotIn("Ks", _name_spans(q), q)
-            self.assertNotIn("Qs", _name_spans(q), q)
+            self.assertNotIn("Ks", name_spans(q), q)
+            self.assertNotIn("Qs", name_spans(q), q)
 
 
 class ZeroCountTests(_Base):

@@ -20,7 +20,7 @@ from typing import Any, NamedTuple, Optional
 from .company_resolver import (
     AMBIGUOUS,
     FINANCIAL_STOP_WORDS,
-    _FORM_PLURAL_RE,
+    FORM_PLURAL_RE,
     KIND_PRIVATE_UNLISTED,
     KIND_UNLISTED_FILER,
     RESOLVED,
@@ -62,6 +62,8 @@ __all__ = [
     "extract_candidate_entity",
     "extract_temporal_filters",
     "find_unregistered_company",
+    "graph_has_company",
+    "name_spans",
     "resolve_company_name",
     "route_query",
 ]
@@ -130,7 +132,7 @@ def extract_candidate_entity(
     return resolve_company_name(query, resolver)
 
 
-def _check_db_presence(kg_connection: Any, ticker: str) -> bool:
+def graph_has_company(kg_connection: Any, ticker: str) -> bool:
     """Test entity presence in LadybugDB.
 
     Raises RouterDatabaseError if database query fails.
@@ -204,7 +206,7 @@ def route_query(
 
     ticker = res.ticker
     entity_name = _entity_name(res)
-    if _check_db_presence(kg_connection, ticker):
+    if graph_has_company(kg_connection, ticker):
         return RoutingResult(
             route=EntityRoute.KNOWN,
             ticker=ticker,
@@ -242,7 +244,7 @@ _QUESTION_OPENERS: frozenset[str] = frozenset({
 })
 
 
-def _name_spans(query: str) -> list[str]:
+def name_spans(query: str) -> list[str]:
     """Capitalised runs that read as a proper name, longest first.
 
     A run is consecutive capitalised tokens. Stop words that open a clause
@@ -250,7 +252,7 @@ def _name_spans(query: str) -> list[str]:
     word is a capitalised term, not a name ("Risk Factors", "Net Income").
     """
     spans: list[str] = []
-    query = _FORM_PLURAL_RE.sub(r"\1-\2", query)  # "8-Ks" is a form, not a company "Ks"
+    query = FORM_PLURAL_RE.sub(r"\1-\2", query)  # "8-Ks" is a form, not a company "Ks"
     for clause in _CLAUSE_SPLIT_RE.split(_POSSESSIVE_RE.sub("", query)):
         runs: list[list[str]] = [[]]
         for token in _NAME_TOKEN_RE.findall(clause):
@@ -316,7 +318,7 @@ def find_unregistered_company(
     an outage is not evidence that a company is private.
     """
     res_resolver = _resolver(resolver)
-    for span in _name_spans(query)[:_MAX_UNREGISTERED_LOOKUPS]:
+    for span in name_spans(query)[:_MAX_UNREGISTERED_LOOKUPS]:
         res = res_resolver.resolve(span)
         if res.status == RESOLVED and res.kind in (KIND_PRIVATE_UNLISTED, KIND_UNLISTED_FILER):
             return res

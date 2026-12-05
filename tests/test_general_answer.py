@@ -24,6 +24,7 @@ from unittest.mock import patch
 
 from sandbox_engine import general_answer as ga
 from sandbox_engine import provenance, query_ui
+from sandbox_engine.company_resolver import CompanyRecord, InMemoryResolver
 from sandbox_engine.router import EntityRoute, RoutingResult
 
 #: Definition, conversation and catalogue questions: answered directly.
@@ -197,54 +198,51 @@ class _StubGraph:
         return []
 
 
-def _no_router(*_a, **_k):
-    raise AssertionError("the company router ran for a question that needs no graph")
+class _RecordingResolver(InMemoryResolver):
+    """An in-memory directory that records every routing lookup it is asked for."""
+
+    def __init__(self, records=()):
+        super().__init__(records)
+        self.asked: list[str] = []
+
+    def find_in_text(self, text):
+        self.asked.append(text)
+        return super().find_in_text(text)
+
+
+def _records(*names):
+    return [CompanyRecord(cik=f"{i:010d}", name=n, tickers=(t,)) for i, (n, t) in enumerate(names, 1)]
 
 
 class AskRagRoutingTests(unittest.TestCase):
     def test_concepts_never_reach_the_company_router(self):
-        with patch.object(query_ui, "route_query", _no_router):
-            for question in ("What does FCF mean?", "What is the P/E ratio?", "What is a 20-F?",
-                             "What is revenue recognition under ASC 606?"):
-                with self.subTest(question=question):
-                    res = query_ui.ask_rag(_StubGraph(), question)
-                    self.assertEqual(res["route"], ga.GENERAL_ROUTE)
-                    self.assertEqual(res["verdict"], provenance.QUALIFIED)
-                    self.assertIn("routing_ms", res["stage_latencies_ms"])
+        resolver = _RecordingResolver()
+        for question in ("What does FCF mean?", "What is the P/E ratio?", "What is a 20-F?",
+                         "What is revenue recognition under ASC 606?"):
+            with self.subTest(question=question):
+                res = query_ui.ask_rag(_StubGraph(), question, resolver=resolver)
+                self.assertEqual(res["route"], ga.GENERAL_ROUTE)
+                self.assertEqual(res["verdict"], provenance.QUALIFIED)
+                self.assertIn("routing_ms", res["stage_latencies_ms"])
+        self.assertEqual(resolver.asked, [], "the company router ran for a question that needs no graph")
 
     def test_company_questions_still_route(self):
-        seen = []
-
-        def router(question, kg):
-            seen.append(question)
-            return RoutingResult(EntityRoute.AMBIGUOUS, None, None, "stub")
-
-        with patch.object(query_ui, "route_query", router), \
-                patch.object(query_ui, "find_unregistered_company", lambda q: None):
-            res = query_ui.ask_rag(_StubGraph(), "What is Apple's EPS?")
-        self.assertEqual(seen, ["What is Apple's EPS?"])
+        resolver = _RecordingResolver()
+        res = query_ui.ask_rag(_StubGraph(), "What is Apple's EPS?", resolver=resolver)
+        self.assertIn("What is Apple's EPS?", resolver.asked)
         self.assertNotEqual(res.get("route"), ga.GENERAL_ROUTE)
 
     def test_an_unlisted_concept_goes_to_the_model_after_routing(self):
-        def router(question, kg):
-            return RoutingResult(EntityRoute.AMBIGUOUS, None, None, "stub")
-
-        with patch.object(query_ui, "route_query", router), \
-                patch.object(query_ui, "_general_llm",
-                             lambda q: ("**Leveraged buyout**: an acquisition funded with debt.", "m")):
-            res = query_ui.ask_rag(_StubGraph(), "What is a leveraged buyout?")
+        with patch.object(query_ui, "_general_llm",
+                          lambda q: ("**Leveraged buyout**: an acquisition funded with debt.", "m")):
+            res = query_ui.ask_rag(_StubGraph(), "What is a leveraged buyout?", resolver=InMemoryResolver([]))
         self.assertEqual(res["route"], ga.GENERAL_ROUTE)
         self.assertEqual(res["answered_by"], "model")
 
     def test_a_pick_list_is_not_overridden(self):
         """Several companies fit: the user picks, nothing is answered directly."""
-        cands = ({"ticker": "F", "name": "Ford", "cik": "1", "kind": "listed"},)
-
-        def router(question, kg):
-            return RoutingResult(EntityRoute.AMBIGUOUS, None, None, "stub", candidates=cands)
-
-        with patch.object(query_ui, "route_query", router):
-            res = query_ui.ask_rag(_StubGraph(), "What is Ford doing about leveraged buyouts?")
+        resolver = InMemoryResolver(_records(("Ford Motor Co", "F"), ("Ford Holdings Inc", "FHI")))
+        res = query_ui.ask_rag(_StubGraph(), "What is Ford doing about leveraged buyouts?", resolver=resolver)
         self.assertEqual(res["status"], "ambiguous")
 
     def test_the_catalogue_reads_the_company_table(self):

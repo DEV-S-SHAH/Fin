@@ -2941,9 +2941,9 @@ def extract_executives_from_8k(raw: str, metadata: dict[str, Any]) -> list[dict[
 @functools.lru_cache(maxsize=1)
 def _sec_index():
     """SEC's ``company_tickers.json`` as a ``CompanyIndex`` (local file, cached)."""
-    from .company_resolver import _default_index_path, load_index
+    from .company_resolver import default_index_path, load_index
 
-    return load_index(_default_index_path())
+    return load_index(default_index_path())
 
 
 def extract_suppliers(raw: str, metadata: dict[str, Any]) -> dict[str, dict[str, Any]]:

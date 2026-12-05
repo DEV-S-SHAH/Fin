@@ -134,11 +134,11 @@ def annual_series(concept: Optional[dict[str, Any]]) -> list[AnnualFact]:
 
 def fetch_concept(cik: str, tag: str) -> Optional[dict[str, Any]]:
     """One ``companyconcept`` document, or ``None`` (unknown concept, SEC down)."""
-    from .company_resolver import _sec_get
+    from . import sec_http
 
     url = _CONCEPT_URL.format(cik=str(cik).zfill(10), tag=tag)
     try:
-        data = json.loads(_sec_get(url, FETCH_TIMEOUT))
+        data = json.loads(sec_http.sec_get(url, FETCH_TIMEOUT))
     except Exception as exc:
         log.info("SEC concept %s unavailable for CIK %s: %s", tag, cik, exc)
         return None

@@ -6,27 +6,25 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from sandbox_engine.company_resolver import (
-    CompanyIndex, CompanyResolver, get_default_resolver, set_default_resolver,
+    CompanyIndex, InMemoryResolver,
 )
 from sandbox_engine.router import EntityRoute
-from sandbox_engine.subject_scope import pinned_route
+from sandbox_engine.scope import pinned_route as _pinned_route
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "company_tickers_sample.json"
 
 
-def _no_network(name):
-    raise AssertionError(f"scope must not call EDGAR (asked for {name!r})")
-
-
-def setUpModule():
-    global _saved
-    _saved = get_default_resolver()
+def _directory() -> InMemoryResolver:
     index = CompanyIndex.from_sec_payload(json.loads(_FIXTURE.read_text()))
-    set_default_resolver(CompanyResolver(index=index, edgar_fetch=_no_network))
+    return InMemoryResolver(index.records)
 
 
-def tearDownModule():
-    set_default_resolver(_saved)
+_RESOLVER = _directory()
+
+
+def pinned_route(query, kg, scope_ticker):
+    """The pinned route with the in-memory directory injected: no process-global to swap."""
+    return _pinned_route(query, kg, scope_ticker, _RESOLVER)
 
 
 def _kg(present: set[str]):

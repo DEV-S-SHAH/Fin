@@ -20,7 +20,8 @@ import ladybug as lb
 import psutil
 
 from sandbox_engine.config import FINGRAPH_DATA_DIR
-from sandbox_engine.query_ui import KnowledgeGraph, ask_rag, route_query, EntityRoute
+from sandbox_engine.query_ui import KnowledgeGraph, ask_rag
+from sandbox_engine.router import EntityRoute, route_query
 from sandbox_engine.stitch import COMPANY_SEED_ALIASES as COMPANY_ALIASES
 from unittest.mock import patch, MagicMock
 from benchmarks.hard_50 import CASES as _HARD_CASES

@@ -170,10 +170,10 @@ assert len(CASES) == 50 and len({c.id for c in CASES}) == 50
 # ---------------------------------------------------------------------------
 
 def _sec_json(path: str) -> Optional[dict[str, Any]]:
-    from sandbox_engine.company_resolver import _sec_get
+    from sandbox_engine import sec_http
 
     try:
-        return json.loads(_sec_get(f"https://data.sec.gov/{path}", 8.0))
+        return json.loads(sec_http.sec_get(f"https://data.sec.gov/{path}", 8.0))
     except Exception:
         return None
 

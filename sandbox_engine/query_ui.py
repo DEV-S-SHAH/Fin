@@ -62,12 +62,13 @@ from .provenance import (
     EvidenceRef,
     SECGradingAdapter,
 )
-from .router import EntityRoute, find_unregistered_company, route_query
+from .router import EntityRoute, find_unregistered_company
 from .question_type import decide, request_scope
 from .filing_passages import passages_for, rank_passages
 from .passage_answer import quote_answer
 from .source_needs import source_need
-from .subject_scope import SCOPE_SAFE_INTENTS, normalise_scope, pinned_route
+from .scope import ScopeDecision, decide_scope, normalise_scope
+from .company_resolver import Resolver
 from .http_limits import (
     BoundedThreadingHTTPServer,
     ConnectionCounter,
@@ -2807,7 +2808,7 @@ def _unregistered_response(question: str, res: Any) -> dict[str, Any]:
     }
 
 
-def _unresolved_response(question: str, routing: Any) -> dict[str, Any]:
+def _unresolved_response(question: str, routing: Any, resolver: "Resolver | None" = None) -> dict[str, Any]:
     """The terminal response for an AMBIGUOUS route, shared by both transports.
 
     A pick list when several companies fit; a GAP when the question names a
@@ -2815,7 +2816,7 @@ def _unresolved_response(question: str, routing: Any) -> dict[str, Any]:
     """
     if not routing.candidates:
         try:
-            unregistered = find_unregistered_company(question)
+            unregistered = find_unregistered_company(question, resolver)
         except Exception as exc:  # EDGAR trouble never turns into an answer
             log.warning("unregistered-company lookup failed: %s", exc)
             unregistered = None
@@ -2823,9 +2824,9 @@ def _unresolved_response(question: str, routing: Any) -> dict[str, Any]:
             return _unregistered_response(question, unregistered)
     unmatched = None
     if not routing.candidates:
-        from .router import _name_spans
+        from .router import name_spans
 
-        spans = _name_spans(question)
+        spans = name_spans(question)
         unmatched = spans[0] if spans else None
     return _ambiguous_response(question, routing.candidates, unmatched)
 
@@ -3626,27 +3627,21 @@ def _evidence_lines(refs: "Sequence[EvidenceRef]", shown: int = 4) -> list[str]:
     return lines
 
 
-def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None) -> "tuple[Intent | None, Any]":
+def route_scope(question: str, kg: Any, scope_ticker: "str | None" = None, *,
+                resolver: "Resolver | None" = None) -> ScopeDecision:
     """Decide whether *question* needs graph analysis, then route it if it does.
 
-    Returns ``(intent, routing)``. ``intent`` is set when the question is
-    answered directly; ``routing`` is then ``None`` when the decision was made
-    before the router (a greeting, the catalogue, a glossary concept), or the
-    router's AMBIGUOUS result when it was made after (a concept question that
-    named no company). Shared by both transports and the route probe, so the
-    three can never disagree about which path a question takes.
-
-    ``scope_ticker`` is the issuer a session has selected (see
-    :mod:`subject_scope`): the question is about it whatever else it names, and
-    only a greeting or catalogue question is answered without it.
+    :func:`scope.decide_scope` owns the isolation rule (pin, names, which direct
+    answers a pinned session keeps). This adds the direct answers that only make
+    sense once routing found no issuer: a corpus-wide question, a profile
+    question about a company the graph does not hold. One
+    :class:`ScopeDecision` comes back whichever way the question is answered.
     """
-    intent = classify_direct(question)
-    pinned = pinned_route(question, kg, scope_ticker)
-    if intent is not None and (pinned is None or intent.kind in SCOPE_SAFE_INTENTS):
-        return intent, None
-    if pinned is not None:
-        return None, pinned
-    routing = route_query(question, kg)
+    decision = decide_scope(question, kg, scope_ticker, resolver=resolver)
+    routing = decision.routing
+    if decision.intent is not None or decision.pinned or routing is None:
+        return decision
+    intent = None
     if routing.route == EntityRoute.AMBIGUOUS and not routing.candidates:
         intent = classify_fallback(question) or _corpus_scope_intent(question, kg)
     elif (routing.route == EntityRoute.COLD_START and routing.ticker
@@ -3657,7 +3652,19 @@ def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None) -> "
         # business section; a company already in the graph answers from the graph.
         intent = Intent("profile", ticker=routing.ticker,
                         reason="who the company is, answered from SEC's registry and the web")
-    return intent, routing
+    return decision._replace(intent=intent)
+
+
+def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None) -> "tuple[Intent | None, Any]":
+    """``(intent, routing)`` for :func:`route_scope`; kept for the transports and the route probe.
+
+    ``routing`` is ``None`` when the question was answered before the router (a
+    greeting, the catalogue, a glossary concept), or the router's AMBIGUOUS
+    result when it was answered after. Shared by both transports and the route
+    probe, so the three can never disagree about which path a question takes.
+    """
+    decision = route_scope(question, kg, scope_ticker)
+    return decision.intent, decision.routing
 
 
 def _corpus_scope_intent(question: str, kg: Any) -> "Intent | None":
@@ -3673,9 +3680,9 @@ def _corpus_scope_intent(question: str, kg: Any) -> "Intent | None":
     try:
         if decide(question).companies:
             return None
-        from .router import _name_spans
+        from .router import name_spans
 
-        if not corpus_scope_applies(question, _name_spans(unquoted(question))):
+        if not corpus_scope_applies(question, name_spans(unquoted(question))):
             return None
         if resolve_corpus_scope(kg, question, qtype) is None:
             return None
@@ -4571,7 +4578,10 @@ def ask_rag(
     request_id: str | None = None,
     on_detail: "Callable[[str, dict[str, Any]], None] | None" = None,
     scope_ticker: str | None = None,
+    resolver: "Resolver | None" = None,
 ) -> dict[str, Any]:
+    """Answer *question* from the graph. ``resolver`` is the company directory
+    routing uses; ``None`` means the process default (what the server passes)."""
     timer = StageTimer(on_enter=on_stage, on_exit=on_stage_exit, request_id=request_id)
 
     def detail(stage: str, *lines: str) -> None:
@@ -4593,7 +4603,8 @@ def ask_rag(
             log.debug("progress for %s was not delivered", stage, exc_info=True)
 
     with timer.stage("routing"):
-        intent, routing = route_intent(question, kg, scope_ticker)
+        scope = route_scope(question, kg, scope_ticker, resolver=resolver)
+        intent, routing = scope.intent, scope.routing
 
     # A question that needs no graph analysis -- conversation, the catalogue, a
     # finance concept with no issuer in it -- is answered directly, tagged
@@ -4603,10 +4614,8 @@ def ask_rag(
 
     # A pinned subject is the one company this question is about; another name
     # in it is context ("how does it compete with Google"), not a co-subject.
-    if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START) and not scope_ticker:
-        names = list(decide(question).companies) if _question_type(question) is not None else []
-        if len(names) >= 2:
-            return _multi_company_response(question, names, timer)
+    if scope.multi_company:
+        return _multi_company_response(question, list(scope.companies), timer)
 
     if routing.route == EntityRoute.COLD_START:
         detail("routing",
@@ -4786,7 +4795,7 @@ def ask_rag(
             _COLDSTART_DEGRADED.set(True)
 
     if routing.route == EntityRoute.AMBIGUOUS:
-        return _unresolved_response(question, routing)
+        return _unresolved_response(question, routing, resolver)
 
     # Structured fact resolution first (RAG_ANSWER_MODE=hybrid, the default).
     # A quantitative question about one issuer is answered from its own

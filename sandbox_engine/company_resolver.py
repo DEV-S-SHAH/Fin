@@ -45,7 +45,9 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol, runtime_checkable
+
+from . import sec_http
 
 log = logging.getLogger("graphrag.company_resolver")
 
@@ -56,7 +58,9 @@ __all__ = [
     "CompanyMatch",
     "CompanyRecord",
     "CompanyResolver",
+    "InMemoryResolver",
     "Resolution",
+    "Resolver",
     "get_default_resolver",
     "load_index",
     "normalize_name",
@@ -259,7 +263,7 @@ _CASHTAG_RE = re.compile(r"\$([A-Za-z]{1,5}(?:[.\-][A-Za-z]{1,2})?)\b")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+|&")
 #: "8-Ks", "10-Qs": a plural form type. Tokenised as "8" + "Ks", the "Ks" would
 #: name KS Bancorp.
-_FORM_PLURAL_RE = re.compile(r"\b(\d{1,2})-([KQkq])s\b")
+FORM_PLURAL_RE = re.compile(r"\b(\d{1,2})-([KQkq])s\b")
 _TICKER_TOKEN_RE = re.compile(r"^[A-Z]{2,5}$")
 #: Longest company name, in tokens, the prose scan will try to match.
 _MAX_NAME_TOKENS = 6
@@ -579,7 +583,7 @@ class CompanyIndex:
             ticker = _normalize_ticker(cashtag.group(1))
             return Resolution(RESOLVED, self._by_ticker.get(ticker), ticker=ticker, matched=cashtag.group(0))
 
-        tokens = _TOKEN_RE.findall(_POSSESSIVE_RE.sub("", _FORM_PLURAL_RE.sub(r"\1-\2", text)))
+        tokens = _TOKEN_RE.findall(_POSSESSIVE_RE.sub("", FORM_PLURAL_RE.sub(r"\1-\2", text)))
         stop = [t.upper() in FINANCIAL_STOP_WORDS for t in tokens]
         contested: Optional[Resolution] = None
         for n in range(min(_MAX_NAME_TOKENS, len(tokens)), 0, -1):
@@ -797,7 +801,6 @@ EDGAR_COMPANY_SEARCH_URL = "https://www.sec.gov/cgi-bin/browse-edgar"
 #: Search runs on a request path; the Tier-1 socket cap applies.
 EDGAR_TIMEOUT_SECONDS = 2.0
 INDEX_DOWNLOAD_TIMEOUT_SECONDS = 30.0
-_DEFAULT_SEC_USER_AGENT = "FinancialGraphRAG contact@domain.com"
 
 
 def _local(tag: str) -> str:
@@ -838,29 +841,9 @@ def parse_edgar_company_feed(raw: bytes) -> list[CompanyRecord]:
     return list(records.values())
 
 
-def _sec_headers() -> dict[str, str]:
-    return {
-        "User-Agent": os.environ.get("SEC_USER_AGENT", _DEFAULT_SEC_USER_AGENT),
-        "Accept-Encoding": "gzip",
-    }
-
-
-def _sec_get(url: str, timeout: float) -> bytes:
-    from .ssrf import DEFAULT_CONFIG, safe_urlopen, validate_url
-
-    valid, error = validate_url(url, DEFAULT_CONFIG)
-    if not valid:
-        raise ValueError(f"SSRF validation failed for {url}: {error}")
-    with safe_urlopen(url, timeout=timeout, config=DEFAULT_CONFIG, headers=_sec_headers()) as resp:
-        body = resp.read()
-        if resp.headers.get("Content-Encoding") == "gzip":
-            body = gzip.decompress(body)
-        return body
-
-
 def fetch_sec_tickers() -> bytes:
     """Download ``company_tickers.json`` (decompressed bytes)."""
-    return _sec_get(SEC_TICKERS_URL, INDEX_DOWNLOAD_TIMEOUT_SECONDS)
+    return sec_http.sec_get(SEC_TICKERS_URL, INDEX_DOWNLOAD_TIMEOUT_SECONDS)
 
 
 def fetch_edgar_company_search(name: str) -> bytes:
@@ -869,19 +852,38 @@ def fetch_edgar_company_search(name: str) -> bytes:
         "action": "getcompany", "company": name, "type": "", "dateb": "",
         "owner": "include", "count": "40", "output": "atom",
     })
-    return _sec_get(f"{EDGAR_COMPANY_SEARCH_URL}?{query}", EDGAR_TIMEOUT_SECONDS)
+    return sec_http.sec_get(f"{EDGAR_COMPANY_SEARCH_URL}?{query}", EDGAR_TIMEOUT_SECONDS)
 
 
 # ── the resolver ─────────────────────────────────────────────────────────────
 
-def _default_index_path() -> Path:
+def default_index_path() -> Path:
     from .config import FINGRAPH_DATA_DIR
 
     return FINGRAPH_DATA_DIR / "sec" / "company_tickers.json"
 
 
+@runtime_checkable
+class Resolver(Protocol):
+    """What routing needs from a company directory: the port both adapters meet.
+
+    Routing and scope code is typed against this, never against SEC. The
+    adapters are :class:`CompanyResolver` (SEC's ``company_tickers.json`` and
+    EDGAR) and :class:`InMemoryResolver` (a fixed list of records, no I/O).
+    """
+
+    @property
+    def index(self) -> "CompanyIndex": ...
+
+    def find_in_text(self, text: str) -> "Resolution": ...
+
+    def resolve(self, name: str) -> "Resolution": ...
+
+    def search(self, query: str, limit: int = 10) -> "list[CompanyMatch]": ...
+
+
 class CompanyResolver:
-    """Index-backed resolution with EDGAR fallback and a daily refresh.
+    """The SEC adapter: index-backed resolution with EDGAR fallback and a daily refresh.
 
     Pass ``index`` to pin an in-memory index (tests); otherwise the index is
     read from ``index_path`` (falling back to the seed) and re-read whenever
@@ -903,7 +905,7 @@ class CompanyResolver:
         max_age: float = INDEX_MAX_AGE_SECONDS,
     ) -> None:
         self._pinned = index
-        self.index_path = Path(index_path) if index_path else _default_index_path()
+        self.index_path = Path(index_path) if index_path else default_index_path()
         self.seed_path = seed_path
         self._fetch_index = fetch_index
         self._edgar_fetch = edgar_fetch
@@ -1025,6 +1027,21 @@ class CompanyResolver:
                 self._edgar_cache.pop(next(iter(self._edgar_cache)))
             self._edgar_cache[key] = (now, records)
         return records
+
+
+class InMemoryResolver(CompanyResolver):
+    """The in-memory adapter: a fixed list of records, never any I/O.
+
+    A name the records do not hold resolves as ``private_unlisted`` without
+    asking EDGAR, so a test (or an offline tool) gets the same answers on
+    every machine and cannot reach the network by mistake.
+    """
+
+    def __init__(self, records: Iterable[CompanyRecord]) -> None:
+        super().__init__(index=CompanyIndex(records))
+
+    def _edgar(self, name: str) -> list[CompanyRecord]:
+        return []
 
 
 _default_resolver: Optional[CompanyResolver] = None

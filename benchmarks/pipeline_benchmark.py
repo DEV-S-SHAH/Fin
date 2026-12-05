@@ -21,7 +21,8 @@ from sandbox_engine.coldstart_extract import ColdStartExtractor
 from sandbox_engine.coldstart_synthesis import ColdStartSynthesizer
 from sandbox_engine.entity_resolver import ConceptRegistry
 from sandbox_engine.parser import stable_id
-from sandbox_engine.query_ui import KnowledgeGraph, ask_rag, route_query
+from sandbox_engine.query_ui import KnowledgeGraph, ask_rag
+from sandbox_engine.router import route_query
 from sandbox_engine.router import EntityRoute, resolve_company_name
 from sandbox_engine.stitch import COMPANY_SEED_ALIASES as COMPANY_ALIASES
 from sandbox_engine.stitch import InMemoryOverlayGraph, stitch_coldstart_payload

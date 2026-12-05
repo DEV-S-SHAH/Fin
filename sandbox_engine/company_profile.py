@@ -36,8 +36,8 @@ from .company_resolver import (
     KIND_PRIVATE_UNLISTED,
     KIND_UNLISTED_FILER,
     CompanyRecord,
-    _sec_get,
 )
+from . import sec_http
 from .general_answer import _external_grade, _verdict_rows
 
 __all__ = [
@@ -95,7 +95,7 @@ def fetch_sec_submissions(cik: str) -> Optional[dict[str, Any]]:
         return None
     url = f"https://data.sec.gov/submissions/CIK{str(cik).zfill(10)}.json"
     try:
-        data = json.loads(_sec_get(url, PROFILE_FETCH_TIMEOUT))
+        data = json.loads(sec_http.sec_get(url, PROFILE_FETCH_TIMEOUT))
     except Exception as exc:
         log.info("SEC submissions unavailable for CIK %s: %s", cik, exc)
         return None
