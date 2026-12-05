@@ -95,7 +95,7 @@ _FY = re.compile(r"^FY(\d{4})$")
 _DATED = re.compile(r"^(?:FY-)?(\d{4})-(\d{2})-(\d{2})$")
 
 _QUERY = """
-MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:Metric)
+MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:MetricFact)
 WHERE f.form_type = '10-K'
   AND m.statement_category IN ['income_statement', 'balance_sheet', 'cash_flow']
 RETURN m.canonical_name AS name, r.value AS value, r.currency AS currency,

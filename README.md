@@ -100,48 +100,30 @@ python -m sandbox_engine --backup verify --backup-id <id>
 python -m sandbox_engine --backup restore --backup-id <id> --confirm
 ```
 
+## Inspecting the graph
+
+```bash
+python -m sandbox_engine inspect            # node counts, edge counts, indexes, tickers
+python -m sandbox_engine inspect --json     # the same, machine-readable
+curl http://127.0.0.1:9100/api/status       # the same, from a running server
+```
+
+The graph has five core node tables (`Company`, `Filing`, `FiscalPeriod`,
+`MetricFact`, `NarrativeChunk`) and `NarrativeChunk` carries native HNSW and BM25
+indexes. See [ADR-0007](docs/adr/0007-us-only-canonical-graph.md). A database
+built by an older version is rejected with rebuild instructions: delete the
+`.lbug` file and its `.wal`, then run `python -m sandbox_engine --reset`.
+
 ## Tests
 
 ```bash
 # Whole suite (offline — no network, no key, no DB build)
 python -m pytest tests/ -q
 python -m pytest sandbox_engine/ -q          # parser/entity-resolver unit tests
-
-# India Company Graph only (offline)
-python -m pytest tests/test_india_*.py -q
 ```
 
 `pytest` is what the pre-commit hook runs; it collects both the unittest classes
 and the plain-function tests.
-
-## India Company Graph
-
-A localhost-first, India-only financial GraphRAG product that sits alongside
-FinGraph's US SEC pipeline. It gathers NSE/BSE announcements + financials and
-MCA company-master data into a just-in-time, per-session in-memory graph
-(NetworkX), answers natural-language questions with provenance-tagged evidence
-(STATED / DERIVED / INFERRED / EXTERNAL / GAP), then destroys the graph when
-the session ends (30-min TTL). Nothing persists between sessions.
-
-**Stack:** Python library (scrapers + NetworkX). Open source, no API key
-required. Its standalone React UI and FastAPI server were removed; the
-FinGraph UI above is the only supported web front end (a legacy Streamlit
-script remains at `india_graph/ui.py`).
-
-**Flow:**
-1. Create a session
-2. Bind a company (NSE/BSE ticker → MCA CIN via the resolver cache)
-3. First question builds the graph just-in-time from NSE/BSE/MCA (offline
-   sample fixtures are bundled for RELIANCE so the flow works with no network)
-4. Ask questions — answers come back with evidence citations and a
-   SUPPORTED / QUALIFIED / REFUSED verdict
-5. Session graph is destroyed after 30 min of inactivity or on logout
-
-**Security:** the SSRF allow-list covers only `nseindia.com` (plus its
-`nsearchives`/`archives` hosts), `bseindia.com`, `mca.gov.in`, `sebi.gov.in`
-and `google.com` (Google Finance quotes). No US SEC hosts. Graph construction
-is deterministic (scraper → structured records → graph); the model only
-phrases answers over retrieved, provenance-tagged evidence.
 
 ## Repository Layout
 
@@ -151,22 +133,9 @@ Fin/
 │   ├── data/                 # 30 committed filings (39 MB) — ingestion input
 │   └── static/               # vendored JS for the legacy graph explorer
 ├── ui/fingraph/          # The web UI (port 9100) — landing, studio, auth
-├── india_graph/          # India Company Graph library (scrapers + graph)
-│   ├── scrapers/             # NSE, BSE, MCA scrapers (SSRF-guarded)
-│   ├── fixtures/             # Bundled offline sample data (RELIANCE)
-│   ├── config.py             # SSRF allow-list, FYE March 31, TTL, NIFTY 50
-│   ├── resolver.py           # Ticker -> CIN resolver (disk cache)
-│   ├── directory.py          # NSE/BSE ticker directory
-│   ├── service.py            # Session service behind the UI's India mode
-│   ├── graph.py              # In-memory NetworkX session graph
-│   ├── provenance.py         # build_evidence + grade_answer (5 tags, 3 verdicts)
-│   ├── retrieval.py          # Deterministic keyword evidence retrieval
-│   ├── session.py            # Session dict + TTL sweeper
-│   └── orchestrator.py       # Scrape -> graph -> Q&A pipeline
-├── graphrag/             # Domain-agnostic PDF GraphRAG package
-├── ingestion/            # Generic multi-company ingestion pipeline
+├── ingestion/            # Company registry (fiscal calendars) and SEC acquisition
 ├── benchmarks/           # 5 ingest benchmarks + the hard-50 question harness
-├── tools/                # Operator scripts (staging drain, SEC fetch/ingest)
+├── tools/                # Operator scripts (staging drain, event-code repair)
 ├── tests/                # Test suite (fixtures under tests/fixtures/)
 ├── docs/                 # ADRs and agent workflow notes
 ├── .github/              # Nightly architecture-review workflow and publisher

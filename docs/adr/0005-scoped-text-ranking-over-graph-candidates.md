@@ -1,7 +1,7 @@
 # ADR-0005: Text ranking is allowed only inside a graph-anchored, issuer-scoped candidate set
 
 - **Status:** Proposed (2026-12-04). Needs a human to accept before any code is written.
-- **Scope:** `sandbox_engine` retrieval for narrative and management-commentary questions. `india_graph` and `graphrag` are untouched.
+- **Scope:** `sandbox_engine` retrieval for narrative and management-commentary questions.
 - **Builds on:** ADR-0004 (graph-only default, extractive answers). **Does not contradict it:** the model-free default stands. This ADR refines the ranking ADR-0004 names as a weak spot.
 - **Source:** `.scratch/professional-ingestion/issues/06-vector-vs-graph-adr.md` and the question-type router research.
 

@@ -27,7 +27,8 @@ Nothing here decides provenance, reads a filing or touches the network.
 
 from __future__ import annotations
 
-from typing import Any, NamedTuple, Optional
+from dataclasses import dataclass
+from typing import Any, NamedTuple, Optional, Protocol
 
 from . import company_resolver
 from .company_resolver import Resolution, Resolver
@@ -41,7 +42,64 @@ from .router import (
     route_query,
 )
 
-__all__ = ["SCOPE_SAFE_INTENTS", "ScopeDecision", "decide_scope", "normalise_scope", "pinned_route"]
+__all__ = ["CompanyScope", "SCOPE_SAFE_INTENTS", "ScopeDecision", "decide_scope", "normalise_scope", "pinned_route"]
+
+class _HasTickers(Protocol):
+    def tickers(self) -> list[str]: ...
+
+
+@dataclass(frozen=True)
+class CompanyScope:
+    """The issuer set one retrieval operation may read (AGENTS.md section 2).
+
+    Exactly one of ``ticker`` (the normal case), ``tickers`` (an explicit
+    comparison) or ``all_companies`` (a global search) is set. A search that
+    takes a scope can only return rows anchored on those tickers, so company
+    isolation is a property of the call, not of the caller remembering a filter.
+    """
+
+    ticker: str | None = None
+    tickers: tuple[str, ...] = ()
+    all_companies: bool = False
+
+    def __post_init__(self) -> None:
+        if self.ticker and self.tickers:
+            raise ValueError("Specify either ticker or tickers, not both")
+        if self.all_companies and (self.ticker or self.tickers):
+            raise ValueError("all_companies cannot be combined with ticker/tickers")
+
+    @property
+    def is_single_company(self) -> bool:
+        return self.ticker is not None
+
+    @property
+    def is_cross_company(self) -> bool:
+        return bool(self.tickers)
+
+    @property
+    def is_global(self) -> bool:
+        return self.all_companies
+
+    def get_tickers(self, registry: _HasTickers | None = None) -> list[str]:
+        """The tickers in scope; ``all_companies`` needs a registry to expand."""
+        if self.all_companies:
+            if registry is None:
+                raise ValueError("a global scope needs a registry to list tickers")
+            return registry.tickers()
+        if self.ticker:
+            return [self.ticker.upper()]
+        return [t.upper() for t in self.tickers]
+
+    def cache_key_suffix(self) -> str:
+        """Suffix that keeps cache keys of different scopes apart."""
+        if self.all_companies:
+            return "global"
+        if self.ticker:
+            return self.ticker.lower()
+        if self.tickers:
+            return "_".join(sorted(t.lower() for t in self.tickers))
+        return "none"
+
 
 #: Intents that stay available inside a scoped session: they never answer for an
 #: issuer, so they cannot misattribute one.

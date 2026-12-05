@@ -44,15 +44,15 @@ def _build_graph(tmp: str) -> KnowledgeGraph:
             conn.execute("MATCH (c:Company {ticker: $t}), (f:Filing {id: $i}) "
                          "CREATE (c)-[:SUBMITTED]->(f)", {"t": tick, "i": fid})
             conn.execute(
-                "CREATE (:Metric {id: $m, canonical_name: 'Net sales', "
+                "CREATE (:MetricFact {id: $m, canonical_name: 'Net sales', "
                 "statement_category: 'income', period_code: 'FY', "
                 "period_end: date($e), reported_label: 'Net sales'})",
                 {"m": mid, "e": end})
-            conn.execute("MATCH (f:Filing {id: $i}), (m:Metric {id: $m}) "
+            conn.execute("MATCH (f:Filing {id: $i}), (m:MetricFact {id: $m}) "
                          "CREATE (f)-[:REPORTS_METRIC {value: $v, currency: 'USD'}]->(m)",
                          {"i": fid, "m": mid, "v": value})
             conn.execute("CREATE (:Segment {name: $s, segment_type: 'geographic'})", {"s": segment})
-            conn.execute("MATCH (m:Metric {id: $m}), (s:Segment {name: $s}) "
+            conn.execute("MATCH (m:MetricFact {id: $m}), (s:Segment {name: $s}) "
                          "CREATE (m)-[:HAS_SEGMENT {value: 1.0, period: 'FY'}]->(s)",
                          {"m": mid, "s": segment})
             conn.execute("CREATE (:Event {id: $e, item_code: '2.02', "

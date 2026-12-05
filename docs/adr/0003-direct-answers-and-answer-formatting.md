@@ -1,7 +1,7 @@
 # ADR-0003: Direct answers for questions that need no graph, and reader-ready answer formatting
 
 - **Status:** Accepted (2026-12-01)
-- **Scope:** `sandbox_engine` (US / SEC) and the `ui/fingraph` studio. `india_graph` and `graphrag` are untouched.
+- **Scope:** `sandbox_engine` (US / SEC) and the `ui/fingraph` studio.
 - **Builds on:** ADR-0002 (hybrid answering).
 
 ## Context

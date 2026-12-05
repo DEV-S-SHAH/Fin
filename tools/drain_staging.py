@@ -368,9 +368,6 @@ def _write_overlay_to_lbug(
     # ── Node table mapping (coldstart EntityType → LadybugDB node table) ────
     _ENTITY_TABLE: dict[str, str] = {
         "Company": "Company",
-        "Competitor": "Competitor",
-        "Supplier": "Supplier",
-        "Executive": "Customer",    # Best available UFGS proxy for executives
         "RiskFactor": "RiskFactor",
     }
 
@@ -406,34 +403,6 @@ def _write_overlay_to_lbug(
                 company_node_ids.add(node_id)
                 nodes_written += 1
 
-            elif table == "Competitor":
-                nm = attrs.get("name", node_id)
-                exists_rows = connection.execute(
-                    "MATCH (n:Competitor {name: $nm}) RETURN n.name LIMIT 1",
-                    {"nm": nm},
-                ).get_all()
-                if exists_rows:
-                    continue
-                connection.execute(
-                    "CREATE (:Competitor {name: $nm, ticker: $tk, relation_strength: null})",
-                    {"nm": nm, "tk": attrs.get("ticker", "")},
-                )
-                nodes_written += 1
-
-            elif table == "Supplier":
-                nm = attrs.get("name", node_id)
-                exists_rows = connection.execute(
-                    "MATCH (n:Supplier {name: $nm}) RETURN n.name LIMIT 1",
-                    {"nm": nm},
-                ).get_all()
-                if exists_rows:
-                    continue
-                connection.execute(
-                    "CREATE (:Supplier {name: $nm, relationship_type: null, criticality: null})",
-                    {"nm": nm},
-                )
-                nodes_written += 1
-
             elif table == "RiskFactor":
                 pk_val = node_id
                 nm = attrs.get("name", node_id)
@@ -456,14 +425,6 @@ def _write_overlay_to_lbug(
 
     # ── Edges (only where both endpoints are now in the DB) ─────────────────
     _REL_CYPHER: dict[str, str] = {
-        "COMPETES_WITH": (
-            "MATCH (a:Company {ticker: $src_tk}), (b:Competitor {name: $tgt_nm}) "
-            "CREATE (a)-[:COMPETES_WITH]->(b)"
-        ),
-        "SOURCES_FROM": (
-            "MATCH (a:Company {ticker: $src_tk}), (b:Supplier {name: $tgt_nm}) "
-            "CREATE (a)-[:SOURCES_FROM]->(b)"
-        ),
         "EXPOSED_TO": (
             "MATCH (a:Company {ticker: $src_tk}), (b:RiskFactor {id: $tgt_id}) "
             "CREATE (a)-[:EXPOSED_TO]->(b)"

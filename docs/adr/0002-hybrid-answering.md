@@ -1,7 +1,7 @@
 # ADR-0002: Hybrid answering on the known route, and faithful no-model extraction
 
 - **Status:** Accepted (2026-12-01)
-- **Scope:** `sandbox_engine` (US / SEC). `india_graph` and `graphrag` are untouched.
+- **Scope:** `sandbox_engine` (US / SEC).
 - **Evidence:** `benchmarks/answer_eval.py` → `benchmarks/results/answer_eval.{md,json}`
 
 ## Context

@@ -1248,6 +1248,17 @@ _BLOCK_RE = re.compile(
 )
 
 
+#: A block that *is* an item heading ("Item 7. Management's Discussion..."):
+#: short, and starting with the item number. Workiva filings carry no
+#: ``<h1>``-``<h3>``, so this is the only signal that tells the chunker which
+#: SEC item the following prose belongs to.
+_ITEM_HEADING_RE = re.compile(
+    r"^(?:part\s+[ivx]+[\s,.\-\u2013\u2014]*)?item\s+\d{1,2}[a-c]?\b[.:\s\-\u2013\u2014]",
+    re.IGNORECASE,
+)
+_ITEM_HEADING_MAX_CHARS = 160
+
+
 @dataclass(frozen=True)
 class ChunkText:
     section: str
@@ -1280,7 +1291,10 @@ def chunk_body(
     has_child: list[bool] = []
 
     def emit(text: str) -> None:
+        nonlocal section
         cleaned = _WS_RE.sub(" ", _TAG_RE.sub(" ", text)).strip()
+        if len(cleaned) <= _ITEM_HEADING_MAX_CHARS and _ITEM_HEADING_RE.match(cleaned):
+            section = cleaned[:200]
         if len(cleaned) < min_chars:
             return
         key = cleaned.lower()

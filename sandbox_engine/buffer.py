@@ -55,7 +55,9 @@ would misfile it. The sentinel is surfaced, not hidden.
 from __future__ import annotations
 
 import datetime
+import html
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -64,6 +66,9 @@ from typing import Any, Iterable, Iterator, Sequence
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .config import EMBEDDING_DIM
+from .embedding import Embedder, default_embedder
+from .explain import explained_by_rows
 from .parser import ExtractionResult
 
 __all__ = [
@@ -72,6 +77,9 @@ __all__ = [
     "StageBuffer",
     "DATE_FLOOR",
     "FISCAL_YEAR_SENTINEL",
+    "LEGACY_TABLES",
+    "metric_fact_rows",
+    "narrative_chunk_rows",
     "REL_TABLES",
     "NODE_TABLES",
     "PRIMARY_KEYS",
@@ -93,252 +101,101 @@ log = logging.getLogger("sandbox_engine.buffer")
 # in the wrong place here silently writes values into the wrong properties.
 # ---------------------------------------------------------------------------
 
-#: Node tables, in column order.
-#:
-#: The first six are the original question-answering graph. The rest implement
-#: the Universal Financial Graph Schema (UFGS-2026-09); see
-#: :mod:`sandbox_engine.ufgs_schema` for the reference tables. The two layers
-#: coexist deliberately -- ``Metric`` is the tabular line item the QA UI
-#: queries, ``RawFact`` is the as-filed XBRL fact the universal schema
-#: normalizes, and a filing produces both from one parse.
+#: Node tables, in column order. The canonical schema of ADR-0007: five core
+#: tables, then the supporting nodes the answer path still reads.
 NODE_TABLES: dict[str, tuple[str, ...]] = {
+    # -- Canonical core (ADR-0007) --------------------------------------
+    # ``fiscal_year_end_*`` is the company's own year end (AGENTS.md section 2).
     "Company": ("ticker", "name", "cik", "sic_code", "sector",
                 "fiscal_year_end_month", "fiscal_year_end_day_rule"),
-    # ``id`` stays the primary key so the existing SUBMITTED/REPORTS_METRIC
-    # edges keep resolving; the spec's ``accession_number`` is carried alongside
-    # as provenance rather than promoted to the key.
+    # ``id`` is the primary key; ``accession_number`` is carried alongside as
+    # identity (Filing = CIK | accession | form_type).
     "Filing": ("id", "form_type", "fiscal_year", "fiscal_period",
                "filing_date", "accession_number", "period_end_date",
                "reporting_lag_in_days", "audit_status", "document_type",
                "document_title", "document_url", "source", "source_authority",
                "filing_status", "is_amended", "amendment_type", "exhibit_type",
                "content_hash", "retrieved_at"),
-    # ``period_code``/``period_start``/``period_end``/``period_days`` describe the
-    # period the value was measured over; ``period_cumulative`` is 1 for a
-    # year-to-date figure and 0 for a discrete quarter or an instant;
-    # ``reported_label`` is the column header as printed. ``period_code`` rather
-    # than ``period_type`` so the blueprint->engine translation in query_ui does
-    # not rewrite it onto the segment edge's ``period`` property.
-    "Metric": ("id", "canonical_name", "statement_category",
-               "period_code", "period_start", "period_end", "period_days",
-               "period_cumulative", "reported_label", "form_type"),
-    "Segment": ("name", "segment_type"),
-    "Event": ("id", "item_code", "item_title", "summary"),
-    "Chunk": ("id", "section", "text"),
-    # -- UFGS structural layer ------------------------------------------
-    "Section": ("id", "form_type", "item_code", "section_title",
-                "char_start", "char_end", "char_count"),
     "FiscalPeriod": ("id", "fiscal_year", "fiscal_quarter", "period_end_date",
                      "calendar_year_overlap", "reporting_lag_in_days",
                      "period_start"),
-    "RestatementEvent": ("id", "restatement_type", "materiality",
-                         "restatement_reason", "effective_date",
-                         "amended_form_type"),
-    "DiscontinuedOpsSegment": ("name", "ticker", "disposal_date",
-                               "disposal_method"),
-    # -- UFGS dual-track layer ------------------------------------------
-    "RawFact": ("id", "xbrl_tag", "as_filed_label", "reported_value", "unit",
-                "period_type", "period_start", "period_end", "audit_status",
-                "presentation_basis", "scale", "decimals", "context_ref",
-                "continuing_ops"),
-    "StandardizedConcept": ("concept_id", "name", "definition",
-                            "statement_type", "sector_applicability"),
-    "Footnote": ("id", "note_number", "note_title", "note_text", "note_type"),
-    # -- UFGS causal layer ----------------------------------------------
+    # One reported number. Statement-table line items (``fact_origin='table'``,
+    # ``raw_tag=''``) and as-filed XBRL facts (``fact_origin='xbrl'``) share the
+    # table, so there is one fact track. ``value`` is DOUBLE so ranges and
+    # maxima compare numerically; ``provenance_tag`` is written by the
+    # deterministic parser (STATED), never by a model. ``period_code`` rather
+    # than ``period_type`` so the blueprint->engine translation in query_ui
+    # does not rewrite it onto the segment edge's ``period`` property.
+    "MetricFact": ("id", "ticker", "canonical_name", "statement_category",
+                   "raw_tag", "value", "unit", "scale", "decimals",
+                   "period_code", "period_start", "period_end", "period_days",
+                   "period_cumulative", "reported_label", "form_type",
+                   "context_ref", "fact_origin", "provenance_tag"),
+    # Prose, with its SEC item/section hierarchy and an embedding. The only
+    # table carrying the HNSW and BM25 indexes (``sandbox_engine.indexes``).
+    "NarrativeChunk": ("id", "ticker", "form_type", "item_code", "section",
+                       "section_path", "chunk_index", "text", "embedding"),
+    # -- Supporting nodes the answer path reads --------------------------
+    "Segment": ("name", "segment_type"),
+    "Event": ("id", "item_code", "item_title", "summary"),
+    "Section": ("id", "form_type", "item_code", "section_title",
+                "char_start", "char_end", "char_count"),
     "RiskFactor": ("id", "item_code", "rf_header", "rf_text",
                    "extracted_entities", "severity", "year_disclosed",
                    "year_removed"),
     "CausalRelation": ("id", "relation_type", "subject_type", "subject_name",
                        "object_type", "object_name", "weight", "magnitude",
                        "source_quote", "context"),
-    "ProductFamily": ("name", "issuer", "launch_date", "lifecycle_stage"),
-    "GeographicMarket": ("name", "iso_code"),
-    "Competitor": ("name", "ticker", "relation_strength"),
-    "Supplier": ("name", "relationship_type", "criticality", "ticker", "cik", "headquarters", "description"),
-    "Component": ("name", "component_type", "description", "manufacturer", "part_number"),
-    "Product": ("name", "product_family", "description", "launch_date", "lifecycle_stage", "issuer"),
-    "Manufacturing": ("name", "location", "process_type", "capacity", "description"),
-    "ManagementCommentary": ("id", "filing_id", "section", "topic", "text", "speaker", "date"),
-    "Risk": ("id", "risk_type", "description", "severity", "likelihood", "time_horizon", "mitigation"),
-    "Customer": ("name", "concentration_pct"),
-    "RegulatoryBody": ("name", "jurisdiction", "scope"),
-    "MacroVariable": ("name", "variable_type"),
-    "SectorOverlay": ("sector", "overlay_name", "overlay_concept_list"),
-    # -- Temporal Hierarchy Layer ---------------------------------------
-    "FiscalYear": ("id", "company_ticker", "fiscal_year", "year_start_date", "year_end_date"),
-    "FiscalQuarter": ("id", "fiscal_year_id", "quarter_number", "quarter_label", "quarter_start_date", "quarter_end_date"),
-    # -- SEC Filing Intelligence Layer ----------------------------------
-    "Insider": ("id", "name", "title", "cik", "is_director", "is_officer",
-                "is_ten_percent_owner"),
-    "InsiderTransaction": ("id", "transaction_date", "transaction_code",
-                           "security_title", "shares", "price_per_share",
-                           "acquired_disposed", "ownership_form",
-                           "direct_indirect", "nature_of_ownership"),
-    "InstitutionalHolder": ("id", "name", "cik", "filer_type"),
-    "InstitutionalHolding": ("id", "cusip", "security_name", "shares",
-                             "value", "put_call", "discretion", "voting_authority"),
-    "Shareholder": ("id", "name", "cik", "holder_type"),
-    "Shareholding": ("id", "shares", "percent_outstanding", "filing_date"),
-    "Security": ("id", "cusip", "isin", "ticker", "security_type",
-                 "security_title", "issuer"),
-    "CorporateEvent": ("id", "event_type", "event_date", "description",
-                       "item_code", "materiality"),
-    "CapitalRaise": ("id", "offering_type", "amount", "price",
-                     "shares", "underwriters", "use_of_proceeds"),
-    "EquityCompensationPlan": ("id", "plan_name", "shares_authorized",
-                               "shares_outstanding", "exercise_price"),
-    "Exhibit": ("id", "exhibit_number", "exhibit_title", "description"),
-    "SupportingDocument": ("id", "doc_type", "title", "description",
-                           "source_url", "retrieved_at"),
 }
 
 PRIMARY_KEYS: dict[str, str] = {
     "Company": "ticker",
     "Filing": "id",
-    "Metric": "id",
+    "FiscalPeriod": "id",
+    "MetricFact": "id",
+    "NarrativeChunk": "id",
     "Segment": "name",
     "Event": "id",
-    "Chunk": "id",
     "Section": "id",
-    "FiscalPeriod": "id",
-    "RestatementEvent": "id",
-    "DiscontinuedOpsSegment": "name",
-    "RawFact": "id",
-    "StandardizedConcept": "concept_id",
-    "Footnote": "id",
     "RiskFactor": "id",
     "CausalRelation": "id",
-    "ProductFamily": "name",
-    "GeographicMarket": "name",
-    "Competitor": "name",
-    "Supplier": "name",
-    "Component": "name",
-    "Product": "name",
-    "Manufacturing": "name",
-    "ManagementCommentary": "id",
-    "Risk": "id",
-    "Customer": "name",
-    "RegulatoryBody": "name",
-    "MacroVariable": "name",
-    "SectorOverlay": "sector",
-    # -- Temporal Hierarchy Layer ---------------------------------------
-    "FiscalYear": "id",
-    "FiscalQuarter": "id",
-    # -- SEC Filing Intelligence Layer ----------------------------------
-    "Insider": "id",
-    "InsiderTransaction": "id",
-    "InstitutionalHolder": "id",
-    "InstitutionalHolding": "id",
-    "Shareholder": "id",
-    "Shareholding": "id",
-    "Security": "id",
-    "CorporateEvent": "id",
-    "CapitalRaise": "id",
-    "EquityCompensationPlan": "id",
-    "Exhibit": "id",
-    "SupportingDocument": "id",
 }
 
 #: Relationship table -> (source node, target node, property columns).
 REL_TABLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    # -- original graph -------------------------------------------------
+    # Company -> Filing -> {MetricFact, NarrativeChunk}
     "SUBMITTED": ("Company", "Filing", ()),
-    "REPORTS_METRIC": ("Filing", "Metric", ("value", "currency")),
-    "HAS_SEGMENT": ("Metric", "Segment", ("value", "period")),
-    "DISCLOSES_EVENT": ("Filing", "Event", ()),
-    "HAS_CHUNK": ("Filing", "Chunk", ()),
-    # -- UFGS structural ------------------------------------------------
-    "FILED": ("Company", "Filing", ()),
-    "CONTAINS_SECTION": ("Filing", "Section", ()),
+    "REPORTS_METRIC": ("Filing", "MetricFact", ("value", "currency")),
+    "HAS_CHUNK": ("Filing", "NarrativeChunk", ()),
     "REPORTS_FOR": ("Filing", "FiscalPeriod", ()),
-    # -- UFGS dual track ------------------------------------------------
-    "REPORTED_IN": ("RawFact", "Section", ("item_code",)),
-    "NORMALIZES_TO": ("RawFact", "StandardizedConcept",
-                      ("rule_id", "transform", "matched_on", "matched_value")),
-    "DISCLOSED_IN": ("RawFact", "Footnote", ("detail_type",)),
-    # -- UFGS edge cases ------------------------------------------------
-    "RESTATES": ("RawFact", "RawFact",
-                 ("restatement_type", "materiality", "effective_date")),
-    "RETROSPECTIVELY_RECASTS": ("RawFact", "RawFact", ("reason",)),
-    "REVISION_OF": ("RawFact", "RawFact", ("materiality", "magnitude_pct")),
-    "CLASSIFIED_AS_DISCONTINUED": ("Segment", "DiscontinuedOpsSegment",
-                                   ("basis",)),
-    "OVERLAY_APPLIES_TO": ("SectorOverlay", "Company", ()),
-    # A dimensional fact, split by the taxonomy axis that qualified it. This is
-    # the edge that answers "what were net sales in Greater China" or "how much
-    # did the iPhone make" with the filer's own tagged figures rather than with
-    # a figure scraped out of a table cell. It is not in the spec's relation
-    # list, which has no relation for a dimensional breakdown, but a
-    # ``RawFact`` with the axis dropped is a fact that can only be aggregated --
-    # and 415 of the 1,639 facts in a single 10-K are dimensional.
-    "BROKEN_DOWN_BY": ("RawFact", "Segment", ("axis", "member")),
-    # -- UFGS causal ----------------------------------------------------
-    # The spec's Table 8.2 gives the six typed relations a union endpoint
-    # ("Entity -> Outcome"), which no typed rel table can express. The relation
-    # is therefore reified: ``CausalRelation`` is the statement node carrying
-    # the subject, the verb, and the quote, the six tables below attach the
-    # financial outcome, and the seven below attach the subject so traversal
-    # still runs Supplier -> CausalRelation -> StandardizedConcept. The
-    # relation *names* stay first-class in the graph, which is what makes
-    # "which issuers state that inflation IMPACTS_MARGIN" answerable.
-    "DRIVES": ("CausalRelation", "StandardizedConcept", ("weight", "magnitude")),
-    "IMPACTS_MARGIN": ("CausalRelation", "StandardizedConcept",
-                       ("weight", "magnitude")),
-    "MITIGATES": ("CausalRelation", "StandardizedConcept",
-                  ("weight", "magnitude")),
-    "CREATES_EXPOSURE_TO": ("CausalRelation", "StandardizedConcept",
-                            ("weight", "magnitude")),
-    "COMPOUNDS": ("CausalRelation", "StandardizedConcept",
-                  ("weight", "magnitude")),
-    "OFFSETS": ("CausalRelation", "StandardizedConcept",
-                ("weight", "magnitude")),
-    "SUBJECT_PRODUCT_FAMILY": ("ProductFamily", "CausalRelation", ()),
-    "SUBJECT_GEOGRAPHIC_MARKET": ("GeographicMarket", "CausalRelation", ()),
-    "SUBJECT_COMPETITOR": ("Competitor", "CausalRelation", ()),
-    "SUBJECT_SUPPLIER": ("Supplier", "CausalRelation", ()),
-    "SUBJECT_CUSTOMER": ("Customer", "CausalRelation", ()),
-    "SUBJECT_REGULATORY_BODY": ("RegulatoryBody", "CausalRelation", ()),
-    "SUBJECT_MACRO_VARIABLE": ("MacroVariable", "CausalRelation", ()),
-    # -- Supply-Chain Intelligence Layer -------------------------------
-    "SUPPLIES": ("Supplier", "Company", ("volume", "contract_type", "since")),
-    "PROVIDES_COMPONENT": ("Supplier", "Component", ("component", "volume", "since")),
-    "USED_IN": ("Component", "Product", ("quantity", "criticality")),
-    "MANUFACTURES_FOR": ("Manufacturing", "Company", ("volume", "location", "since")),
-    "ASSEMBLES": ("Supplier", "Product", ("assembly_type", "since")),
-    "PARTNERS_WITH": ("Supplier", "Supplier", ("partnership_type", "since", "scope")),
-    "MENTIONED_IN": ("ManagementCommentary", "Filing", ("context", "sentiment")),
-    "HAS_METRIC": ("Supplier", "Metric", ("metric_type", "period", "value")),
-    "AFFECTED_BY": ("Supplier", "Risk", ("impact_level", "time_horizon")),
-    "HAS_RISK": ("Component", "Risk", ("risk_type", "severity", "mitigation")),
-    "EXPOSES": ("Product", "Risk", ("exposure_level", "mitigation")),
-    "DISCUSSES": ("ManagementCommentary", "Risk", ("topic", "sentiment")),
-    "REFERENCES": ("Filing", "Risk", ("context", "quote")),
-    "SOURCES_COMPONENT_FROM": ("Company", "Component", ("component", "volume")),
-    "DEPENDS_ON": ("Product", "Component", ("criticality", "single_source")),
-    # -- SEC Filing Intelligence Layer ----------------------------------
-    "INSIDER_OF": ("Insider", "Company", ()),
-    "FILED_INSIDER_FORM": ("Insider", "Filing", ("form_type",)),
-    "TRANSACTED": ("InsiderTransaction", "Security", ()),
-    "REPORTED_HOLDING": ("InstitutionalHolder", "InstitutionalHolding", ()),
-    "HOLDS_SECURITY": ("InstitutionalHolding", "Security", ()),
-    "OWNS": ("Shareholder", "Shareholding", ()),
-    "SHAREHOLDING_IN": ("Shareholding", "Company", ()),
-    "ISSUED": ("Company", "Security", ()),
-    "HAS_EVENT": ("Company", "CorporateEvent", ()),
-    "DISCLOSED_IN_FILING": ("CorporateEvent", "Filing", ()),
-    "RAISED_CAPITAL": ("Company", "CapitalRaise", ()),
-    "CAPITAL_RAISE_IN_FILING": ("CapitalRaise", "Filing", ()),
-    "HAS_EQUITY_PLAN": ("Company", "EquityCompensationPlan", ()),
-    "EQUITY_PLAN_IN_FILING": ("EquityCompensationPlan", "Filing", ()),
-    "HAS_EXHIBIT": ("Filing", "Exhibit", ()),
-    "HAS_SUPPORTING_DOC": ("Company", "SupportingDocument", ()),
-    # -- Amended Filing Relationships -------------------
-    "AMENDS": ("Filing", "Filing", ("amendment_type",)),
-    # -- Temporal Hierarchy Layer ---------------------------------------
-    "HAS_FISCAL_YEAR": ("Company", "FiscalYear", ()),
-    "HAS_FISCAL_QUARTER": ("FiscalYear", "FiscalQuarter", ()),
-    "FILED_IN_QUARTER": ("Filing", "FiscalQuarter", ()),
+    # A deterministic label-match link from a number to the prose that
+    # discusses it (``sandbox_engine.explain``). ``score`` orders, never tags.
+    "EXPLAINED_BY": ("MetricFact", "NarrativeChunk", ("method", "score")),
+    # -- Supporting edges -----------------------------------------------
+    "HAS_SEGMENT": ("MetricFact", "Segment", ("value", "period")),
+    # A dimensional fact, split by the taxonomy axis that qualified it: "what
+    # were net sales in Greater China" answered with the filer's own tagged
+    # figure rather than a number scraped from a table cell.
+    "BROKEN_DOWN_BY": ("MetricFact", "Segment", ("axis", "member")),
+    "DISCLOSES_EVENT": ("Filing", "Event", ()),
+    "CONTAINS_SECTION": ("Filing", "Section", ()),
+    "REPORTED_IN": ("MetricFact", "Section", ("item_code",)),
 }
+
+#: Tables an older build created and this schema no longer has. A database
+#: holding any of them is rejected by ``ensure_schema`` with rebuild
+#: instructions rather than silently half-migrated (ADR-0007).
+LEGACY_TABLES: frozenset[str] = frozenset({
+    "Metric", "Chunk", "RawFact", "StandardizedConcept", "Footnote",
+    "RestatementEvent", "DiscontinuedOpsSegment", "ProductFamily",
+    "GeographicMarket", "Competitor", "Supplier", "Component", "Product",
+    "Manufacturing", "ManagementCommentary", "Risk", "Customer",
+    "RegulatoryBody", "MacroVariable", "SectorOverlay", "FiscalYear",
+    "FiscalQuarter", "Insider", "InsiderTransaction", "InstitutionalHolder",
+    "InstitutionalHolding", "Shareholder", "Shareholding", "Security",
+    "CorporateEvent", "CapitalRaise", "EquityCompensationPlan", "Exhibit",
+    "SupportingDocument",
+})
 
 #: Columns stored as a non-string type.
 _INT_COLUMNS = frozenset({
@@ -347,7 +204,7 @@ _INT_COLUMNS = frozenset({
     "char_start", "char_end", "char_count", "scale", "decimals",
     "period_days", "period_cumulative",
     "shares", "voting_authority", "shares_authorized", "shares_outstanding",
-    "quarter_number",
+    "quarter_number", "chunk_index",
     "volume", "impact_level", "exposure_level", "severity", "likelihood",
 })
 _DATE_COLUMNS = frozenset({
@@ -365,8 +222,10 @@ _DOUBLE_COLUMNS = frozenset({
     "price_per_share", "value", "amount", "price", "exercise_price",
     "percent_outstanding",
 })
+#: Node columns holding a fixed-width ``FLOAT[EMBEDDING_DIM]`` vector.
+_VECTOR_COLUMNS = frozenset({"embedding"})
 #: Rel-table properties stored as DOUBLE.
-_DOUBLE_PROPS = frozenset({"value", "weight", "magnitude", "concentration_pct", "volume", "impact_level", "exposure_level", "severity", "likelihood"})
+_DOUBLE_PROPS = frozenset({"value", "weight", "magnitude", "score"})
 
 #: ``(table, ExtractionResult attribute)`` for the UFGS node collections.
 #: Listed here rather than in :meth:`StageBuffer.add_result` so the table
@@ -375,38 +234,9 @@ _DOUBLE_PROPS = frozenset({"value", "weight", "magnitude", "concentration_pct", 
 #: which is the shape of a bug that only shows up as an empty table in a query.
 RESULT_NODE_SOURCES: tuple[tuple[str, str], ...] = (
     ("Section", "sections"),
-    ("RawFact", "raw_facts"),
-    ("StandardizedConcept", "concepts"),
-    ("Footnote", "footnotes"),
     ("RiskFactor", "risk_factors"),
     ("CausalRelation", "causal_relations"),
     ("FiscalPeriod", "fiscal_periods"),
-    ("RestatementEvent", "restatements"),
-    ("DiscontinuedOpsSegment", "discontinued_segments"),
-    ("SectorOverlay", "sector_overlays"),
-    # -- SEC Filing Intelligence Layer ----------------------------------
-    ("Insider", "insiders"),
-    ("InsiderTransaction", "insider_transactions"),
-    ("InstitutionalHolder", "institutional_holders"),
-    ("InstitutionalHolding", "institutional_holdings"),
-    ("Shareholder", "shareholders"),
-    ("Shareholding", "shareholdings"),
-    ("Security", "securities"),
-    ("CorporateEvent", "corporate_events"),
-    ("CapitalRaise", "capital_raises"),
-    ("EquityCompensationPlan", "equity_compensation_plans"),
-    ("Exhibit", "exhibits"),
-    ("SupportingDocument", "supporting_documents"),
-    # -- Supply-Chain Intelligence Layer -------------------------------
-    ("Supplier", "suppliers"),
-    ("Component", "components"),
-    ("Product", "products"),
-    ("Manufacturing", "manufacturing"),
-    ("ManagementCommentary", "management_commentary"),
-    ("Risk", "risks"),
-    # -- Temporal Hierarchy Layer ---------------------------------------
-    ("FiscalYear", "fiscal_years"),
-    ("FiscalQuarter", "fiscal_quarters"),
 )
 
 #: Written when a filing's fiscal year could not be resolved. Not a real year:
@@ -423,6 +253,8 @@ ARROW_SCHEMAS: dict[str, pa.Schema] = {}
 
 def _arrow_type(name: str) -> pa.DataType:
     """Arrow type for a node column, matching the DDL exactly."""
+    if name in _VECTOR_COLUMNS:
+        return pa.list_(pa.float32(), EMBEDDING_DIM)
     if name in _INT_COLUMNS:
         return pa.int64()
     if name in _DATE_COLUMNS:
@@ -488,6 +320,16 @@ def _coerce(value: Any, dtype: pa.DataType) -> Any:
     above are the only way a bad value reaches disk -- and both are reported by
     the run report rather than being silent.
     """
+    if pa.types.is_fixed_size_list(dtype):
+        if value is None:
+            return [0.0] * dtype.list_size
+        vector = [float(v) for v in value]
+        if len(vector) != dtype.list_size:
+            raise ValueError(
+                f"embedding has {len(vector)} dimensions; the schema fixes "
+                f"{dtype.list_size} (config.EMBEDDING_DIM)"
+            )
+        return vector
     if pa.types.is_floating(dtype):
         if value is None or value == "":
             return None
@@ -585,6 +427,85 @@ def identity_of(table: str, row: dict[str, Any]) -> tuple[str, ...]:
 # ---------------------------------------------------------------------------
 
 
+_ITEM_RE = re.compile(r"\bItem\s+(\d{1,2}[A-C]?)\b", re.IGNORECASE)
+
+
+def _local_tag(tag: str) -> str:
+    """``us-gaap:Revenues`` -> ``Revenues``: the concept name without its prefix."""
+    return str(tag).split(":", 1)[-1]
+
+
+def metric_fact_rows(result: ExtractionResult) -> list[dict[str, Any]]:
+    """Every number one filing reports, as ``MetricFact`` rows.
+
+    Statement-table line items take their value and currency from the
+    ``REPORTS_METRIC`` arc that already carries them (one arc per metric, since
+    the period is part of the metric's identity), so the node and the arc agree
+    by construction. As-filed XBRL facts keep their raw US-GAAP tag. Both are
+    STATED: the provenance of a parsed filing is decided by this code, never by
+    a model.
+    """
+    ticker = str(result.company.get("ticker", ""))
+    form = str(result.filing.get("form_type", ""))
+    arcs = {arc["to"]: arc for arc in result.edges.get("REPORTS_METRIC", [])}
+    rows: list[dict[str, Any]] = []
+    for metric in result.metrics.values():
+        arc = arcs.get(metric["id"], {})
+        rows.append({
+            **metric, "ticker": ticker, "raw_tag": "",
+            "value": arc.get("value"), "unit": arc.get("currency") or "",
+            "scale": 0, "decimals": None, "context_ref": "",
+            "form_type": metric.get("form_type") or form,
+            "fact_origin": "table", "provenance_tag": "STATED",
+        })
+    for fact in result.raw_facts.values():
+        rows.append({
+            "id": fact["id"], "ticker": ticker,
+            "canonical_name": _local_tag(fact["xbrl_tag"]),
+            "statement_category": "", "raw_tag": fact["xbrl_tag"],
+            "value": fact.get("reported_value"), "unit": fact.get("unit", ""),
+            "scale": fact.get("scale", 0), "decimals": fact.get("decimals"),
+            "period_code": fact.get("period_type", ""),
+            "period_start": fact.get("period_start", ""),
+            "period_end": fact.get("period_end", ""),
+            "reported_label": fact.get("as_filed_label", ""),
+            "form_type": form, "context_ref": fact.get("context_ref", ""),
+            "fact_origin": "xbrl", "provenance_tag": "STATED",
+        })
+    return rows
+
+
+def narrative_chunk_rows(
+    result: ExtractionResult, embedder: Embedder
+) -> list[dict[str, Any]]:
+    """The filing's prose as ``NarrativeChunk`` rows, embedded.
+
+    ``item_code`` and ``section_path`` are read from the heading the chunker
+    already attached to each block: ``Item 1A. Risk Factors`` becomes item
+    ``1A`` and path ``10-K > Item 1A > Risk Factors``. Deterministic,
+    so a reload reproduces the same rows and vectors.
+    """
+    ticker = str(result.company.get("ticker", ""))
+    form = str(result.filing.get("form_type", ""))
+    rows: list[dict[str, Any]] = []
+    for index, chunk in enumerate(result.chunks.values()):
+        # The chunker keeps the heading as printed, entities and all
+        # ("Item 7.&#160;&#160;Management&#8217;s Discussion").
+        heading = " ".join(html.unescape(str(chunk.get("section", ""))).split())
+        match = _ITEM_RE.search(heading)
+        item = match.group(1).upper() if match else ""
+        title = _ITEM_RE.sub("", heading, count=1).strip(" .:-\u2013\u2014") if match else heading
+        path = " > ".join(p for p in (form, f"Item {item}" if item else "", title) if p)
+        rows.append({
+            "id": chunk["id"], "ticker": ticker, "form_type": form,
+            "item_code": item, "section": heading, "section_path": path,
+            "chunk_index": index, "text": chunk.get("text", ""),
+            "embedding": embedder.embed(str(chunk.get("text", ""))),
+        })
+    return rows
+
+
+
 @dataclass
 class BufferReport:
     """What the buffer stage did, for the run report and benchmark 1."""
@@ -626,7 +547,13 @@ class StageBuffer:
     that silently dropped 700 of 796 metrics would pass.
     """
 
-    def __init__(self, staging: str | Path, batch_rows: int = 50_000) -> None:
+    def __init__(
+        self,
+        staging: str | Path,
+        batch_rows: int = 50_000,
+        embedder: Embedder | None = None,
+    ) -> None:
+        self.embedder = embedder or default_embedder()
         self.staging = Path(staging)
         self.batch_rows = max(1, batch_rows)
         self.report = BufferReport()
@@ -662,19 +589,22 @@ class StageBuffer:
         counts: dict[str, int] = {}
         counts["Company"] = self.add("Company", [result.company])
         counts["Filing"] = self.add("Filing", [result.filing])
-        for name, nodes in (
-            ("Metric", result.metrics),
-            ("Segment", result.segments),
-            ("Event", result.events),
-            ("Chunk", result.chunks),
-        ):
+        counts["MetricFact"] = self.add("MetricFact", metric_fact_rows(result))
+        for name, nodes in (("Segment", result.segments), ("Event", result.events)):
             counts[name] = self.add(name, list(nodes.values()))
+        chunk_rows = narrative_chunk_rows(result, self.embedder)
+        counts["NarrativeChunk"] = self.add("NarrativeChunk", chunk_rows)
+        counts["EXPLAINED_BY"] = self.add(
+            "EXPLAINED_BY",
+            explained_by_rows(result.metrics, chunk_rows, str(result.filing.get("form_type", ""))),
+        )
         for name, nodes in RESULT_NODE_SOURCES:
             counts[name] = self.add(name, list(getattr(result, nodes).values()))
-        for table, nodes in result.entities.items():
-            counts[table] = self.add(table, list(nodes.values()))
         for rel, rows in result.edges.items():
-            counts[rel] = self.add(rel, rows)
+            # The parser still emits edges of layers ADR-0007 dropped; they have
+            # no table, so they are not staged.
+            if rel in REL_TABLES:
+                counts[rel] = self.add(rel, rows)
         return counts
 
     # -- spill -------------------------------------------------------------

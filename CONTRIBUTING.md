@@ -1,6 +1,6 @@
 # Contributing to FinGraph
 
-FinGraph is GraphRAG for Financial Insights — it turns SEC filings (and, separately, Indian exchange filings) into a queryable property graph with provenance-tagged evidence. Contributions are welcome. Read this guide before opening a pull request.
+FinGraph is GraphRAG for Financial Insights — it turns SEC filings into a queryable property graph with provenance-tagged evidence. Contributions are welcome. Read this guide before opening a pull request.
 
 > **Note:** [`AGENTS.md`](AGENTS.md) is the authoritative engineering constitution. Where this document and AGENTS.md overlap, AGENTS.md takes precedence.
 
@@ -52,15 +52,13 @@ python -m ui.fingraph --port 9100 --no-browser
 |------|------|
 | `sandbox_engine/` | SEC-specific, deterministic HTML parsing → Arrow/Parquet → LadybugDB; traversal, provenance, graph-only answering. `sandbox_engine/data/` holds the committed filings (the ingestion input). |
 | `ui/fingraph/` | The single web UI (port 9100): landing, studio, auth, compare, graph and provenance views. Presentation and routing only — it must not bypass domain boundaries. |
-| `india_graph/` | India-only, per-session in-memory graph (NSE/BSE/MCA scrapers + NetworkX), destroyed after the TTL. |
-| `graphrag/` | Domain-agnostic PDF ingestion, chunking, LLM triple extraction, general QA. |
-| `ingestion/` | Generic multi-company ingestion pipeline and company registry. |
+| `ingestion/` | Company registry (fiscal calendars) and SEC filing acquisition. |
 | `tests/` | The test suite and its fixtures. |
 | `benchmarks/` | Load-test, 50-query and answer-quality harnesses (output in `benchmarks/results/` is generated). |
-| `tools/` | Operator scripts (staging drain, SEC fetch/ingest, fixture generator). |
+| `tools/` | Operator scripts (staging drain, event-code repair, dev server). |
 | `data/` | **Runtime data, gitignored**: the built `sandbox.lbug`, staging spill, concept registry and checkpoints. Rebuild with `python -m sandbox_engine --reset`. |
 
-`graphrag` and `sandbox_engine` are **two distinct pipelines** that happen to share LadybugDB. Do not treat them as interchangeable.
+There is **one pipeline**: `sandbox_engine` parses SEC filings deterministically into one canonical LadybugDB schema (see ADR-0007).
 
 ---
 
@@ -202,7 +200,7 @@ overrides this document where they overlap.
 ## Security
 
 - **No hardcoded secrets** — use environment variables (`NVIDIA_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `SEC_USER_AGENT`).
-- Preserve SSRF protection: the SEC allow-list (`www.sec.gov`, `data.sec.gov`, Yahoo Finance) and the India allow-list (`nseindia.com` and its archive hosts, `bseindia.com`, `mca.gov.in`, `sebi.gov.in`, `google.com`). Validate any external URL before requesting it.
+- Preserve SSRF protection: the SEC allow-list (`www.sec.gov`, `data.sec.gov`, Yahoo Finance). Validate any external URL before requesting it.
 - Keep auth boundaries and HMAC sessions intact; no secrets in logs.
 - Security changes require `test_ssrf.py` and `test_http_concurrency.py` to pass.
 

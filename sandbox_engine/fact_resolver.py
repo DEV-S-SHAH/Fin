@@ -265,7 +265,7 @@ class FactStore:
 
         ``REPORTS_METRIC`` carries the value as printed ("416,161") and no unit
         multiplier, so on its own "416,161 USD" reads as four hundred thousand
-        dollars. The filing's XBRL facts carry the multiplier: a ``RawFact`` in
+        dollars. The filing's XBRL facts carry the multiplier: an XBRL ``MetricFact`` in
         the *same filing* whose value is this one times ``10**scale`` proves the
         scale. Only an exact, unanimous match counts; anything else is ``None``
         and the answer states the value as printed, never a guessed unit.
@@ -278,8 +278,8 @@ class FactStore:
             candidates = [f.value * (10 ** s) for s in (0, 3, 6, 9)]
             rows = self.kg.execute(
                 "MATCH (fl:Filing {id: $f})-[:CONTAINS_SECTION]->(:Section)"
-                "<-[:REPORTED_IN]-(r:RawFact) WHERE r.reported_value IN $vals "
-                "RETURN DISTINCT r.reported_value, r.scale",
+                "<-[:REPORTED_IN]-(r:MetricFact) WHERE r.fact_origin = 'xbrl' AND r.value IN $vals "
+                "RETURN DISTINCT r.value, r.scale",
                 {"f": f.filing_id, "vals": candidates},
             )
             found = set()
@@ -357,7 +357,7 @@ class FactStore:
         year_end = self.year_end_fn(ticker)
         out: list[Fact] = []
         rows = self.kg.execute(
-            "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:Metric) "
+            "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:MetricFact) "
             "WHERE f.form_type IN ['10-K', '10-Q'] "
             "RETURN m.id, m.canonical_name, m.statement_category, m.period_code, "
             "m.period_end, m.period_days, r.value, r.currency, f.id, f.form_type, "
@@ -402,7 +402,7 @@ class FactStore:
         try:
             seg_rows = self.kg.execute(
                 "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing)-[:REPORTS_METRIC]->"
-                "(m:Metric)-[h:HAS_SEGMENT]->(s:Segment) "
+                "(m:MetricFact)-[h:HAS_SEGMENT]->(s:Segment) "
                 "WHERE f.form_type IN ['10-K', '10-Q'] "
                 "RETURN DISTINCT m.id, s.name, s.segment_type, h.value, h.period",
                 {"t": ticker},

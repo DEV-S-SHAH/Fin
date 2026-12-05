@@ -324,7 +324,12 @@ def _run_backup_action(args: argparse.Namespace, db_path: Path) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] == "inspect":
+        from .status import inspect_main
+
+        return inspect_main(raw[1:])
+    args = _build_parser().parse_args(raw)
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",

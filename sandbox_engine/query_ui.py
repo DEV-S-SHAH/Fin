@@ -221,9 +221,9 @@ def default_ui_port() -> int:
 # silently shift every later value.
 _BLUEPRINT_TO_ENGINE = {
     # node tables
-    "FinancialMetric": "Metric",
+    "FinancialMetric": "MetricFact",
     "DisclosureEvent": "Event",
-    "DocumentChunk": "Chunk",
+    "DocumentChunk": "NarrativeChunk",
     # relationship tables
     "DISAGGREGATED_BY": "HAS_SEGMENT",
     "CONTAINS_CHUNK": "HAS_CHUNK",
@@ -335,7 +335,7 @@ def detect_schema(kg_execute) -> str:
     """
     for query, schema in (
         ("MATCH (m:FinancialMetric) RETURN count(m)", "blueprint"),
-        ("MATCH (m:Metric) RETURN count(m)", "engine"),
+        ("MATCH (m:MetricFact) RETURN count(m)", "engine"),
     ):
         try:
             kg_execute(query)

@@ -18,14 +18,7 @@ beautifulsoup4==4.15.0
 # Staging: Arrow/Parquet spill between the parse and load stages.
 pyarrow==25.0.1
 
-# PDF text extraction. graphrag/document.py imports PdfReader at module scope,
-# so a missing pypdf breaks `import graphrag` entirely -- which takes the
-# query UI and the whole legacy path down with it, not just PDF handling.
-# document_loader.py also prefers pdfplumber for table recovery, but degrades
-# to pypdf-only without it, so it is not pinned.
-pypdf==6.19.0
-
-# Query server: the OpenAI-compatible client used for GraphRAG answers, and
+# Query server: the OpenAI-compatible client used for answer synthesis, and
 # typer for the CLI entry point in sandbox_engine/cli.py.
 openai==3.19.2
 typer==0.27.2
@@ -37,20 +30,5 @@ networkx>=3.0
 # Live market data for the landing page: lightweight Yahoo Finance API calls.
 requests>=2.31.0
 
-# India Company Graph UI (localhost-first, legacy Streamlit script).
-streamlit>=1.40.0
-
 # Test runner used by the README/CONTRIBUTING commands and the pre-commit hook.
 pytest>=8.0
-
-# India Company Graph: Yahoo Finance source (quote + quarterly income
-# statement, always EXTERNAL provenance). Optional: skipped if not installed.
-# Install separately:  pip install yfinance
-# yfinance>=0.2.40
-
-# India Company Graph: exchange documents (board-meeting outcomes, results,
-# annual reports) are parsed locally with LlamaIndex LiteParse. Optional: without
-# it, documents are skipped. For OCR of scanned pages with LiteParse's own model:
-#   lit models pull ocria-nano      (else Tesseract; FINGRAPH_OCR_BACKEND overrides)
-# liteparse>=2.21
-

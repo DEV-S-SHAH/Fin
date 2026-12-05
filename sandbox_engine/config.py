@@ -37,6 +37,8 @@ from pathlib import Path
 __all__ = [
     "ABSENT_YEAR",
     "BUFFER_POOL_BYTES",
+    "EMBEDDING_DIM",
+    "MEMORY_BUDGET_BYTES",
     "COPY_THRESHOLD",
     "ENTITY_FUZZY_MATCH",
     "ENTITY_SIMILARITY_THRESHOLD",
@@ -64,6 +66,15 @@ VERSION = "1.0.0"
 #: ``COPY`` into RawFact exhausts the pool ("buffer pool is full") and the
 #: load aborts. Override with ``LADYBUG_BUFFER_POOL_BYTES`` for larger corpora.
 BUFFER_POOL_BYTES = int(os.environ.get("LADYBUG_BUFFER_POOL_BYTES", 256 * 1024 * 1024))
+
+#: Hard RAM budget for a staged load (ADR-0007): the engine buffer pool plus the
+#: Arrow batches the loader holds at once must fit in it. The loader derives its
+#: batch size from this, and caps the buffer pool at half of it.
+MEMORY_BUDGET_BYTES = int(os.environ.get("FINGRAPH_MEMORY_BUDGET_BYTES", 500 * 1024 * 1024))
+
+#: Width of ``NarrativeChunk.embedding``. Fixed in the DDL, so changing it means
+#: rebuilding the graph. 256 matches the default hashing embedder.
+EMBEDDING_DIM = int(os.environ.get("FINGRAPH_EMBEDDING_DIM", 256))
 
 #: Rows at or above which the loader uses ``COPY <table> FROM $arrow`` instead
 #: of a parameterised ``UNWIND ... CREATE``. Below this a parameterised insert

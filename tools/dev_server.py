@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WATCH_DIRS = ("ui", "sandbox_engine", "graphrag", "ingestion", "india_graph")
+WATCH_DIRS = ("ui", "sandbox_engine", "ingestion")
 POLL_SECONDS = 0.7
 DEBOUNCE_SECONDS = 0.5
 RESTART_RETRIES = 5

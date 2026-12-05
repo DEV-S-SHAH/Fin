@@ -8,12 +8,9 @@
 
 **FinGraph** — GraphRAG for Financial Insights. Retrieves, reasons over, and cites evidence from SEC filings. **Financial evidence integrity is a first-class requirement.**
 
-**Two distinct pipelines sharing LadybugDB (embedded property graph):**
+**One pipeline, one graph (ADR-0007):** `sandbox_engine` — SEC-specific, deterministic, zero-LLM HTML parsing → Arrow/Parquet staging → LadybugDB. US filers only (10-K, 10-Q, 8-K).
 
-- `sandbox_engine` — SEC-specific, deterministic, zero-LLM HTML parsing → Arrow/Parquet → LadybugDB
-- `graphrag` — Domain-agnostic, LLM-driven triple extraction from PDFs
-
-**Agents must not treat these as interchangeable.** Different purposes, extraction methods, invariants.
+The canonical schema is five node tables (`Company`, `Filing`, `FiscalPeriod`, `MetricFact`, `NarrativeChunk`) plus the supporting `Segment`, `Section`, `Event`, `RiskFactor` and `CausalRelation`, all defined in `sandbox_engine/buffer.py`. `NarrativeChunk` carries the HNSW and BM25 indexes (`sandbox_engine/indexes.py`).
 
 ---
 
@@ -26,7 +23,7 @@
 - Grader reduces sentences to `SUPPORTED` / `QUALIFIED` / `REFUSED` — any `GAP` → `REFUSED`
 
 ### Deterministic SEC Ingestion
-`parser.py` = zero-LLM, deterministic. LLMs allowed downstream (cold-start, graphrag) but **must not replace SEC parsing**.
+`parser.py` = zero-LLM, deterministic. LLMs allowed downstream (cold-start, synthesis) but **must not replace SEC parsing**.
 
 ### Idempotency
 Writes must be idempotent at every layer:
@@ -39,7 +36,7 @@ Writes must be idempotent at every layer:
 **Retrieval must scope to one issuer.** Single LadybugDB holds multiple companies.
 - Graph traversal anchors on seed tickers
 - Cold-start overlays stitch via target ticker only
-- `CompanyScope` enforces `is_single_company / is_cross_company / is_global`
+- `CompanyScope` (`sandbox_engine/scope.py`) enforces `is_single_company / is_cross_company / is_global`
 - Misattribution check: sentence names issuer X but cites evidence from issuer Y → `GAP`
 - Benchmarks forbid Apple terms in non-AAPL answers
 
@@ -60,9 +57,9 @@ Embedded, file-based (`.lbug`). Respect:
 
 ### Graph + Retrieval
 **Do not replace graph traversal with generic vector-only retrieval.** Architecture relies on:
-- Graph neighborhood traversal (`traversal.py`, `store.py` `neighborhood()`)
-- Company-aware traversal (seed protection in `_trim()`)
-- Name-based lookup with specificity ranking (`lookup_by_name()`)
+- Graph neighborhood traversal (`traversal.py`, `query_ui.KnowledgeGraph.neighborhood()`)
+- Company-aware traversal (seed protection when the edge budget bites; `tests/test_neighborhood_seed.py`)
+- Issuer-scoped index search: `indexes.search_chunks(conn, CompanyScope, ...)` builds the candidate set from `Company -> Filing -> NarrativeChunk` first and only then ranks it with BM25 and HNSW (ADR-0005, ADR-0007)
 - Provenance-aware evidence blocks (`build_evidence()`)
 
 ---
@@ -72,7 +69,6 @@ Embedded, file-based (`.lbug`). Respect:
 | Pipeline | Owns |
 |----------|------|
 | `sandbox_engine` | SEC ingestion, routing (KNOWN/COLD_START/AMBIGUOUS), Tier-1 fetch, cold-start extraction, overlay graph, traversal, provenance, synthesis, query UI |
-| `graphrag` | Generic PDF ingestion, chunking, LLM extraction, graph storage (idempotent MERGE), entity resolution, general QA |
 | `ingestion` | Multi-company orchestration, company registry, SEC acquisition, company-isolated retrieval |
 | `ui` | Presentation, routing, API, auth, input validation, SSRF, rendering — **must not bypass domain boundaries** |
 
@@ -98,7 +94,6 @@ Embedded, file-based (`.lbug`). Respect:
 
 ### ALLOWED
 - Cold-start extraction (`coldstart_extract.py`)
-- Generic GraphRAG extraction (`extract_chunk()`)
 - Answer synthesis (`coldstart_synthesis.py`, `qa.py`)
 - Supported providers: `OpenAICompatibleClient`, `GeminiClient`, `AnthropicClient`, `NvidiaNimClient`, `HeuristicClient` (testing only)
 
@@ -128,13 +123,14 @@ Embedded, file-based (`.lbug`). Respect:
 
 | Change Area | Required Tests |
 |-------------|----------------|
-| Ingestion/retrieval | `test_generic_ingestion.py`, `test_ingestion.py`, `test_router.py` |
+| Ingestion/retrieval | `test_generic_ingestion.py`, `test_ingestion.py`, `test_router.py`, `test_canonical_load.py` |
+| Schema / indexes / status | `test_canonical_schema.py`, `test_narrative_search.py`, `test_graph_status.py`, `test_load_budget.py` |
 | Provenance | `test_provenance.py`, `test_provenance_ui.py` |
 | Idempotency | `test_persistence_restart.py`, `test_drain_staging.py` |
 | Routing | `test_router.py`, golden queries |
 | Cold-start | `test_coldstart_extract.py`, `test_coldstart_stitch.py`, `test_coldstart_latency.py` |
-| Graph traversal | `test_multi_hop_traversal.py`, `test_neighborhood_priority.py` |
-| Company isolation | `TestCompanyIsolation`, anti-leak benchmarks |
+| Graph traversal | `test_multi_hop_traversal.py`, `test_neighborhood_priority.py`, `test_neighborhood_seed.py` |
+| Company isolation | `TestCompanyIsolation`, `test_narrative_search.py`, anti-leak benchmarks |
 | Security | `test_ssrf.py`, `test_http_concurrency.py` |
 
 **Benchmark-sensitive changes:** run relevant golden queries; preserve anti-leak, negative controls, minimum-hop requirements.
@@ -236,7 +232,7 @@ Do not assume undocumented operational behavior. Verify deployment, backup/recov
 ## 14. COMPLETION CHECKLIST
 
 - [ ] No rule contradicts implementation
-- [ ] `sandbox_engine` / `graphrag` separation preserved
+- [ ] One pipeline, one canonical schema preserved
 - [ ] Provenance explicit (retrieval-assigned)
 - [ ] Company isolation explicit
 - [ ] LadybugDB constraints explicit

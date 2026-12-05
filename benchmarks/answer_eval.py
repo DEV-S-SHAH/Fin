@@ -166,7 +166,7 @@ def _narrative(kg, ticker: str, max_chars: int = 24000) -> str:
     """The issuer's own 10-K narrative, risk-factor and business text first."""
     rows = kg.execute(
         "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing {form_type: '10-K'})"
-        "-[:HAS_CHUNK]->(ch:Chunk) RETURN f.period_end_date, ch.id, ch.text",
+        "-[:HAS_CHUNK]->(ch:NarrativeChunk) RETURN f.period_end_date, ch.id, ch.text",
         {"t": ticker},
     )
     rows = sorted(rows, key=lambda r: (str(r[0]), r[1]), reverse=True)

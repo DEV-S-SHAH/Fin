@@ -62,17 +62,22 @@ import datetime
 import logging
 from typing import Any
 
+from .config import EMBEDDING_DIM
+
 from .buffer import (
     _DATE_COLUMNS,
     _DOUBLE_COLUMNS,
     _DOUBLE_PROPS,
     _INT_COLUMNS,
+    _VECTOR_COLUMNS,
+    LEGACY_TABLES,
     NODE_TABLES,
     PRIMARY_KEYS,
     REL_TABLES,
 )
 
 __all__ = [
+    "LegacySchemaError",
     "SchemaDriftError",
     "column_type",
     "ensure_schema",
@@ -97,6 +102,16 @@ class SchemaDriftError(RuntimeError):
     """
 
 
+class LegacySchemaError(RuntimeError):
+    """The database was built by a pre-ADR-0007 pipeline.
+
+    Never migrated in place: ``Metric`` and ``RawFact`` merged into
+    ``MetricFact`` and ``Chunk`` became ``NarrativeChunk``, which is a rename
+    plus a merge that a rebuild from the staged filings does faithfully and a
+    copy would not.
+    """
+
+
 # ---------------------------------------------------------------------------
 # Type mapping
 # ---------------------------------------------------------------------------
@@ -111,6 +126,8 @@ def column_type(name: str) -> str:
     fact held as text sorts lexicographically, so the largest revenue in the
     graph would be whichever label happens to end in a high digit.
     """
+    if name in _VECTOR_COLUMNS:
+        return f"FLOAT[{EMBEDDING_DIM}]"
     if name in _INT_COLUMNS:
         return "INT64"
     if name in _DATE_COLUMNS:
@@ -245,6 +262,14 @@ def ensure_schema(connection: Any) -> dict[str, Any]:
 
     Returns a report of what was created and what was rebuilt.
     """
+    legacy = sorted(LEGACY_TABLES & set(_existing_tables(connection)))
+    if legacy:
+        raise LegacySchemaError(
+            f"this database was built with the pre-ADR-0007 schema (has "
+            f"{', '.join(legacy)}). Rebuild it: delete the database file and its .wal "
+            f"(--reset clears staging only and never deletes a database), then run "
+            f"python -m sandbox_engine --reset"
+        )
     created: list[str] = []
     for table in NODE_TABLES:
         statement = table_ddl(table)
@@ -287,6 +312,11 @@ def ensure_schema(connection: Any) -> dict[str, Any]:
             f"fix: DROP TABLE {rel}; then re-run (or delete the database file)."
         )
     return {"created": created, "rebuilt": rebuilt, "retyped_columns": retyped}
+
+
+def _existing_tables(connection: Any) -> list[str]:
+    """Names of every table the database holds (``show_tables`` column 1)."""
+    return [str(row[1]) for row in connection.execute("CALL show_tables() RETURN *").get_all()]
 
 
 def _drift(table: str, wanted: dict[str, str], info: dict[str, str]) -> list[str]:

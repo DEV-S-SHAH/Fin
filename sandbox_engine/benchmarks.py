@@ -192,13 +192,13 @@ RETURN f.id, f.form_type, f.fiscal_year, c.ticker
 """
 
 B1_ORPHAN_METRIC = """
-MATCH (f:Filing)-[e:REPORTS_METRIC]->(m:Metric)
+MATCH (f:Filing)-[e:REPORTS_METRIC]->(m:MetricFact)
 RETURN count(e)
 """
 
 B1_METRIC_WITHOUT_FILING = """
-MATCH (m:Metric)
-WHERE NOT EXISTS { MATCH (:Filing)-[:REPORTS_METRIC]->(m) }
+MATCH (m:MetricFact)
+WHERE m.fact_origin = 'table' AND NOT EXISTS { MATCH (:Filing)-[:REPORTS_METRIC]->(m) }
 RETURN m.id
 """
 
@@ -273,11 +273,11 @@ def benchmark_shape(runner: _Runner, distinct: dict[str, int]) -> BenchmarkResul
     orphan_metrics = runner.rows(B1_METRIC_WITHOUT_FILING)
     if orphan_metrics:
         failures.append(
-            f"{len(orphan_metrics)} Metric node(s) are unreachable from any Filing"
+            f"{len(orphan_metrics)} statement-table MetricFact node(s) are unreachable from any Filing"
         )
 
     metric_arcs = int(runner.scalar(B1_ORPHAN_METRIC) or 0)
-    if metric_arcs != stored["Metric"]:
+    if metric_arcs != stored["MetricFact"]:
         # Not every metric need have an arc -- a segment host node can be
         # synthesised -- but every arc must land on a real metric, and
         # REPORTS_METRIC holding none at all means the graph is a bare node set.
@@ -307,7 +307,7 @@ def benchmark_shape(runner: _Runner, distinct: dict[str, int]) -> BenchmarkResul
 # ---------------------------------------------------------------------------
 
 B2_CYPHER = """
-MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[e:REPORTS_METRIC]->(m:Metric)
+MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[e:REPORTS_METRIC]->(m:MetricFact)
 WHERE f.form_type = $form
   AND f.fiscal_year = $year
   AND m.canonical_name CONTAINS $concept
@@ -390,7 +390,7 @@ def benchmark_lookup(
 # ---------------------------------------------------------------------------
 
 B3_CYPHER = """
-MATCH (f:Filing)-[e:REPORTS_METRIC]->(m:Metric)
+MATCH (f:Filing)-[e:REPORTS_METRIC]->(m:MetricFact)
 WHERE f.form_type = $form
   AND f.fiscal_year = $year
   AND m.canonical_name CONTAINS $concept
@@ -471,7 +471,7 @@ def benchmark_period_separation(
 # ---------------------------------------------------------------------------
 
 B4_CYPHER = """
-MATCH (m:Metric)-[e:HAS_SEGMENT]->(s:Segment)
+MATCH (m:MetricFact)-[e:HAS_SEGMENT]->(s:Segment)
 WHERE m.canonical_name CONTAINS $concept
 RETURN s.name, s.segment_type, e.value, e.period
 ORDER BY s.name
@@ -533,7 +533,7 @@ RETURN f.id, f.form_type
 """
 
 B5_METRIC_CYPHER = """
-MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[e:REPORTS_METRIC]->(m:Metric)
+MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[e:REPORTS_METRIC]->(m:MetricFact)
 WHERE f.fiscal_year = $year
 RETURN m.canonical_name, e.value
 """
@@ -631,7 +631,7 @@ def run_all(
 
     if not period:
         discovered = runner.rows(
-            "MATCH (f:Filing)-[e:REPORTS_METRIC]->(m:Metric) "
+            "MATCH (f:Filing)-[e:REPORTS_METRIC]->(m:MetricFact) "
             "WHERE f.form_type = $form AND f.fiscal_year = $year "
             "AND m.canonical_name CONTAINS $concept "
             "RETURN DISTINCT m.canonical_name",

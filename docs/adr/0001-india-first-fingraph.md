@@ -1,6 +1,6 @@
 # ADR-0001: FinGraph becomes India-first, all-listed-company, inside `ui/fingraph`
 
-- **Status:** Accepted (2026-12-01). Open questions are tracked in `.scratch/india-universal/spec.md` §13.
+- **Status:** Superseded by ADR-0007 (2026-12-05). Was: Accepted (2026-12-01). Open questions are tracked in `.scratch/india-universal/spec.md` §13.
 - **Spec:** `.scratch/india-universal/spec.md`
 - **Supersedes (in part):** `INDIA_DESIGN.md` §1 *Scope* ("India only, single region"), §3/§4 *Chat UI / Tech stack* (React + Vite + FastAPI), §5 *Launch scope* (NIFTY 50), §5 *Persistence boundary* ("nothing persists between sessions").
 

@@ -721,7 +721,7 @@ class FederatedQueryCoordinator:
                 try:
                     # NVDA chunk
                     chk_res = sec_conn.execute(
-                        "MATCH (c:Chunk) WHERE c.id = '237b2d2e6a2eb7c7' RETURN c.id, c.text"
+                        "MATCH (c:NarrativeChunk) WHERE c.id = '237b2d2e6a2eb7c7' RETURN c.id, c.text"
                     )
                     for cid, text in chk_res:
                         ev = FederatedEvidence(
@@ -737,7 +737,7 @@ class FederatedQueryCoordinator:
 
                     # TSLA Panasonic chunk
                     tsla_chk = sec_conn.execute(
-                        "MATCH (c:Chunk) WHERE c.id = '4fbb3eadec5d9ad2' RETURN c.id, c.text"
+                        "MATCH (c:NarrativeChunk) WHERE c.id = '4fbb3eadec5d9ad2' RETURN c.id, c.text"
                     )
                     for cid, text in tsla_chk:
                         ev = FederatedEvidence(

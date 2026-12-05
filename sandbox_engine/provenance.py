@@ -1120,7 +1120,7 @@ class SourceResolver:
         # actually holds.
         #
         # There are two ways a segment is reached -- ``HAS_SEGMENT`` from a
-        # Metric, and ``BROKEN_DOWN_BY`` from a RawFact (which reaches a filing
+        # Metric, and ``BROKEN_DOWN_BY`` from a MetricFact (which reaches a filing
         # through the Section it was reported in) -- and the corpus splits
         # across them: 16 segments on one path, 6 on the other. Both are needed.
         #
@@ -1141,7 +1141,7 @@ class SourceResolver:
             "MATCH (f:Filing)-[:REPORTS_METRIC]->(m)-[:HAS_SEGMENT]->(s:Segment) "
             "RETURN s.name, f.id, f.filing_date",
             "MATCH (f:Filing)-[:CONTAINS_SECTION]->(sec:Section)<-[:REPORTED_IN]-"
-            "(r:RawFact)-[:BROKEN_DOWN_BY]->(s:Segment) "
+            "(r:MetricFact)-[:BROKEN_DOWN_BY]->(s:Segment) "
             "RETURN s.name, f.id, f.filing_date",
         )
         for query in segment_queries:
@@ -1176,7 +1176,7 @@ class SourceResolver:
         * ``DisclosureEvent`` carries ``item_code`` directly (8-K Item 5.02).
         * ``Section`` is the item index itself.
         * ``DocumentChunk`` carries a ``section`` name.
-        * ``RawFact`` reaches a Section through ``REPORTED_IN``, and the item
+        * ``MetricFact`` reaches a Section through ``REPORTED_IN``, and the item
           code lives on that relationship.
 
         ``FinancialMetric`` deliberately gets nothing here. It has exactly two
@@ -1194,7 +1194,7 @@ class SourceResolver:
             "MATCH (e:DisclosureEvent) RETURN e.id, coalesce(e.item_code, ''), coalesce(e.item_title, '')",
             "MATCH (s:Section) RETURN s.id, coalesce(s.item_code, ''), coalesce(s.section_title, '')",
             "MATCH (c:DocumentChunk) RETURN c.id, '', coalesce(c.section, '')",
-            "MATCH (r:RawFact)-[x:REPORTED_IN]->(s:Section) "
+            "MATCH (r:MetricFact)-[x:REPORTED_IN]->(s:Section) "
             "RETURN r.id, coalesce(x.item_code, ''), coalesce(s.section_title, '')",
         )
         for query in queries:

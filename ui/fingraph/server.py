@@ -57,7 +57,6 @@ from urllib.parse import parse_qs, urlparse
 # on import: importing this module -- as the tests do -- must not pick up one
 # machine's local settings, such as a developer's FINGRAPH_DEV_LOGIN=1.
 from sandbox_engine import query_ui as _legacy
-from ui.fingraph import india_api
 from sandbox_engine.query_ui import (
     KnowledgeGraph,
     _int_param,
@@ -955,8 +954,7 @@ class _NextHandler(_legacy._Handler):
     server_version = "graphrag-ui-next"
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        # India session ids are bearer-like; keep them out of the access log.
-        log.info("%s - %s", self.address_string(), india_api.redact(fmt % args))
+        log.info("%s - %s", self.address_string(), fmt % args)
 
     def _send_cors_headers(self) -> None:
         # Use the request's Origin header for CORS, allowing any origin from loopback.
@@ -1134,9 +1132,6 @@ class _NextHandler(_legacy._Handler):
             return self._serve_compare("index.html")
         if p.startswith("/compare/"):
             return self._serve_compare(p[len("/compare/"):])
-        
-        if p.startswith(india_api.PREFIX):
-            return india_api.handle(self, "GET", p, parsed.query)
 
         # Root images directory
         if p.startswith("/images/"):
@@ -1185,6 +1180,11 @@ class _NextHandler(_legacy._Handler):
                 snap = build_snapshot(self.kg, companies(self.kg), self.kg.stats())
                 _landing_snapshot_cache.set("snap", snap)
             return self._json(snap)
+        if p == "/api/status":
+            # Public and read-only like /api/landing/snapshot: counts, index
+            # state and which tickers are indexed. No filing text, no secrets.
+            from sandbox_engine.status import graph_status
+            return self._json(graph_status(lambda q: self.kg.execute(q)))
         if p == "/api/federated/dbs":
             return self._api_federated_dbs()
         if p == "/api/markets":
@@ -1318,8 +1318,6 @@ class _NextHandler(_legacy._Handler):
         parsed = urlparse(self.path)
         p = parsed.path
 
-        if p.startswith(india_api.PREFIX):
-            return india_api.handle(self, "POST", p, parsed.query)
         if p == "/api/auth/session":
             return self._api_auth_session()
         if p == "/api/auth/logout":
@@ -1336,10 +1334,6 @@ class _NextHandler(_legacy._Handler):
         self._guarded(self._delete)
 
     def _delete(self) -> None:
-        parsed = urlparse(self.path)
-        if parsed.path.startswith(india_api.PREFIX):
-            india_api.handle(self, "DELETE", parsed.path, parsed.query)
-            return
         # Same reply the stdlib gave before DELETE had a handler at all.
         self.send_error(501, "Unsupported method ('DELETE')")
 

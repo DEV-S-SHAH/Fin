@@ -655,10 +655,10 @@ def _retrieve(
         own_segments: set[str] = set()
         for query in (
             "MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing)"
-            "-[:REPORTS_METRIC]->(m:Metric)-[:HAS_SEGMENT]->(s:Segment) "
+            "-[:REPORTS_METRIC]->(m:MetricFact)-[:HAS_SEGMENT]->(s:Segment) "
             "RETURN DISTINCT s.name",
             "MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing)"
-            "-[:CONTAINS_SECTION]->(sec:Section)<-[:REPORTED_IN]-(r:RawFact)"
+            "-[:CONTAINS_SECTION]->(sec:Section)<-[:REPORTED_IN]-(r:MetricFact)"
             "-[:BROKEN_DOWN_BY]->(s:Segment) RETURN DISTINCT s.name",
         ):
             try:

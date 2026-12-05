@@ -180,9 +180,14 @@ class NeighborhoodEvidenceTests(unittest.TestCase):
         
         acc = filings[0][0]
         
-        # 1-hop from filing should include REPORTS_METRIC edges
-        # Use higher limit to capture all metrics for this filing
-        result = self.kg.neighborhood([acc], hops=1, limit=300)
+        # 1-hop from filing should include REPORTS_METRIC edges. The limit is
+        # sized from the filing's own arc count ("capture all metrics for this
+        # filing"): a fixed 300 is below the 513 arcs of a full 10-K, and which
+        # 300 survive then depends on the engine's scan order.
+        arcs = self.kg.execute(
+            "MATCH (f:Filing)-[e:REPORTS_METRIC]->(:FinancialMetric) "
+            "WHERE f.accession_number = $a RETURN count(e)", {"a": acc})[0][0]
+        result = self.kg.neighborhood([acc], hops=1, limit=int(arcs) + 50)
         
         edge_types = {}
         for e in result["edges"]:
