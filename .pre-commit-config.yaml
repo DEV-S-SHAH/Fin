@@ -12,7 +12,7 @@ repos:
     rev: v0.16.6
     hooks:
       - id: ruff
-        args: [check, sandbox_engine/, tests/]
+        args: []
 
   # Pytest — mirrors CI "Run tests" step.
   - repo: local

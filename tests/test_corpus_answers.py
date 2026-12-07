@@ -61,7 +61,8 @@ def _build(path: Path, extra: bool = True) -> None:
         c.execute("CREATE (:Company {ticker:'DDD', name:'Delta Corp', cik:'DDD'})")
         filing("DDD", "d1", "8-K", "2026-05-01")
         event("d1", "d1e", "Item 2.0", "Results of Operations", "Delta issued results.")
-    del c, db
+    c.close()
+    db.close()
 
 
 class _Base(unittest.TestCase):
