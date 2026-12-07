@@ -179,12 +179,12 @@ def _fingerprint_matches(left: dict[str, Any], right: dict[str, Any]) -> bool:
 def _writer_lock_is_free(db_path: Path) -> bool:
     """True when no other process holds the LadybugDB writer lock.
 
-    LadybugDB takes an exclusive ``flock`` on the database file for the lifetime
-    of a read-write handle and denies other writers outright. Probing that lock
-    with ``flock`` rather than by opening the database is deliberate: a
-    read-write open followed by a close rewrites the file (it checkpoints), so
-    probing that way would silently mutate the authoritative database on every
-    backup. ``flock`` is released immediately and touches nothing.
+    LadybugDB locks the database file for the lifetime of a read-write handle.
+    Both lock families are probed because Linux keeps ``flock`` and POSIX record
+    locks (``lockf``) apart: a ``flock`` probe alone reports a live writer as
+    free there. The record-lock probe is shared, so it conflicts with a writer
+    and not with readers. Probing locks rather than opening the database is
+    deliberate: a read-write open and close rewrites the file (it checkpoints).
     """
     try:
         import fcntl
@@ -197,6 +197,9 @@ def _writer_lock_is_free(db_path: Path) -> bool:
     handle = os.open(db_path, os.O_RDWR)
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # macOS shares one lock table for both families, so release first.
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        fcntl.lockf(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except OSError:
         return False
     finally:
