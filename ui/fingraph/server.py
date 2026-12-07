@@ -1204,8 +1204,6 @@ class _NextHandler(_legacy._Handler):
             # state and which tickers are indexed. No filing text, no secrets.
             from sandbox_engine.status import graph_status
             return self._json(graph_status(self.kg.execute))
-        if p == "/api/federated/dbs":
-            return self._api_federated_dbs()
         if p == "/api/markets":
             return self._json({"markets": markets()})
         if p == "/api/route":
@@ -1334,8 +1332,6 @@ class _NextHandler(_legacy._Handler):
             return self._api_auth_session()
         if p == "/api/auth/logout":
             return self._api_auth_logout()
-        if p == "/api/federated":
-            return self._api_federated()
         # Protected POST endpoints (only ingestion and rag config management)
         if p.startswith("/api/ingestion") or (p == "/api/rag" and self.command == "POST"):
             if self._require_auth() is None:
@@ -1348,42 +1344,6 @@ class _NextHandler(_legacy._Handler):
     def _delete(self) -> None:
         # Same reply the stdlib gave before DELETE had a handler at all.
         self.send_error(501, "Unsupported method ('DELETE')")
-
-    def _api_federated(self) -> None:
-        """Handle federated multi-database query joining."""
-        try:
-            payload = _read_json_body(self)
-        except (ValueError, json.JSONDecodeError) as exc:
-            return self._err(400, str(exc))
-
-        question = str(payload.get("question") or payload.get("query") or "").strip()
-        if not question:
-            return self._err(400, "question is required")
-        ticker = payload.get("ticker")
-
-        try:
-            from sandbox_engine.federation import FederatedQueryCoordinator
-            coordinator = FederatedQueryCoordinator()
-            res = coordinator.execute_federated_query(question, target_ticker=ticker)
-            self._json(res.to_dict())
-        except Exception as exc:
-            log.exception("Federated query execution failed: %s", exc)
-            self._err(500, f"Federated query failed: {exc}")
-
-    def _api_federated_dbs(self) -> bool:
-        """List active federated databases and their status."""
-        from sandbox_engine.federation import FederatedDatabaseManager, DatabaseType
-        manager = FederatedDatabaseManager()
-        info = []
-        for db_type in DatabaseType:
-            path = manager.get_db_path(db_type)
-            info.append({
-                "type": db_type.value,
-                "path": str(path),
-                "exists": path.exists(),
-                "size_bytes": path.stat().st_size if path.exists() else 0,
-            })
-        return self._json({"databases": info})
 
     def _api_auth_session(self) -> None:
         """Issue (or refuse) a session cookie for a completed provider sign-in.
