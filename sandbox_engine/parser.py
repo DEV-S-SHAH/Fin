@@ -64,6 +64,7 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import hashlib
+import html as _html
 import io
 import logging
 import re
@@ -77,9 +78,13 @@ from typing import Any, Iterator, Sequence
 import pandas as pd
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
-from .config import MAX_CHUNK_CHARS, MAX_EVENTS, MIN_CHUNK_CHARS, PERIOD_SCOPED_METRICS
+from .config import (
+    COVER_BOILERPLATE_MAX_CHARS, MAX_CHUNK_CHARS, MAX_EVENTS, MIN_CHUNK_CHARS,
+    PERIOD_SCOPED_METRICS,
+)
 from .company_resolver import normalize_name
 from .entity_resolver import ConceptRegistry, canonical_concept
+from .period_codes import table_period_code
 
 #: These filings declare an XHTML doctype but carry an XML prologue, so lxml
 #: warns on every parse. The parse is what we want; the warning is noise.
@@ -186,6 +191,25 @@ def clean_text(value: Any) -> str:
     if value is None:
         return ""
     return _WS_RE.sub(" ", _NBSP_RE.sub(" ", str(value))).strip()
+
+
+_ZERO_WIDTH_RE = re.compile("[\u200b\u200c\u200d\ufeff]")
+
+
+def decode_entities(text: str) -> str:
+    """Every HTML character reference in *text* decoded, whitespace collapsed.
+
+    ``&amp;``, ``&#8217;``, ``&#x2019;`` and ``&nbsp;`` all resolve; a reference
+    that was itself escaped (``&amp;#8217;``) is decoded again until the text
+    stops changing, so no ``&...;`` survives into a chunk. Zero-width characters
+    are removed rather than left as invisible junk in the indexed text.
+    """
+    for _ in range(3):
+        decoded = _html.unescape(text)
+        if decoded == text:
+            break
+        text = decoded
+    return _WS_RE.sub(" ", _ZERO_WIDTH_RE.sub("", text)).strip()
 
 
 def strip_markup(raw: str) -> str:
@@ -640,8 +664,20 @@ def is_cumulative_period(
     return delta <= 6
 
 
+def fiscal_year_of_key(period_key: str, year_end: tuple[int, int] | None) -> int | None:
+    """Fiscal year a table period key names: ``3M-2025-12-27`` / ``2025-12-27`` via the
+    filer's year end, ``FY2025`` / ``3M-FY2026`` as printed. ``None`` when the key has neither."""
+    key = str(period_key or "")
+    dated = re.search(r"(\d{4}-\d{2}-\d{2})$", key)
+    if dated:
+        return fiscal_year_for(dated.group(1), year_end)
+    printed = re.search(r"FY(\d{4})$", key)
+    return int(printed.group(1)) if printed else None
+
+
 def period_metadata(
-    period_key: str, year_end: tuple[int, int] | None, form_type: str = ""
+    period_key: str, year_end: tuple[int, int] | None, form_type: str = "",
+    category: str = "",
 ) -> dict[str, Any]:
     """The period columns for a metric node, from its canonical period key.
 
@@ -649,24 +685,25 @@ def period_metadata(
     recovers the same fields a statement line carries. An annual key whose
     header printed only a year (``FY2025``) has no date to recover and yields
     empty span fields, which the verifier reports rather than the parser
-    inventing a date.
+    inventing a date; its ``fiscal_year`` is the printed year.
     """
-    code, end = "", ""
+    duration, end = "", ""
     match = re.match(
         r"^(?:(3M|6M|9M|FY)-)?(\d{4}-\d{2}-\d{2})$", str(period_key or "")
     )
     if match:
-        code = match.group(1) or ""
+        duration = match.group(1) or ""
         end = match.group(2)
-    start, days = period_span(code, end)
+    start, days = period_span(duration, end)
     return {
-        "period_code": code,
+        "period_code": table_period_code(duration, period_key, category, form_type),
         "period_start": start,
         "period_end": end,
         "period_days": days,
-        "period_cumulative": 1 if is_cumulative_period(code, start, year_end) else 0,
+        "period_cumulative": 1 if is_cumulative_period(duration, start, year_end) else 0,
         "reported_label": "",
         "form_type": form_type,
+        "fiscal_year": fiscal_year_of_key(period_key, year_end),
     }
 
 
@@ -1266,7 +1303,10 @@ class ChunkText:
 
 
 def chunk_body(
-    html: str, max_chars: int = MAX_CHUNK_CHARS, min_chars: int = MIN_CHUNK_CHARS
+    html: str,
+    max_chars: int = MAX_CHUNK_CHARS,
+    min_chars: int = MIN_CHUNK_CHARS,
+    cover_max_chars: int = COVER_BOILERPLATE_MAX_CHARS,
 ) -> list[ChunkText]:
     """Slice body text into ``Chunk`` records tagged with their section.
 
@@ -1274,6 +1314,12 @@ def chunk_body(
     text source, as specified. Workiva's generator emits neither -- the same
     prose sits in ``<div>``s -- so div boundaries are also block boundaries.
     Without that fallback these filings produce zero chunks.
+
+    Text is entity-decoded (:func:`decode_entities`) so no ``&amp;`` or
+    ``&#8217;`` reaches an index, and a block shorter than *cover_max_chars*
+    that is cover-page boilerplate (before the first item heading) or only
+    repeats an item heading is dropped. It still updates the current section
+    first: the heading is the label of the prose that follows it.
 
     Div nesting is not uniform across filings: the 10-Q's prose sits in flat
     sibling divs, the 8-K's in deeply nested ones. Emitting only the outermost
@@ -1292,10 +1338,13 @@ def chunk_body(
 
     def emit(text: str) -> None:
         nonlocal section
-        cleaned = _WS_RE.sub(" ", _TAG_RE.sub(" ", text)).strip()
-        if len(cleaned) <= _ITEM_HEADING_MAX_CHARS and _ITEM_HEADING_RE.match(cleaned):
+        cleaned = decode_entities(_TAG_RE.sub(" ", text))
+        is_heading = len(cleaned) <= _ITEM_HEADING_MAX_CHARS and bool(_ITEM_HEADING_RE.match(cleaned))
+        if is_heading:
             section = cleaned[:200]
         if len(cleaned) < min_chars:
+            return
+        if len(cleaned) < cover_max_chars and (is_heading or section == "Document"):
             return
         key = cleaned.lower()
         if key in seen:
@@ -1313,7 +1362,7 @@ def chunk_body(
         position = match.end()
         heading, _level, table, paragraph, item, open_tag, close_tag = match.groups()
         if heading:
-            title = _WS_RE.sub(" ", _TAG_RE.sub(" ", heading)).strip()
+            title = decode_entities(_TAG_RE.sub(" ", heading))
             if title:
                 section = title[:200]
         elif table:
@@ -1538,6 +1587,13 @@ _FILE_FORM_RE = re.compile(r"(10-[KQ]|8-?K)", re.I)
 #: SEC's own naming: ``aapl-20250927.htm``; the period end is the date part.
 _EDGAR_NAME_RE = re.compile(r"^([a-z]{1,6})-?(\d{8})", re.I)
 _CURATED_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+#: ``fiscal_period`` of an 8-K: it reports an event, not a fiscal period.
+EVENT_FISCAL_PERIOD = "EVENT"
+_EVENT_LABEL_RE = re.compile(r"Date\s+of\s+Report\s*\(\s*Date\s+of\s+earliest\s+event\s+reported\s*\)", re.I)
+
+
+def _is_8k(form_type: str) -> bool:
+    return str(form_type or "").upper().replace("-", "").startswith("8K")
 #: Curated filenames end in ``<ticker>-<YYYYMMDD>`` where the date is the
 #: period the filing reports on, not the day it was filed -- both appear in the
 #: name and confusing the two is what makes a 10-Q look like it covers a year.
@@ -1781,9 +1837,10 @@ class FilingParser:
             resolution.canonical_id
         )
         canonical = entity.name if entity else name
-        return resolution.canonical_id, (
-            f"{canonical} ({period})" if PERIOD_SCOPED_METRICS else canonical
-        )
+        # The period is part of the node's *identity* (the scope above), not of
+        # its name: the name is the line item, the period lives in ``period_code``,
+        # ``period_end`` and ``fiscal_year``.
+        return resolution.canonical_id, canonical
 
     # -- tables ------------------------------------------------------------
 
@@ -1840,10 +1897,17 @@ class FilingParser:
         cik, cik_source = self._cik(raw, hidden, path)
         sources["cik"] = cik_source
 
-        period_end = self._period_end(raw, path)
-        fiscal_year, fiscal_period, period_source = self._fiscal(
-            hidden, path, form_type, period_end, raw
-        )
+        if _is_8k(form_type):
+            # An 8-K reports an event, not a period: its "period end" is the
+            # date of the event, and the weak fallbacks of ``_period_end`` (a
+            # context instant, the filing date) would pass off another date as it.
+            period_end = self._event_date(raw, visible, path)
+            fiscal_year, fiscal_period, period_source = self._event_fiscal(raw, period_end, from_table or self._ticker_from_name(path))
+        else:
+            period_end = self._period_end(raw, path)
+            fiscal_year, fiscal_period, period_source = self._fiscal(
+                hidden, path, form_type, period_end, raw
+            )
         sources["fiscal"] = period_source
 
         # Extract accession number from DEI tag
@@ -2093,6 +2157,69 @@ class FilingParser:
             return int("20" + match.group(2)[:2]), self._period_for(form_type), "filename"
         return None, self._period_for(form_type), "unresolved"
 
+    def _event_date(self, raw: str, visible: str, path: Path) -> str:
+        """ISO date of the event an 8-K reports, or ``""``.
+
+        The cover states it twice: tagged (``dei:DocumentPeriodEndDate``, which
+        for an 8-K is the event date) and printed beside "Date of Report (Date
+        of earliest event reported)", before the label in some layouts and after
+        it in others. A curated filename token is the last resort. ``""`` when
+        none is readable -- never the filing date or a year-end placeholder.
+        """
+        dei = _DEI_DATE_RE.search(raw)
+        if dei:
+            parsed = _iso_date(dei.group(1) or dei.group(2) or "")
+            if parsed:
+                return parsed
+        label = _EVENT_LABEL_RE.search(visible)
+        if label:
+            # Nearest to the label: the first date after it, else the last before it.
+            after = list(_DEI_MONTHNAME_RE.finditer(visible[label.end():label.end() + 80]))
+            before = list(_DEI_MONTHNAME_RE.finditer(visible[max(0, label.start() - 80):label.start()]))
+            for match in (after[:1] or before[-1:]):
+                parsed = _iso_date(match.group(0))
+                if parsed:
+                    return parsed
+        curated = _CURATED_PERIOD_RE.search(path.stem)
+        if curated:
+            stamp = curated.group(1)
+            return f"{stamp[0:4]}-{stamp[4:6]}-{stamp[6:8]}"
+        return ""
+
+    def _event_fiscal(self, raw: str, event_date: str, ticker: str = "") -> tuple[int | None, str, str]:
+        """``(fiscal year, "EVENT", source)`` of an 8-K.
+
+        The year is the filer's own fiscal year *containing the event*
+        (Apple's 2025-12-30 event is FY2026), not the year it was filed. The
+        period is :data:`EVENT_FISCAL_PERIOD`: the cover's ``DocumentFiscalPeriodFocus``
+        is an unconditional ``FY`` on every 8-K and says nothing about the
+        event, so it is not copied.
+        """
+        if not event_date:
+            return None, EVENT_FISCAL_PERIOD, "unresolved"
+        year_end = self._year_end(raw)
+        if year_end is None:
+            # Older cover pages omit dei:CurrentFiscalYearEndDate. The configured
+            # calendar of the issuer is the next authority.
+            from ingestion.registry import get_registry
+            known = get_registry().get(ticker)
+            if known is not None:
+                year_end = (known.fiscal_calendar.year_end_month, known.fiscal_calendar.year_end_day)
+        if year_end is None:
+            # Last resort: the filer's year-end *month* (a 52/53-week filer's
+            # exact day moves). An event within a week of that nominal date
+            # could fall on either side of the real year end, so it is left
+            # unresolved instead of guessed.
+            from .ufgs_extract import fiscal_year_end_rule
+            month, _rule = fiscal_year_end_rule(ticker)
+            if month:
+                import calendar as _calendar
+                nominal = (month, _calendar.monthrange(int(event_date[:4]), month)[1])
+                gap = abs((dt.date.fromisoformat(event_date)
+                           - dt.date(int(event_date[:4]), *nominal)).days)
+                return (None if gap <= 7 else fiscal_year_for(event_date, nominal)), EVENT_FISCAL_PERIOD, "event_date"
+        return fiscal_year_for(event_date, year_end), EVENT_FISCAL_PERIOD, "event_date"
+
     def _period_for(self, form_type: str) -> str:
         if form_type == "10-K":
             return "FY"
@@ -2113,7 +2240,9 @@ class FilingParser:
         if match:
             stamp = match.group(2)
             return f"20{stamp[0:2]}-{stamp[2:4]}-{stamp[4:6]}"
-        return f"{fiscal_year}-12-31" if fiscal_year else ""
+        # No filename date and no document date: unknown, not "the last day of
+        # the fiscal year", which would read as a real filing date.
+        return ""
 
     def _currency(self, text: str) -> str:
         """The filing's own reporting currency.
@@ -2171,17 +2300,20 @@ class FilingParser:
                 node_id, name = self._metric_id(
                     cell.canonical_name, cell.period, metadata.get("ticker", "")
                 )
+                statement = cell.category or category or "other"
+                form = metadata.get("form_type", "")
                 metrics[node_id] = {
                     "id": node_id,
                     "canonical_name": name,
-                    "statement_category": cell.category or category or "other",
-                    "period_code": cell.period_code,
+                    "statement_category": statement,
+                    "period_code": table_period_code(cell.period_code, cell.period, statement, form),
                     "period_start": cell.period_start,
                     "period_end": cell.period_end,
                     "period_days": cell.days_covered,
                     "period_cumulative": 1 if cell.cumulative else 0,
                     "reported_label": cell.reported_label,
-                    "form_type": metadata.get("form_type", ""),
+                    "form_type": form,
+                    "fiscal_year": fiscal_year_of_key(cell.period, year_end),
                 }
                 candidates.append(
                     {
@@ -2534,12 +2666,9 @@ class FilingParser:
                 category = edge.get("category") or "income_statement"
                 metrics[host] = {
                     "id": host,
-                    "canonical_name": (
-                        f"{measure} ({edge['period']})"
-                        if PERIOD_SCOPED_METRICS else measure
-                    ),
+                    "canonical_name": measure,
                     "statement_category": category,
-                    **period_metadata(edge["period"], year_end, form_type),
+                    **period_metadata(edge["period"], year_end, form_type, category),
                 }
 
         # A synthesised host is a Metric nothing can reach until something owns
@@ -2551,12 +2680,9 @@ class FilingParser:
                 continue
             metrics.setdefault(total["metric"], {
                 "id": total["metric"],
-                "canonical_name": (
-                    f"{total['measure']} ({total['period']})"
-                    if PERIOD_SCOPED_METRICS else total["measure"]
-                ),
+                "canonical_name": total["measure"],
                 "statement_category": total["category"],
-                **period_metadata(total["period"], year_end, form_type),
+                **period_metadata(total["period"], year_end, form_type, total["category"]),
             })
             metric_edges.append({
                 "metric": total["metric"],

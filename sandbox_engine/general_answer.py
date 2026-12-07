@@ -36,6 +36,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional
 
+from .answer_outcome import answer_outcome
 from .provenance import (
     EXTERNAL,
     GAP,
@@ -778,16 +779,6 @@ def _external_grade(text: str, claims: Optional[list[str]] = None,
     return GradedAnswer(verdicts=verdicts, text=text, gap=False)
 
 
-def _verdict_rows(graded: GradedAnswer) -> list[dict[str, Any]]:
-    return [
-        {"text": v.text, "provenance": v.provenance, "cites": v.cites,
-         "figures": v.figures, "ungrounded": v.ungrounded,
-         "unknown_cites": v.unknown_cites, "misattributed": v.misattributed,
-         "reason": v.reason}
-        for v in graded.verdicts
-    ]
-
-
 def build_direct_payload(
     question: str,
     intent: Intent,
@@ -807,7 +798,6 @@ def build_direct_payload(
     graded: Optional[GradedAnswer] = None
     answered_by = "direct"
     rag_model = "deterministic"
-    violations: list[str] = []
     sources: list[dict[str, Any]] = []
 
     if intent.kind == "greeting":
@@ -848,52 +838,19 @@ def build_direct_payload(
                 # A general answer has no evidence for any issuer, so naming one
                 # is the misattribution rule's case with nothing cited at all.
                 graded.misattributed = [issuer]
-                violations = graded.violations()
 
-    if graded is not None:
-        verdict = graded.verdict
-        mix = graded.mix
-        provenance = _verdict_rows(graded)
-        gap = graded.gap
-        misattributed = list(graded.misattributed)
-        violations = graded.violations()
-    else:
-        # Conversation and the catalogue make no claim to grade. ``None`` is
-        # "not graded", never a silent pass: the UI shows no verdict at all.
-        verdict, mix, provenance, gap, misattributed = None, {}, [], False, []
-
-    return {
-        "question": question,
-        "text": text,
-        "answer": text,
-        "reasoning": "",
-        "grounded": False,
-        "used_tags": [],
-        "tag_map": {},
-        "context_entities": 0,
-        "context_edges": 0,
-        "flow": "\n".join([
+    # Conversation and the catalogue make no claim, so ``graded`` is None there:
+    # "not graded", never a silent pass, and the UI shows no verdict at all.
+    return answer_outcome(
+        question, text, route=GENERAL_ROUTE, graded=graded, sources=sources,
+        flow="\n".join([
             "FLOW (direct answer — no graph analysis):",
             f"  Question: {question}",
             f"  ├─ Intent: {intent.kind} ({intent.reason})",
             f"  └─ Answered by: {answered_by}",
         ]),
-        "graph": None,
-        "route": GENERAL_ROUTE,
-        "intent": intent.kind,
-        "ticker": None,
-        "answered_by": answered_by,
-        "rag_backend": "direct" if answered_by != "model" else "model",
-        "rag_model": rag_model,
-        "gap": gap,
-        "verdict": verdict,
-        "provenance_mix": mix,
-        "provenance": provenance,
-        "invented_tags": [],
-        "ungrounded_figures": [],
-        "misattributed": misattributed,
-        "violations": violations,
-        "evidence_refs": [],
-        "sources": sources,
-        "background_task_scheduled": False,
-    }
+        intent=intent.kind,
+        answered_by=answered_by,
+        rag_backend="direct" if answered_by != "model" else "model",
+        rag_model=rag_model,
+    )

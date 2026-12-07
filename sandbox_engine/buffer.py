@@ -55,7 +55,6 @@ would misfile it. The sentinel is surfaced, not hidden.
 from __future__ import annotations
 
 import datetime
-import html
 import logging
 import re
 import time
@@ -68,8 +67,10 @@ import pyarrow.parquet as pq
 
 from .config import EMBEDDING_DIM
 from .embedding import Embedder, default_embedder
-from .explain import explained_by_fact_rows, explained_by_rows, link_facts_to_filings
-from .parser import ExtractionResult
+from .explain import explained_by_fact_rows, explained_by_filing_rows, link_facts_to_filings
+from .parser import ExtractionResult, decode_entities
+from .period_codes import classify_span
+from .xbrl_metrics import METRICS
 from .xbrl_companyfacts import CompanyIsolationError, canonical_cik
 
 __all__ = [
@@ -81,6 +82,7 @@ __all__ = [
     "DATE_FLOOR",
     "FISCAL_YEAR_SENTINEL",
     "LEGACY_TABLES",
+    "fact_filing_arcs",
     "metric_fact_rows",
     "narrative_chunk_rows",
     "REL_TABLES",
@@ -455,19 +457,48 @@ def _local_tag(tag: str) -> str:
     return str(tag).split(":", 1)[-1]
 
 
+#: ``us-gaap`` local tag -> canonical metric key (``xbrl_metrics.METRICS``), the
+#: first metric to claim a tag winning. The vocabulary the Company Facts API rows
+#: and the hybrid retriever already use, so a fact read from inline XBRL and one
+#: read from the API carry the same ``canonical_name``.
+_KEY_BY_TAG: dict[str, str] = {}
+for _metric in METRICS.values():
+    for _tag in _metric.tags:
+        _KEY_BY_TAG.setdefault(_tag, _metric.key)
+
+
+def canonical_xbrl_name(raw_tag: str, *, dimensional: bool) -> str:
+    """Canonical ``MetricFact.canonical_name`` of an inline-XBRL fact.
+
+    A consolidated ``us-gaap`` fact whose tag a canonical metric claims is named
+    by that metric's key (``revenue``). A fact qualified by a dimension (a segment
+    or a product slice) and any tag no metric claims keep their tag's local name:
+    naming a segment slice ``revenue`` would let a lookup of total revenue return
+    one segment's figure. The full ``prefix:Tag`` is kept in ``raw_tag`` either way.
+    """
+    prefix, _, local = str(raw_tag).partition(":")
+    if not dimensional and prefix == "us-gaap":
+        return _KEY_BY_TAG.get(local, local)
+    return _local_tag(raw_tag)
+
+
 def metric_fact_rows(result: ExtractionResult) -> list[dict[str, Any]]:
     """Every number one filing reports, as ``MetricFact`` rows.
 
     Statement-table line items take their value and currency from the
     ``REPORTS_METRIC`` arc that already carries them (one arc per metric, since
     the period is part of the metric's identity), so the node and the arc agree
-    by construction. As-filed XBRL facts keep their raw US-GAAP tag. Both are
-    STATED: the provenance of a parsed filing is decided by this code, never by
-    a model.
+    by construction. As-filed XBRL facts keep their raw US-GAAP tag and are named
+    by :func:`canonical_xbrl_name`. A tagged fact with no numeric value (a
+    registrant name, an exchange, a nil) is not a number and is not a
+    ``MetricFact``. Both kinds are STATED: the provenance of a parsed filing is
+    decided by this code, never by a model. Every row has a period code from the
+    one vocabulary of :mod:`sandbox_engine.period_codes`.
     """
     ticker = str(result.company.get("ticker", ""))
     form = str(result.filing.get("form_type", ""))
     arcs = {arc["to"]: arc for arc in result.edges.get("REPORTS_METRIC", [])}
+    dimensional = {edge["from"] for rel in _SEGMENT_RELS for edge in result.edges.get(rel, [])}
     rows: list[dict[str, Any]] = []
     for metric in result.metrics.values():
         arc = arcs.get(metric["id"], {})
@@ -479,13 +510,15 @@ def metric_fact_rows(result: ExtractionResult) -> list[dict[str, Any]]:
             "fact_origin": "table", "provenance_tag": "STATED",
         })
     for fact in result.raw_facts.values():
+        if fact.get("reported_value") is None:
+            continue
         rows.append({
             "id": fact["id"], "ticker": ticker,
-            "canonical_name": _local_tag(fact["xbrl_tag"]),
+            "canonical_name": canonical_xbrl_name(fact["xbrl_tag"], dimensional=fact["id"] in dimensional),
             "statement_category": "", "raw_tag": fact["xbrl_tag"],
             "value": fact.get("reported_value"), "unit": fact.get("unit", ""),
             "scale": fact.get("scale", 0), "decimals": fact.get("decimals"),
-            "period_code": fact.get("period_type", ""),
+            "period_code": classify_span(fact.get("period_start"), fact.get("period_end")),
             "period_start": fact.get("period_start", ""),
             "period_end": fact.get("period_end", ""),
             "reported_label": fact.get("as_filed_label", ""),
@@ -493,6 +526,20 @@ def metric_fact_rows(result: ExtractionResult) -> list[dict[str, Any]]:
             "fact_origin": "xbrl", "provenance_tag": "STATED",
         })
     return rows
+
+
+def fact_filing_arcs(result: ExtractionResult, facts: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``REPORTS_METRIC`` arcs from the filing to its inline-XBRL facts.
+
+    Statement-table facts already have theirs from the parser; an inline-XBRL
+    fact had none, which left 12,408 ``MetricFact`` nodes with no parent
+    ``Filing``. The arc carries the fact's own value and unit.
+    """
+    filing_id = result.filing["id"]
+    return [
+        {"from": filing_id, "to": f["id"], "value": f["value"], "currency": f.get("unit", "")}
+        for f in facts if f.get("fact_origin") == "xbrl"
+    ]
 
 
 def narrative_chunk_rows(
@@ -511,16 +558,19 @@ def narrative_chunk_rows(
     for index, chunk in enumerate(result.chunks.values()):
         # The chunker keeps the heading as printed, entities and all
         # ("Item 7.&#160;&#160;Management&#8217;s Discussion").
-        heading = " ".join(html.unescape(str(chunk.get("section", ""))).split())
+        heading = decode_entities(str(chunk.get("section", "")))
         match = _ITEM_RE.search(heading)
         item = match.group(1).upper() if match else ""
         title = _ITEM_RE.sub("", heading, count=1).strip(" .:-\u2013\u2014") if match else heading
         path = " > ".join(p for p in (form, f"Item {item}" if item else "", title) if p)
+        # Decoded here as well as in the chunker: whatever produced the text, no
+        # character reference reaches the index or the embedding.
+        text = decode_entities(str(chunk.get("text", "")))
         rows.append({
             "id": chunk["id"], "ticker": ticker, "form_type": form,
             "item_code": item, "section": heading, "section_path": path,
-            "chunk_index": index, "text": chunk.get("text", ""),
-            "embedding": embedder.embed(str(chunk.get("text", ""))),
+            "chunk_index": index, "text": text,
+            "embedding": embedder.embed(text),
         })
     return rows
 
@@ -535,6 +585,9 @@ class BufferReport:
     files: dict[str, str] = field(default_factory=dict)
     batches: dict[str, int] = field(default_factory=dict)
     sentinel_fiscal_years: int = 0
+    #: Facts not staged because no filing could be named as their parent: the
+    #: graph holds no ``MetricFact`` without a ``REPORTS_METRIC`` arc.
+    facts_without_filing: int = 0
     bytes_written: int = 0
     seconds: float = 0.0
 
@@ -545,6 +598,7 @@ class BufferReport:
             "files": dict(sorted(self.files.items())),
             "record_batches": dict(sorted(self.batches.items())),
             "sentinel_fiscal_years": self.sentinel_fiscal_years,
+            "facts_without_filing": self.facts_without_filing,
             "bytes_written": self.bytes_written,
             "seconds": round(self.seconds, 3),
         }
@@ -657,30 +711,34 @@ class StageBuffer:
         filing = {**result.filing, "cik": cik}
         counts["Filing"] = self.add("Filing", [filing])
         facts = metric_fact_rows(result)
-        metrics = result.metrics
+        edges = {rel: list(rows) for rel, rows in result.edges.items()}
+        edges["REPORTS_METRIC"] = [*edges.get("REPORTS_METRIC", []), *fact_filing_arcs(result, facts)]
+        keep: set[str] | None = None
         if numbers == "xbrl":
             keep = {edge["from"] for rel in _SEGMENT_RELS for edge in result.edges.get(rel, [])}
             facts = [f for f in facts if f["id"] in keep]
-            metrics = {k: v for k, v in metrics.items() if k in keep}
+        # No MetricFact without a parent Filing: a fact no arc reaches is not staged.
+        parented = {arc["to"] for arc in edges["REPORTS_METRIC"]}
+        self.report.facts_without_filing += sum(1 for f in facts if f["id"] not in parented)
+        facts = [f for f in facts if f["id"] in parented]
         counts["MetricFact"] = self.add("MetricFact", [{**f, "cik": cik} for f in facts])
         for name, nodes in (("Segment", result.segments), ("Event", result.events)):
             counts[name] = self.add(name, [{**n, "cik": cik} if name in CIK_TABLES else n for n in nodes.values()])
         chunk_rows = [{**c, "cik": cik} for c in narrative_chunk_rows(result, self.embedder)]
         counts["NarrativeChunk"] = self.add("NarrativeChunk", chunk_rows)
         counts["EXPLAINED_BY"] = self.add(
-            "EXPLAINED_BY",
-            explained_by_rows(metrics, chunk_rows, str(result.filing.get("form_type", ""))),
-        )
+            "EXPLAINED_BY", explained_by_filing_rows(facts, chunk_rows, filing))
         for name, nodes in RESULT_NODE_SOURCES:
             counts[name] = self.add(name, [{**n, "cik": cik} for n in getattr(result, nodes).values()])
-        for rel, rows in result.edges.items():
+        staged = {f["id"] for f in facts}
+        for rel, rows in edges.items():
             # The parser still emits edges of layers ADR-0007 dropped; they have
             # no table, so they are not staged.
             if rel not in REL_TABLES:
                 continue
-            if numbers == "xbrl" and rel in _METRIC_END:
+            if rel in _METRIC_END:
                 end = _METRIC_END[rel]
-                rows = [r for r in rows if r[end] in keep]
+                rows = [r for r in rows if r[end] in staged]
             counts[rel] = self.add(rel, rows)
         self._filing_rows.append(filing)
         self._chunk_refs.extend(
@@ -700,9 +758,16 @@ class StageBuffer:
         fiscal period.
         """
         facts = list(facts)
-        counts = {"MetricFact": self.add("MetricFact", facts)}
         stamped = [{**f, "cik": canonical_cik(f["cik"])} for f in facts]
-        counts["REPORTS_METRIC"] = self.add("REPORTS_METRIC", link_facts_to_filings(stamped, self._filing_rows))
+        arcs = link_facts_to_filings(stamped, self._filing_rows)
+        # A fact whose reporting filing is not in the graph has no parent to hang
+        # from and is not staged (counted in the report, never silently lost).
+        parented = {arc["to"] for arc in arcs}
+        self.report.facts_without_filing += sum(1 for f in stamped if f["id"] not in parented)
+        facts = [f for f in facts if f["id"] in parented]
+        stamped = [f for f in stamped if f["id"] in parented]
+        counts = {"MetricFact": self.add("MetricFact", facts)}
+        counts["REPORTS_METRIC"] = self.add("REPORTS_METRIC", arcs)
         counts["EXPLAINED_BY"] = self.add(
             "EXPLAINED_BY", explained_by_fact_rows(stamped, self._chunk_refs, self._filing_rows))
         return counts

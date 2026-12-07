@@ -46,6 +46,7 @@ from .xbrl_companyfacts import (
 )
 from .ufgs_extract import (
     audit_status_for,
+    _reporting_lag,
     extract_ufgs,
     fiscal_year_end_rule,
 )
@@ -228,6 +229,14 @@ def apply_ufgs(result: ExtractionResult, path: Path) -> ExtractionResult:
     for period in bundle.fiscal_periods.values():
         reporting_lag = period.get("reporting_lag_in_days", -1)
         break
+    if not period_end and str(result.metadata.get("form_type", "")).upper().startswith("8-K"):
+        # An 8-K has no FiscalPeriod (it reports an event, not a period), so its
+        # ``period_end_date`` is the date of the event, read from the cover, and
+        # its lag is event -> filing. Left empty when the cover gave none: the
+        # loader stores that as the date floor and the run report counts it.
+        period_end = str(result.metadata.get("period_end") or "")
+        lag = _reporting_lag(period_end, result.metadata.get("filing_date"))
+        reporting_lag = lag if lag is not None else -1
 
     # The UFGS fields on Company/Filing are additive, so they are written onto
     # the nodes the parser already built rather than replacing them. ``ticker``

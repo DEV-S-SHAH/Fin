@@ -788,6 +788,7 @@ def build_raw_facts(
     form_type: str,
     sector: str | None,
     sections: Sequence[dict[str, Any]],
+    scope: str = "",
 ) -> tuple[
     dict[str, dict[str, Any]],
     list[dict[str, Any]],
@@ -825,7 +826,11 @@ def build_raw_facts(
     for fact in facts:
         tag = fact["xbrl_tag"]
         label = fact.get("as_filed_label", "")
-        fact_id = stable_id(tag, fact.get("context_ref", ""),
+        # *scope* is the filing: a context id such as ``c-1`` repeats in every
+        # inline-XBRL document, so without it two issuers reporting the same
+        # tag and value (EPS 4.87) would share one node -- one fact credited to
+        # two companies, and no single Filing to name as its parent.
+        fact_id = stable_id(scope, tag, fact.get("context_ref", ""),
                             str(fact.get("value")), str(fact.get("text"))[:40])
         if fact_id in nodes:
             continue
@@ -1780,7 +1785,8 @@ def extract_ufgs(
     (
         bundle.raw_facts, reported_in, normalizes, id_by_offset,
         breakdown_segments, breakdowns,
-    ) = build_raw_facts(facts, form_type, sector, list(bundle.sections.values()))
+    ) = build_raw_facts(
+        facts, form_type, sector, list(bundle.sections.values()), scope=filing_id)
     bundle.segments = breakdown_segments
     bundle.concepts = extract_standardized_concepts(sector)
     bundle.sector_overlays = extract_sector_overlay(sector)

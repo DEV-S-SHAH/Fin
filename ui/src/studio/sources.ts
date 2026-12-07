@@ -153,9 +153,16 @@ export const KINDS = {
 export function provenanceSummary(res, cards) {
   const list = Array.isArray(cards) ? cards : [];
   const filings = list.filter((c) => c.kind === "filing");
+  /* What the answer *cited*, as the server summed it from the cited sources
+   * themselves. The sentence mix says how each sentence was judged, and a
+   * sentence that shows arithmetic is DERIVED even when every line it cites is
+   * STATED; reading "calculated" off the mix labelled such an answer as
+   * calculated. The summary is the exact tags on the sources, so an answer
+   * whose sources are all STATED can never be reported as DERIVED. */
+  const tags = (res && res.provenance_summary && res.provenance_summary.tags) || null;
   const mix = (res && res.provenance_mix) || {};
-  const calculated = (mix.DERIVED || 0) + (mix.INFERRED || 0);
-  const reported = mix.STATED || 0;
+  const calculated = tags ? (tags.DERIVED || 0) : (mix.DERIVED || 0) + (mix.INFERRED || 0);
+  const reported = tags ? (tags.STATED || 0) : (mix.STATED || 0);
   const docs = list.length;
   let kind;
   if (res && res.route === "GENERAL") kind = "general";

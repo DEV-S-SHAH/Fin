@@ -31,7 +31,10 @@ import html
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
+
+from .coverage import ABSENCE, CoverageReport, check_coverage, subject_terms
+from .question_terms import _stem
 
 __all__ = [
     "STATED",
@@ -1013,6 +1016,13 @@ class GradedAnswer:
     ungrounded_figures: list[str] = field(default_factory=list)
     misattributed: list[str] = field(default_factory=list)
     ungrounded_dates: list[str] = field(default_factory=list)
+    #: What the question asked for and what became of each ask (ADR-0011).
+    #: ``None`` when no question was given, so nothing could be checked.
+    coverage: Optional[CoverageReport] = None
+
+    def omissions(self) -> list[str]:
+        """What the question asked for that the answer neither answered nor disclosed."""
+        return self.coverage.omissions() if self.coverage is not None else []
 
     @property
     def mix(self) -> dict[str, int]:
@@ -1096,9 +1106,40 @@ def provenance_verdict(graded: GradedAnswer) -> str:
         return REFUSED
     if any(v.provenance == GAP for v in graded.verdicts):
         return PARTIAL
+    if graded.omissions():
+        # Every sentence holds up, but the question asked for more than the
+        # answer gave and the answer never said so (ADR-0011). A silent omission
+        # is not a supported answer; it is an incomplete one.
+        return PARTIAL
     if any(v.provenance in (INFERRED, EXTERNAL) for v in graded.verdicts):
         return QUALIFIED
     return SUPPORTED
+
+
+def summarise_sources(sources: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """The provenance of what an answer *cited*, read off the cited sources themselves.
+
+    The sentence histogram (``GradedAnswer.mix``) says how each sentence was
+    judged; this says what the evidence behind the answer is. They differ: a
+    sentence that shows arithmetic is ``DERIVED`` even when every line it cites
+    is a ``STATED`` filed fact. A reader asking "is any of this calculated?"
+    wants the second, and it must name exactly the tags the sources carry -- it
+    never reports ``DERIVED`` when every cited source is ``STATED``.
+    """
+    counts: dict[str, int] = {}
+    cited = 0
+    for src in sources or []:
+        cited += 1
+        tag = str((src or {}).get("provenance") or "").strip().upper()
+        if tag in _ALL_TAGS:
+            counts[tag] = counts.get(tag, 0) + 1
+    return {
+        "cited": cited,
+        "tags": counts,
+        "has_derived": counts.get(DERIVED, 0) > 0,
+        "has_external": counts.get(EXTERNAL, 0) > 0,
+        "all_stated": cited > 0 and set(counts) == {STATED} and sum(counts.values()) == cited,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1539,6 +1580,11 @@ def grade_answer(
     by_tag = {ev.tag: ev for ev in evidence}
     issuers = _issuer_index(evidence)
     question_issuers = _issuers_named(question or "", issuers)
+    #: What a risk or relationship question is about ("Foxconn"). A sentence that
+    #: says the filings do not mention it is a disclosure, if that is true of the evidence.
+    subject = subject_terms(question or "", issuers.keys())
+    evidence_stems = {_stem(t) for ev in evidence
+                      for t in re.findall(r"[a-z0-9]+", ev.text.lower())}
 
     # Pass 1: provisional verdicts, so rule 7 can see whether a STATED sentence
     # exists to lean on.
@@ -1650,6 +1696,16 @@ def grade_answer(
             else:
                 v.reason = "cites a gap entry without disclosing the gap"
             continue
+        if (subject and not v.cites and not v.figures and ABSENCE.search(s)
+                and not _EXTERNAL_MARKERS.search(s) and not _HEDGE.search(s)):
+            named = [t for t in subject if _stem(t) in {_stem(w) for w in re.findall(r"[a-z0-9]+", s.lower())}]
+            if named and all(_stem(t) not in evidence_stems for t in named):
+                # "The filings do not mention Foxconn." is a claim about the
+                # evidence, and the evidence can settle it: it is true here.
+                v.provenance = GAP
+                v.declared = True
+                v.reason = "states the retrieved filings are silent on " + ", ".join(named) + "; absent from the evidence"
+                continue
         if _EXTERNAL_MARKERS.search(s):
             v.provenance = EXTERNAL
             v.reason = "asserts something outside the filed corpus"
@@ -1729,6 +1785,8 @@ def grade_answer(
         misattributed=sorted({i for v in verdicts for i in v.misattributed}),
         ungrounded_dates=sorted({d for v in verdicts for d in v.ungrounded_dates}),
     )
+    if question and question.strip():
+        graded.coverage = check_coverage(question, verdicts, by_tag, issuers.keys())
     return graded
 
 

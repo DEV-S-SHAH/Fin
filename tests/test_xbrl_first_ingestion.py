@@ -31,6 +31,12 @@ def aapl_result(year: int = 2025):
     return r
 
 
+def msft_result():
+    r = make_result("MSFT", MSFT_CIK)
+    r.filing["accession_number"] = "0000789019-24-000100"   # the accession the facts fixture reports under
+    return r
+
+
 def with_segment_fact(result):
     """A segment-table figure: one fact hanging on a Segment node."""
     mid = f"m-{result.company['ticker']}-seg"
@@ -72,7 +78,7 @@ class CikStamping(Graph):
             self.assertEqual(NODE_TABLES[table].count("cik"), 1, table)
 
     def test_every_staged_row_of_every_issuer_table_is_stamped_with_its_own_cik(self) -> None:
-        buffer, _ = self.ingest("a", aapl_result(), make_result("MSFT", MSFT_CIK))
+        buffer, _ = self.ingest("a", aapl_result(), msft_result())
         for table in CIK_TABLES:
             arrow = buffer.load_table(table)
             for row in arrow.to_pylist():
@@ -82,7 +88,7 @@ class CikStamping(Graph):
         self.assertEqual(by_ticker, {("AAPL", AAPL_CIK), ("MSFT", MSFT_CIK)})
 
     def test_every_loaded_node_carries_the_cik_and_no_issuer_has_anothers(self) -> None:
-        self.ingest("a", aapl_result(), make_result("MSFT", MSFT_CIK))
+        self.ingest("a", aapl_result(), msft_result())
         for label in ("MetricFact", "NarrativeChunk"):
             got = set(map(tuple, self.q(f"MATCH (n:{label}) RETURN n.ticker, n.cik")))
             self.assertEqual(got, {("AAPL", AAPL_CIK), ("MSFT", MSFT_CIK)}, label)
@@ -185,7 +191,7 @@ class XbrlFirst(Graph):
                 raise OSError("down")
             return fetch(cik)
 
-        buffer, _ = self.ingest("a", aapl_result(), make_result("MSFT", MSFT_CIK), fetch_facts=flaky)
+        buffer, _ = self.ingest("a", aapl_result(), msft_result(), fetch_facts=flaky)
         self.assertEqual(set(buffer.xbrl_report["issuers"]), {"MSFT"})
         self.assertEqual({r[0] for r in self.q("MATCH (m:MetricFact) RETURN DISTINCT m.cik")}, {MSFT_CIK})
 
@@ -255,16 +261,16 @@ class IdempotentReingestion(Graph):
             return loader.counts()
 
     def test_loading_the_same_staging_twice_inserts_nothing(self) -> None:
-        buffer, first = self.ingest("a", aapl_result(), make_result("MSFT", MSFT_CIK))
+        buffer, first = self.ingest("a", aapl_result(), msft_result())
         before = self.counts()
         second = load(self.db, buffer)
         self.assertEqual(sum(second["report"].inserted.values()), 0)
         self.assertEqual(self.counts(), before)
 
     def test_restaging_from_scratch_yields_identical_ids_and_adds_no_rows(self) -> None:
-        a, _ = self.ingest("a", aapl_result(), make_result("MSFT", MSFT_CIK))
+        a, _ = self.ingest("a", aapl_result(), msft_result())
         before = self.counts()
-        b, again = self.ingest("b", aapl_result(), make_result("MSFT", MSFT_CIK))
+        b, again = self.ingest("b", aapl_result(), msft_result())
         for table in ("MetricFact", "NarrativeChunk", "Filing", "EXPLAINED_BY", "REPORTS_METRIC"):
             ids = lambda buf: sorted(map(str, buf.load_table(table).to_pylist()))
             self.assertEqual(ids(a), ids(b), table)

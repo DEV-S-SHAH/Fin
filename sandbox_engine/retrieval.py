@@ -339,6 +339,12 @@ _OVERVIEW_RE = re.compile(
 )
 
 
+#: ``Item 1. Business`` but not ``Item 1A``/``1B``/``1C``.
+_BUSINESS_ITEM_RE = re.compile(r"^\s*item\s+1\s*[.:\-\u2013\u2014]", re.I)
+#: In units of ``_BIZ_WEIGHT`` (2 points each): four business terms' worth.
+_BUSINESS_ITEM_BONUS = 4
+
+
 def _is_overview_question(question: str) -> bool:
     """"What does NVIDIA do?" / "What is X's business?": the business itself."""
     return bool(_OVERVIEW_RE.search(question or ""))
@@ -579,7 +585,7 @@ def _retrieve(
     if filing_ids:
         for acc, mid in kg.execute(
             "MATCH (f:Filing)-[:REPORTS_METRIC]->(m:FinancialMetric) "
-            "WHERE f.accession_number IN $accs "
+            "WHERE f.accession_number IN $accs AND coalesce(m.fact_origin, '') <> 'xbrl' "
             "RETURN f.accession_number, m.metric_id",
             {"accs": sorted(filing_ids)},
         ):
@@ -587,6 +593,7 @@ def _retrieve(
     else:
         for acc, mid in kg.execute(
             "MATCH (f:Filing)-[:REPORTS_METRIC]->(m:FinancialMetric) "
+            "WHERE coalesce(m.fact_origin, '') <> 'xbrl' "
             "RETURN f.accession_number, m.metric_id"
         ):
             metric_filers.setdefault(mid, set()).add(acc)
@@ -806,6 +813,11 @@ def _retrieve(
         for acc, cid, ctext, csection, form, text_low in rows:
             q_score = sum(w for st, w in idf.items() if stem_res[st].search(text_low))
             biz_score = sum(1 for term in _BIZ_TERMS if term in text_low) if overview else 0
+            if overview and _BUSINESS_ITEM_RE.match(str(csection or "")):
+                # The business description is Item 1 by definition. Word counts
+                # alone cannot tell it from a risk factor or a rebate programme
+                # that mentions as many products and markets.
+                biz_score += _BUSINESS_ITEM_BONUS
             if not overview and q_score <= 0:
                 continue
             chunk_hits.append(
@@ -998,6 +1010,7 @@ def _retrieve(
     # segment edge's ``period``; reading it here is what it was named for.
     for r in kg.execute(
         "MATCH (f:Filing)-[x:REPORTS_METRIC]->(m:FinancialMetric) "
+        "WHERE coalesce(m.fact_origin, '') <> 'xbrl' "
         "RETURN f.accession_number, m.metric_id, x.value, x.currency, "
         "m.reported_label, m.period_code, m.period_end"
     ):

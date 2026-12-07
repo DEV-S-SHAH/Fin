@@ -21,16 +21,11 @@ reachable from it, so a query scoped to one tenant is a query anchored on
 ``(c:Company {ticker: ...})``.
 
 ``REPORTS_METRIC`` carries one ``value``, so a 10-K showing three years of Net
-Sales needs three distinct ``Metric`` nodes. The reporting period is therefore
-part of the metric identity and is written into ``canonical_name``, keyed on the
-period's own end date::
-
-    "Net Sales" (FY-2025-09-27)  "Net Sales" (FY-2024-09-28)
-    "Net Sales" (3M-2025-12-27)  "Net Sales" (3M-2026-03-28)
-
-A prefix match still groups the taxonomy and no content hash is exposed to
-query authors. See :data:`~sandbox_engine.config.PERIOD_SCOPED_METRICS` to trade
-this back for a pure one-node-per-concept taxonomy.
+Sales needs three distinct ``MetricFact`` nodes. The reporting period is part of
+the node's identity but **not** of its name: ``canonical_name`` is the line item
+("Net Sales") and the period is in ``period_code`` (``3M`` ``6M`` ``9M`` ``FY``
+``instant`` ``other``), ``period_end`` and ``fiscal_year``. See
+:data:`~sandbox_engine.config.PERIOD_SCOPED_METRICS`.
 
 LadybugDB 0.20.4 syntax notes
 -----------------------------

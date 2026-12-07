@@ -161,9 +161,20 @@ def _norm_name(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+#: A parenthetical that is a period key: ``FY-2025-09-27``, ``3M-2025-12-27``,
+#: ``2025-09-27``, ``FY2025``, ``3M-FY2026``. Graphs built before the period moved
+#: out of ``canonical_name`` carry one on every table fact.
+_PERIOD_KEY_PAREN = re.compile(r"\s*\((?:(?:3M|6M|9M|FY)-)?(?:FY\d{4}|\d{4}-\d{2}-\d{2}|\d{4})\)\s*$")
+
+
 def _base_name(canonical: str) -> str:
-    """``Net Sales (FY-2025-09-27)`` -> ``Net Sales``; keeps ``(%)``."""
-    return re.sub(r"\s*\((?!%\))[^()]*\)\s*$", "", canonical or "").strip()
+    """The line item without a legacy period suffix: ``Net Sales (FY-2025-09-27)`` -> ``Net Sales``.
+
+    Names written since the period moved into ``period_code``/``period_end``/
+    ``fiscal_year`` have no suffix and come back unchanged -- including a real
+    trailing parenthetical like ``Gross Margin (%)``.
+    """
+    return _PERIOD_KEY_PAREN.sub("", canonical or "").strip()
 
 
 # ---------------------------------------------------------------------------
@@ -359,26 +370,36 @@ class FactStore:
         out: list[Fact] = []
         rows = self.kg.execute(
             "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:MetricFact) "
-            "WHERE f.form_type IN ['10-K', '10-Q'] "
+            "WHERE f.form_type IN ['10-K', '10-Q'] AND coalesce(m.fact_origin, '') <> 'xbrl' "
             "RETURN m.id, m.canonical_name, m.statement_category, m.period_code, "
             "m.period_end, m.period_days, r.value, r.currency, f.id, f.form_type, "
-            "f.period_end_date",
+            "f.period_end_date, m.fiscal_year",
             {"t": ticker},
         )
         by_metric: dict[str, Fact] = {}
-        for (mid, cname, stmt, pcode, pend, pdays, value, cur, fid, form, fped) in rows:
+        for (mid, cname, stmt, pcode, pend, pdays, value, cur, fid, form, fped, fyear) in rows:
             if value is None or not cname:
                 continue
             end = _as_date(pend)
-            dur = (pcode or "").upper() or None
-            if dur not in (None, "3M", "6M", "9M", "FY"):
-                dur = None
-            n_end, n_dur = _period_from_name(cname, stmt or "", form or "", year_end)
-            suffix = _SUFFIX_RE.search(cname)
-            inferred = (dur is None and not pdays and n_dur == "FY" and bool(suffix)
-                        and _as_date(suffix.group(1).strip()) is not None)
+            code = (pcode or "").upper()
+            # An instant is "I" on a balance sheet and *unknown* elsewhere: that is
+            # how the resolver has always matched a bare-date column on another
+            # statement (a debt-maturity row), and widening what those facts match
+            # is a retrieval change, not part of recording the period precisely.
+            dur = (code if code in ("3M", "6M", "9M", "FY")
+                   else "I" if code == "INSTANT" and "balance" in (stmt or "").lower() else None)
+            # A 10-K flow-statement column with no duration banner is coded FY by
+            # convention but spans no days: its duration is inferred, not read.
+            inferred = (dur == "FY" and not pdays and end is not None)
+            # A header that printed only a year: the fiscal year is the period,
+            # its end date is the filer's year end for that year.
+            year_only = (end is None and dur == "FY" and isinstance(fyear, int) and fyear > 0)
+            n_end: Optional[date] = year_end(fyear) if (year_only and year_end) else None
+            if dur is None and _PERIOD_KEY_PAREN.search(cname):
+                # A graph built before the period moved out of canonical_name.
+                n_end, n_dur = _period_from_name(cname, stmt or "", form or "", year_end)
+                dur = n_dur
             end = end or n_end
-            dur = dur or n_dur
             # A filing reports its own period and earlier ones, never a later
             # one. A period ending after the filing's is a parse error (Tesla's
             # FY2020 10-K yielded "Gross Margin (FY2066)" = 2,066), not a fact.
@@ -389,13 +410,13 @@ class FactStore:
                 dur = {91: "3M", 182: "6M", 273: "9M"}.get(int(pdays)) or (
                     "FY" if 350 <= int(pdays) <= 371 else None)
             fy_m = re.search(r"\(FY-?(\d{4})\)\s*$", cname)
+            fy_year = str(fyear) if year_only else (fy_m.group(1) if fy_m and _as_date(pend) is None else "")
             fact = Fact(
                 metric_id=mid, canonical=cname, base=_base_name(cname),
                 value=float(value), currency=cur or "", statement=stmt or "",
                 end=end, duration=dur, form_type=form or "", filing_id=fid,
                 filing_period_end=_as_date(fped),
-                fy_label=(f"fiscal year {fy_m.group(1)}"
-                          if fy_m and _as_date(pend) is None else ""),
+                fy_label=(f"fiscal year {fy_year}" if fy_year else ""),
                 duration_inferred=inferred,
             )
             out.append(fact)
@@ -404,7 +425,7 @@ class FactStore:
             seg_rows = self.kg.execute(
                 "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing)-[:REPORTS_METRIC]->"
                 "(m:MetricFact)-[h:HAS_SEGMENT]->(s:Segment) "
-                "WHERE f.form_type IN ['10-K', '10-Q'] "
+                "WHERE f.form_type IN ['10-K', '10-Q'] AND coalesce(m.fact_origin, '') <> 'xbrl' "
                 "RETURN DISTINCT m.id, s.name, s.segment_type, h.value, h.period",
                 {"t": ticker},
             )

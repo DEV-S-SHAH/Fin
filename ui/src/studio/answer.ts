@@ -34,6 +34,14 @@ function sourceLogo(card) {
   return img;
 }
 
+/* An evidence line as the server serialises it: "[E3] STATED · text  ⟵ AAPL · 10-K ...".
+ * Display only: the tag and provenance were assigned by retrieval, and this
+ * reads them back; it never decides one. */
+function parseEvidenceLine(line) {
+  const m = /^\[(E\d+)\]\s+(STATED|DERIVED|INFERRED|EXTERNAL|GAP)\s+·\s+([\s\S]*?)(?:\s+⟵\s+([\s\S]*))?$/.exec(String(line || ""));
+  return m ? { tag: m[1], provenance: m[2], text: m[3].trim(), cite: (m[4] || "").trim() } : null;
+}
+
 const VERDICTS = {
   SUPPORTED: {
     label: "Supported",
@@ -45,7 +53,7 @@ const VERDICTS = {
   },
   PARTIAL: {
     label: "Partial",
-    desc: "Everything stated is backed by cited filings. A metric or period the filings do not report is flagged inline as a gap.",
+    desc: "Everything stated is backed by cited filings, but the answer is incomplete: something the question asked for is flagged as a gap, or was left out and is listed below.",
   },
   REFUSED: {
     label: "Refused",
@@ -435,6 +443,7 @@ export class AnswerView {
       : null;
     const mix = res.provenance_mix || {};
     const mixKeys = Object.keys(mix).sort();
+    const omissions = Array.isArray(res.omissions) ? res.omissions : [];
     /* Colour is for what needs a second look: an answer the filings do not back,
      * or one a grader rejected. A plain filing answer stays neutral. */
     const tone = verdict === "REFUSED" ? "bad"
@@ -449,6 +458,10 @@ export class AnswerView {
       sum.kind === "multi" || sum.kind === "calculated" || !spec || verdict === "SUPPORTED" || spec.label === sum.label ? null
         : el("span", { class: "provline__chip provline__chip--status", text: spec.label, title: spec.desc }),
       sum.kind === "calculated" ? el("span", { class: "provline__chip", text: "includes calculations" }) : null,
+      omissions.length ? el("span", {
+        class: "provline__chip provline__chip--bad", text: `${omissions.length} not answered`,
+        title: `The question asked for these and the answer neither gave them nor disclosed a gap: ${omissions.join(", ")}`,
+      }) : null,
       ...["invented_tags", "ungrounded_figures", "misattributed"].map((key) => {
         const values = res[key] || [];
         if (!values.length) return null;
@@ -471,6 +484,12 @@ export class AnswerView {
     if (spec && verdict && !(sum.kind === "general" && res.route === "GENERAL" && verdict === "QUALIFIED")) {
       body.append(el("p", { class: "provline__verdict" }, [
         el("strong", { text: `${spec.label}. ` }), el("span", { text: spec.desc }),
+      ]));
+    }
+    if (omissions.length) {
+      body.append(el("p", { class: "provline__omitted" }, [
+        el("strong", { text: "Not answered: " }),
+        el("span", { text: `${omissions.join("; ")}. The question asked for ${omissions.length === 1 ? "this" : "these"}; the answer neither gave ${omissions.length === 1 ? "it" : "them"} nor disclosed a gap.` }),
       ]));
     }
     if (mixKeys.length) {
@@ -524,6 +543,9 @@ export class AnswerView {
         onclick: () => { if (id) this.handlers.onCite?.(id); },
       }, [
         el("span", { class: "source__tag", text: tag }),
+        filed.get(tag)?.provenance
+          ? el("span", { class: `source__prov source__prov--${String(filed.get(tag).provenance).toLowerCase()}`, text: filed.get(tag).provenance, title: TAG_MEANING[filed.get(tag).provenance] || "" })
+          : null,
         el("span", { class: "source__name", text: node?.name || "(not in this view)" }),
         value ? el("span", { class: "source__val", text: value }) : null,
         el("span", { class: "source__type", text: where || (node ? prettyType(typeOf(node)) : "") }),
@@ -531,6 +553,22 @@ export class AnswerView {
       list.append(row);
     }
     host.append(list);
+
+    /* Everything retrieval put in front of the model and the answer did not cite:
+     * the fact lines and narrative excerpts a reader needs to judge what was left out. */
+    const cited = new Set(tags);
+    const rest = (res.evidence_refs || []).map(parseEvidenceLine).filter((e) => e && !cited.has(e.tag));
+    if (rest.length) {
+      host.append(el("details", { class: "retrieved" }, [
+        el("summary", { text: `Retrieved but not cited (${rest.length})` }),
+        el("div", { class: "stack" }, rest.slice(0, 40).map((e) => el("div", { class: "source source--retrieved", title: e.text }, [
+          el("span", { class: "source__tag", text: e.tag }),
+          el("span", { class: `source__prov source__prov--${e.provenance.toLowerCase()}`, text: e.provenance, title: TAG_MEANING[e.provenance] || "" }),
+          el("span", { class: "source__name", text: e.text.length > 160 ? `${e.text.slice(0, 157)}...` : e.text }),
+          e.cite ? el("span", { class: "source__type", text: e.cite }) : null,
+        ]))),
+      ]));
+    }
   }
 
   #renderTrace(res) {
@@ -558,9 +596,9 @@ export class AnswerView {
 
   #renderProvenance(res) {
     const host = clear(this.panels.provenance);
-    /* Two shapes again. A graded answer carries a list of per-claim verdicts; the
-     * live-fetch path returns one pre-rendered ledger as a string. Iterating a
-     * string here would produce a card per character. */
+    /* The server sends a list of per-sentence verdicts. A live-fetch answer saved
+     * in this browser's history before it did still holds one pre-rendered
+     * ledger string; iterating that would produce a card per character. */
     const raw = res.provenance;
     if (typeof raw === "string" && raw.trim()) {
       this.counts.provenance.textContent = "";
@@ -596,7 +634,7 @@ export class AnswerView {
      * rendered gap. These verdicts still describe what the model wrote, so
      * without this the tab shows sentences the answer above does not contain and
      * a reader concludes nothing was checked. */
-    if (res.gap) {
+    if (res.gap && res.rag_model && res.rag_model !== "deterministic") {
       host.append(el("p", { class: "notice" }, [
         el("span", { html: ICON_INFO }),
         el("span", { text: "The answer above was replaced because every sentence failed. These are the rules applied to what the model wrote before the replacement." }),

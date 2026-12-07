@@ -3,9 +3,15 @@ recent accessions) and Company Facts (figures), fetched in parallel inside the T
 
 from __future__ import annotations
 
-import datetime as dt
+import json
+import threading
+import time
 import unittest
+from unittest.mock import MagicMock, patch
 
+from sandbox_engine.coldstart_overlay import ColdFactsLoader, FactsOverlay
+from sandbox_engine.query_plan import Issuer
+from sandbox_engine.tier1_fetch import FetchTimeoutError, FilingNotFoundError, SECRuntimeFetcher
 from sandbox_engine.xbrl_companyfacts import normalize_company_facts
 from tests.support.xbrl_fixture import REV, entry, payload
 
@@ -42,6 +48,14 @@ class FiscalYearEndFromSubmissions(unittest.TestCase):
 
     def test_a_52_53_week_year_ending_days_into_january_belongs_to_the_prior_year(self) -> None:
         self.assertEqual(self._fy("0103", "2023-01-03", "2022-01-02")[0], 2022)
+
+    def test_a_retail_year_closing_days_into_the_next_month_is_named_for_the_month_it_belongs_to(self) -> None:
+        # Listed "0131"; the 53-week year closed Saturday Feb 3 2018. Fiscal years are named by the
+        # calendar year they end in, and this one belongs to January 2018: FY2018, not FY2019.
+        self.assertEqual(self._fy("0131", "2018-02-03", "2017-01-29")[0], 2018)
+        self.assertEqual(self._fy("0131", "2019-02-02", "2018-02-04")[0], 2019)
+        # Listed "1031"; the year closed Saturday Nov 3 2018: FY2018.
+        self.assertEqual(self._fy("1031", "2018-11-03", "2017-10-29")[0], 2018)
 
     def test_a_filer_with_no_annual_facts_still_gets_its_calendar(self) -> None:
         only_q = payload(1234567, {REV: {"USD": [entry(5, "2024-09-30", start="2024-07-01", form="10-Q", fp="Q1")]}})
@@ -171,14 +185,6 @@ class OverlayLRU(unittest.TestCase):
 # ColdFactsLoader: the two documents in parallel, inside the Tier-1 budget
 # ---------------------------------------------------------------------------
 
-import json
-import threading
-import time
-from unittest.mock import MagicMock, patch
-
-from sandbox_engine.coldstart_overlay import ColdFactsLoader, FactsOverlay
-from sandbox_engine.query_plan import Issuer
-from sandbox_engine.tier1_fetch import FetchTimeoutError, FilingNotFoundError, SECRuntimeFetcher
 
 #: conftest turns this off for every test; the live-guard test below puts the real one back and
 #: patches only ``safe_urlopen``, so the SSRF check, headers and timeouts run for real.
@@ -211,7 +217,7 @@ class ParallelColdFetch(unittest.TestCase):
         def slow(name, doc):
             def fetch(cik):
                 starts.append((name, time.monotonic()))
-                time.sleep(0.9)
+                time.sleep(0.5)
                 return doc
             return fetch
 
@@ -220,10 +226,10 @@ class ParallelColdFetch(unittest.TestCase):
         rows = loader.facts_for(_ISSUER)
         elapsed = time.monotonic() - t0
         self.assertTrue(rows)
-        self.assertLess(elapsed, 1.6)                          # 0.9 + 0.9 in series would be 1.8
+        self.assertLess(elapsed, 0.9)                          # 0.5 + 0.5 in series would be 1.0
         self.assertLess(elapsed, 2.5)
         self.assertEqual(len(starts), 2)
-        self.assertLess(abs(starts[0][1] - starts[1][1]), 0.3)  # both requests left together
+        self.assertLess(abs(starts[0][1] - starts[1][1]), 0.25)  # both requests left together
 
     def test_the_fiscal_year_end_in_the_submissions_sets_the_fiscal_year_of_every_fact(self) -> None:
         loader = self.loader(lambda c: _quarterly_only(), lambda c: _submissions(fye="0630"))

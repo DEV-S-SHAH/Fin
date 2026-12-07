@@ -74,6 +74,7 @@ __all__ = [
     "PERIOD_SUFFIX_RE",
     "duration_of",
     "period_end_of",
+    "period_key_of",
     "period_of",
     "run_all",
 ]
@@ -87,6 +88,26 @@ PERIOD_SUFFIX_RE = re.compile(r"\(([^()]*)\)\s*$")
 #: Prefixes for the concepts benchmark 2 looks up. Registry vocabulary, not
 #: company vocabulary.
 CONCEPT_RE = re.compile(r"^(Total\s+)?(Net\s+Sales|Operating\s+Income|Net\s+Income)", re.I)
+
+
+def period_key_of(period_code: Any, period_end: Any, fiscal_year: Any = None) -> str:
+    """``"3M-2026-03-28"``-style key of a fact, from its structured period columns.
+
+    The period is no longer written into ``canonical_name``; it lives in
+    ``period_code``, ``period_end`` and ``fiscal_year``. This rebuilds the key the
+    benchmarks compare on: ``<duration>-<end date>`` for a dated span, the bare
+    date for a point in time, ``FY<year>`` when the header printed only a year,
+    ``""`` when nothing is known.
+    """
+    code = str(period_code or "")
+    stamp = period_end.isoformat() if hasattr(period_end, "isoformat") else str(period_end or "")
+    stamp = "" if stamp.startswith("0001-01-01") else stamp[:10]
+    if stamp:
+        return f"{code}-{stamp}" if code in ("3M", "6M", "9M", "FY") else stamp
+    year = int(fiscal_year) if isinstance(fiscal_year, (int, float)) and fiscal_year > 0 else 0
+    if year:
+        return f"FY{year}" if code in ("FY", "") else f"{code}-FY{year}"
+    return ""
 
 
 def period_of(canonical_name: str) -> str:
@@ -198,7 +219,7 @@ RETURN count(e)
 
 B1_METRIC_WITHOUT_FILING = """
 MATCH (m:MetricFact)
-WHERE m.fact_origin = 'table' AND NOT EXISTS { MATCH (:Filing)-[:REPORTS_METRIC]->(m) }
+WHERE NOT EXISTS { MATCH (:Filing)-[:REPORTS_METRIC]->(m) }
 RETURN m.id
 """
 
@@ -273,7 +294,7 @@ def benchmark_shape(runner: _Runner, distinct: dict[str, int]) -> BenchmarkResul
     orphan_metrics = runner.rows(B1_METRIC_WITHOUT_FILING)
     if orphan_metrics:
         failures.append(
-            f"{len(orphan_metrics)} statement-table MetricFact node(s) are unreachable from any Filing"
+            f"{len(orphan_metrics)} MetricFact node(s) are unreachable from any Filing"
         )
 
     metric_arcs = int(runner.scalar(B1_ORPHAN_METRIC) or 0)
@@ -311,8 +332,9 @@ MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[e:REPORTS_METRIC]->(m:MetricFact)
 WHERE f.form_type = $form
   AND f.fiscal_year = $year
   AND m.canonical_name CONTAINS $concept
-RETURN m.canonical_name, m.statement_category, e.value, e.currency
-ORDER BY m.canonical_name
+RETURN m.canonical_name, m.statement_category, e.value, e.currency,
+       m.period_code, m.period_end, m.fiscal_year
+ORDER BY m.canonical_name, m.period_end
 """
 
 
@@ -332,7 +354,7 @@ def benchmark_lookup(
         {
             "metric": row[0],
             "concept": concept_of(row[0]),
-            "period": period_of(row[0]),
+            "period": period_key_of(row[4], row[5], row[6]),
             "category": row[1],
             "value": None if row[2] is None else float(row[2]),
             "currency": row[3],
@@ -394,8 +416,8 @@ MATCH (f:Filing)-[e:REPORTS_METRIC]->(m:MetricFact)
 WHERE f.form_type = $form
   AND f.fiscal_year = $year
   AND m.canonical_name CONTAINS $concept
-RETURN m.canonical_name, e.value
-ORDER BY m.canonical_name
+RETURN m.canonical_name, e.value, m.period_code, m.period_end, m.fiscal_year
+ORDER BY m.canonical_name, m.period_end
 """
 
 
@@ -413,8 +435,8 @@ def benchmark_period_separation(
         B3_CYPHER, {"form": form_type, "year": fiscal_year, "concept": concept}
     )
     by_period: dict[str, list[float | None]] = {}
-    for name, value in rows:
-        by_period.setdefault(period_of(name), []).append(
+    for _name, value, code, end_date, year in rows:
+        by_period.setdefault(period_key_of(code, end_date, year), []).append(
             None if value is None else float(value)
         )
 
@@ -634,10 +656,10 @@ def run_all(
             "MATCH (f:Filing)-[e:REPORTS_METRIC]->(m:MetricFact) "
             "WHERE f.form_type = $form AND f.fiscal_year = $year "
             "AND m.canonical_name CONTAINS $concept "
-            "RETURN DISTINCT m.canonical_name",
+            "RETURN DISTINCT m.period_code, m.period_end, m.fiscal_year",
             {"form": form_type, "year": fiscal_year, "concept": concept},
         )
-        keys = [period_of(row[0]) for row in discovered]
+        keys = [period_key_of(*row) for row in discovered]
         # Only date-keyed periods can be ordered by recency. A key still on the
         # bare-year fallback ("3M-FY2026") sorts above every date and would
         # become the target while naming no date at all.

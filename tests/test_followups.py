@@ -17,7 +17,6 @@ from unittest.mock import patch
 
 from sandbox_engine import query_ui
 from sandbox_engine.followups import FOLLOWUP_SYSTEM, GENERAL_FOLLOWUP_SYSTEM, suggest_followups
-from sandbox_engine.router import EntityRoute, RoutingResult
 
 
 def _llm(reply):
@@ -235,17 +234,13 @@ class TransportFollowupTests(unittest.TestCase):
         self.assertTrue(all("Apple" in q for q in body["followups"]))
 
     def test_streamed_known_answer_carries_the_same(self):
-        with self._model(), patch.object(query_ui, "ask_rag", lambda kg, q, **kw: dict(_KNOWN)), \
-                patch.object(query_ui, "route_intent",
-                             lambda q, kg: (None, RoutingResult(EntityRoute.KNOWN, "AAPL", "Apple Inc.", "stub"))):
+        with self._model(), patch.object(query_ui, "ask_rag", lambda kg, q, **kw: dict(_KNOWN)):
             events = self._post("What were Apple's net sales?", stream=True)
         self.assertEqual(_streamed_followups(events)[0], "What are Apple's main risk factors?")
 
     def test_the_answer_is_never_held_for_suggestions(self):
         """``done`` -- verdict, sources, graph -- goes out before the suggestion call."""
-        with self._model(), patch.object(query_ui, "ask_rag", lambda kg, q, **kw: dict(_KNOWN)), \
-                patch.object(query_ui, "route_intent",
-                             lambda q, kg: (None, RoutingResult(EntityRoute.KNOWN, "AAPL", "Apple Inc.", "stub"))):
+        with self._model(), patch.object(query_ui, "ask_rag", lambda kg, q, **kw: dict(_KNOWN)):
             names = [e for e, _ in self._post("What were Apple's net sales?", stream=True)]
         self.assertLess(names.index("done"), names.index("followups"))
 

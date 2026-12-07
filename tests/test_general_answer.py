@@ -23,7 +23,7 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 from sandbox_engine import general_answer as ga
-from sandbox_engine import provenance, query_ui
+from sandbox_engine import answer_outcome, provenance, query_ui
 from sandbox_engine.company_resolver import CompanyRecord, InMemoryResolver
 from sandbox_engine.router import EntityRoute, RoutingResult
 
@@ -253,7 +253,7 @@ class AskRagRoutingTests(unittest.TestCase):
 
 class SourcesTests(unittest.TestCase):
     def test_edgar_link_uses_the_accession_when_it_is_real(self):
-        url = query_ui._edgar_url("0000320193", "10-K", "0000320193-25-000079")
+        url = answer_outcome.edgar_url("0000320193", "10-K", "0000320193-25-000079")
         self.assertEqual(
             url,
             "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/"
@@ -261,9 +261,9 @@ class SourcesTests(unittest.TestCase):
         )
 
     def test_edgar_link_falls_back_to_the_issuers_filing_list(self):
-        url = query_ui._edgar_url("0000320193", "10-K", "2d2a1b1a73f1240f")
+        url = answer_outcome.edgar_url("0000320193", "10-K", "2d2a1b1a73f1240f")
         self.assertIn("browse-edgar?action=getcompany&CIK=0000320193&type=10-K", url)
-        self.assertEqual(query_ui._edgar_url("", "10-K", ""), "")
+        self.assertEqual(answer_outcome.edgar_url("", "10-K", ""), "")
 
     def test_sources_are_json_safe_when_the_graph_returns_dates(self):
         """The graph returns ``date`` objects; the SSE ``done`` event is JSON."""
@@ -273,7 +273,7 @@ class SourcesTests(unittest.TestCase):
                                 filing_date=date(2025, 10, 31), period_end=date(2025, 9, 27),
                                 fiscal_year=2025, ticker="AAPL", cik="0000320193")
         ref = provenance.EvidenceRef.from_evidence(provenance.Evidence("E1", "Net Sales: 416,161", src))
-        out = query_ui._sources_for([ref], ["E1"])
+        out = answer_outcome.sources_for([ref], ["E1"])
         json.dumps(out)
         self.assertEqual(out[0]["filing_date"], "2025-10-31")
         self.assertEqual(out[0]["fiscal_year"], "2025")
@@ -286,7 +286,7 @@ class SourcesTests(unittest.TestCase):
             provenance.EvidenceRef.from_evidence(provenance.Evidence("E1", "Net Sales: 416,161", src)),
             provenance.EvidenceRef.from_evidence(provenance.Evidence("E2", "Other: 1", src)),
         ]
-        out = query_ui._sources_for(refs, ["E1", "E9"])
+        out = answer_outcome.sources_for(refs, ["E1", "E9"])
         self.assertEqual([s["tag"] for s in out], ["E1"])
         self.assertEqual(out[0]["quote"], "Net Sales: 416,161")
         self.assertIn("AAPL", out[0]["cite"])

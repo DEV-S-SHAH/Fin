@@ -51,7 +51,8 @@ class GraphStatusTest(unittest.TestCase):
         self.assertEqual(status["nodes"]["MetricFact"], 4)
         self.assertEqual(status["nodes"]["NarrativeChunk"], 4)
         self.assertEqual(status["edges"]["SUBMITTED"], 2)
-        self.assertEqual(status["edges"]["EXPLAINED_BY"], 1)
+        # one statement-line label link plus an XBRL topic link per issuer
+        self.assertEqual(status["edges"]["EXPLAINED_BY"], 3)
         self.assertEqual(status["totals"], {"nodes": sum(status["nodes"].values()),
                                             "edges": sum(status["edges"].values())})
 

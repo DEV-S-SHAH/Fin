@@ -35,7 +35,8 @@ class TestRouteIntent(unittest.TestCase):
     def test_a_profile_question_about_a_company_not_in_the_graph(self):
         for q in ("tell me about snowflake", "What is Snowflake?", "is snowflake listed?"):
             with self.subTest(q=q):
-                intent, routing = query_ui.route_intent(q, _kg(False))
+                decision = query_ui.route_scope(q, _kg(False))
+                intent, routing = decision.intent, decision.routing
                 self.assertEqual(intent.kind, "profile")
                 self.assertEqual(intent.ticker, "SNOW")
                 self.assertEqual(routing.route, EntityRoute.COLD_START)
@@ -43,24 +44,28 @@ class TestRouteIntent(unittest.TestCase):
     def test_figure_questions_still_go_to_the_graph(self):
         for q in ("What was Snowflake's total revenue in fiscal 2025?", "snowflake's net income"):
             with self.subTest(q=q):
-                intent, routing = query_ui.route_intent(q, _kg(False))
+                decision = query_ui.route_scope(q, _kg(False))
+                intent, routing = decision.intent, decision.routing
                 self.assertIsNone(intent)
                 self.assertEqual(routing.route, EntityRoute.COLD_START)
 
     def test_what_does_it_do_stays_with_the_filing_overview(self):
-        intent, routing = query_ui.route_intent("what does snowflake do", _kg(False))
+        decision = query_ui.route_scope("what does snowflake do", _kg(False))
+        intent, routing = decision.intent, decision.routing
         self.assertIsNone(intent)
         self.assertEqual(routing.route, EntityRoute.COLD_START)
 
     def test_a_company_already_in_the_graph_is_answered_from_the_graph(self):
-        intent, routing = query_ui.route_intent("tell me about snowflake", _kg(True))
+        decision = query_ui.route_scope("tell me about snowflake", _kg(True))
+        intent, routing = decision.intent, decision.routing
         self.assertIsNone(intent)
         self.assertEqual(routing.route, EntityRoute.KNOWN)
 
 
 class TestProfileResponse(unittest.TestCase):
     def test_direct_response_is_the_profile_payload(self):
-        intent, _ = query_ui.route_intent("What is Snowflake?", _kg(False))
+        decision = query_ui.route_scope("What is Snowflake?", _kg(False))
+        intent = decision.intent
         timer = MagicMock(elapsed_ms=12.0)
         with patch("sandbox_engine.company_profile.fetch_sec_submissions", return_value=_SEC), \
                 patch("sandbox_engine.company_profile.fetch_web_summary", return_value=None):

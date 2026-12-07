@@ -28,6 +28,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sandbox_engine import query_ui
+from sandbox_engine.answer_outcome import answer_outcome
+from sandbox_engine.provenance import grade_answer
 
 #: The fields the grader produces. Every one of them must reach a screen, or the
 #: grader is decoration. A field absent from this set is not protected, so
@@ -44,65 +46,32 @@ GRADER_KEYS = frozenset({
 })
 
 
-def _ask_rag_payloads() -> tuple[set[str], set[str]]:
-    """The key sets of the two dicts ``ask_rag`` returns.
-
-    Parsed with ``ast`` rather than found by regex: the invariant is about the
-    payload, and a regex that quietly stops matching after an unrelated edit
-    would turn this file into a comment. The success payload is the last
-    ``return``; the error stub is the first.
-    """
-    source = (Path(query_ui.__file__)).read_text(encoding="utf-8")
-    tree = ast.parse(source)
+def _ask_rag_dict_returns() -> int:
+    """How many responses ``ask_rag`` writes out by hand instead of building."""
+    tree = ast.parse(Path(query_ui.__file__).read_text(encoding="utf-8"))
     fn = next(
         node for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef) and node.name == "ask_rag"
     )
-    dicts = [
-        {key.value for key in node.value.keys if isinstance(key, ast.Constant)}
-        for node in ast.walk(fn)
+    return sum(
+        1 for node in ast.walk(fn)
         if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict)
-    ]
-    if len(dicts) < 2:
-        raise AssertionError(
-            f"ask_rag returns {len(dicts)} dict literal(s); expected a success "
-            "payload and an error stub"
-        )
-    return dicts[0], dicts[1]
-
-
-
-
+    )
 
 
 class GraderOutputIsRenderedTests(unittest.TestCase):
     def test_the_response_carries_every_grader_field(self):
-        success, stub = _ask_rag_payloads()
-        missing = GRADER_KEYS - success
-        self.assertEqual(missing, set(), f"not in the success payload: {sorted(missing)}")
-        missing = GRADER_KEYS - stub
-        self.assertEqual(
-            missing, set(),
-            f"not in the error stub, so an errored request renders undefined: {sorted(missing)}",
-        )
+        graded = grade_answer("Revenue grew.", [])
+        for name, outcome in (
+            ("graded", answer_outcome("q", "Revenue grew.", route="KNOWN", graded=graded)),
+            ("not graded", answer_outcome("q", "", route="KNOWN", status="error")),
+        ):
+            with self.subTest(outcome=name):
+                missing = (GRADER_KEYS | {"coverage", "omissions"}) - set(outcome)
+                self.assertEqual(missing, set(), f"renders undefined: {sorted(missing)}")
 
-
-
-    def test_the_stub_and_the_success_payload_differ_only_in_optional_detail(self):
-        """Every key the error stub carries must also be in the success payload.
-
-        Not literal equality: the stub has no ``elapsed_sec`` and the client
-        guards that. What must hold is one direction -- the stub may omit
-        optional detail, but must never carry a key the success path lacks,
-        because that key is read unconditionally somewhere.
-        """
-        success, stub = _ask_rag_payloads()
-        self.assertEqual(stub - success, set())
-
-
-
-
-
+    def test_ask_rag_builds_every_response_through_answer_outcome(self):
+        self.assertEqual(_ask_rag_dict_returns(), 0)
 
 
 if __name__ == "__main__":

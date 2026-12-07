@@ -1,9 +1,11 @@
 """``EXPLAINED_BY``: link each reported number to the prose that discusses it.
 
 Deterministic and model-free (AGENTS.md section 2). For one parsed filing, a
-statement line item is linked to the MD&A passages *of the same filing* whose
-text names the line item's label as whole words. Nothing here can cross
-issuers: both ends come from one :class:`~sandbox_engine.parser.ExtractionResult`.
+number is linked to the MD&A and notes passages *of the same filing* that discuss
+its topic: a statement line item by its label as whole words, an inline-XBRL
+fact by the canonical metric its tag maps to (``xbrl_metrics``), and only for the
+period the filing reports on. Nothing here can cross issuers: both ends come
+from one :class:`~sandbox_engine.parser.ExtractionResult`.
 
 The link says "this passage discusses this number", not "this passage proves
 it": ``score`` (the number of mentions) orders candidates and never changes a
@@ -20,6 +22,7 @@ from .xbrl_metrics import METRICS, WEAK_PHRASES
 __all__ = [
     "MAX_LINKS_PER_FACT",
     "explained_by_fact_rows",
+    "explained_by_filing_rows",
     "explained_by_rows",
     "link_facts_to_filings",
 ]
@@ -181,4 +184,97 @@ def explained_by_fact_rows(
                 scored.append((-hits, chunk["chunk_index"], chunk["id"], hits))
         for _, _, chunk_id, hits in sorted(scored)[:MAX_LINKS_PER_FACT]:
             rows.append({"from": fact["id"], "to": chunk_id, "method": "xbrl-label-match", "score": float(hits)})
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# One filing: every fact, table or inline XBRL, to the prose of the same filing
+# ---------------------------------------------------------------------------
+
+#: Method written on a link made by a statement line item's own label.
+LABEL_METHOD = "label-match"
+#: Method written on a link made by the canonical metric an XBRL tag maps to.
+TOPIC_METHOD = "topic-match"
+#: ``period_end`` stored when a column header printed only a year.
+_NO_DATE = "0001-01-01"
+
+
+def _is_current_period(fact: dict[str, Any], filing: dict[str, Any]) -> bool:
+    """Whether *fact* is for the period *filing* reports on.
+
+    A 10-K also prints the two prior years and a 10-Q the same quarter a year
+    earlier; those figures belong to another filing's MD&A, and linking them
+    here would explain FY2024 with prose about FY2025. An 8-K reports an event,
+    not a period, so all of its figures are its own. A filing whose own period
+    is unknown cannot exclude anything.
+    """
+    form = _base_form(filing.get("form_type"))
+    if form == "8-K":
+        return True
+    filing_end = str(filing.get("period_end_date") or "")[:10]
+    if not filing_end or filing_end == _NO_DATE:
+        return True
+    end = str(fact.get("period_end") or "")[:10]
+    if end and end != _NO_DATE:
+        return end == filing_end
+    # A header that printed only a year: the filing's own year, on a 10-K.
+    return (form == "10-K" and str(fact.get("period_code")) == "FY"
+            and fact.get("fiscal_year") not in (None, "", -1)
+            and fact.get("fiscal_year") == filing.get("fiscal_year"))
+
+
+def _topic_key(fact: dict[str, Any]) -> str:
+    """The canonical metric key an inline-XBRL fact stands for, else ``""``."""
+    name = str(fact.get("canonical_name") or "")
+    return name if fact.get("fact_origin") == "xbrl" and name in METRICS else ""
+
+
+def explained_by_filing_rows(
+    facts: Sequence[dict[str, Any]],
+    chunks: Sequence[dict[str, Any]],
+    filing: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """``EXPLAINED_BY`` rows from one filing's facts to that filing's own prose.
+
+    *facts* are ``MetricFact`` rows (``id``, ``canonical_name``, ``fact_origin``,
+    ``period_end``, ``period_code``, ``fiscal_year``), *chunks* the filing's
+    ``NarrativeChunk`` rows (``id``, ``item_code``, ``text``, ``chunk_index``),
+    *filing* its ``Filing`` row. Only MD&A and the notes are candidates
+    (``_NARRATIVE_ITEMS``; any item of an 8-K). A fact must be for the filing's
+    own period (:func:`_is_current_period`) and the passage must name its topic
+    as whole words: the metric's phrases for an XBRL fact that maps to one, the
+    line item's own label for a statement row. Up to ``MAX_LINKS_PER_FACT``
+    passages per fact, most mentions first, ties in document order, so the output
+    is identical on every run. ``score`` orders; it never decides a tag.
+    """
+    form = _base_form(filing.get("form_type"))
+    allowed = _NARRATIVE_ITEMS.get(form)
+    pool = [c for c in chunks if allowed is None or c["item_code"] in allowed]
+    lowered = [(c, str(c["text"]).lower()) for c in pool]
+    # One scan per distinct topic: a tag reported in 17 contexts is one topic.
+    scanned: dict[tuple[str, str], list[tuple[int, int, str, int]]] = {}
+    rows: list[dict[str, Any]] = []
+    for fact in facts:
+        if not _is_current_period(fact, filing):
+            continue
+        key = _topic_key(fact)
+        if key:
+            method, topic, pattern = TOPIC_METHOD, key, _pattern(key)
+        elif fact.get("fact_origin") == "xbrl":
+            continue  # an unmapped tag has no prose vocabulary
+        else:
+            label = _label(fact)
+            if len(label) < 5 or label in _GENERIC:
+                continue  # "tax", "other": says nothing about a passage
+            method, topic = LABEL_METHOD, label
+            pattern = re.compile(r"(?<![a-z0-9])" + re.escape(label) + r"(?![a-z0-9])")
+        if (method, topic) not in scanned:
+            hits = []
+            for chunk, text in lowered:
+                count = len(pattern.findall(text))
+                if count:
+                    hits.append((-count, chunk["chunk_index"], chunk["id"], count))
+            scanned[(method, topic)] = sorted(hits)[:MAX_LINKS_PER_FACT]
+        for _, _, chunk_id, count in scanned[(method, topic)]:
+            rows.append({"from": fact["id"], "to": chunk_id, "method": method, "score": float(count)})
     return rows

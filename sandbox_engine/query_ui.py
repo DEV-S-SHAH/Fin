@@ -47,10 +47,10 @@ from .buffer import NODE_TABLES, REL_TABLES
 from .config import FINGRAPH_DATA_DIR
 from .provenance import (
     REFUSED,
+    citation_tags,  # re-exported: the UI counts citations with the grader's grammar
     issuer_forms,
     build_evidence,
     build_evidence_refs,
-    citation_tags,
     grade_answer,
     verify_answer,
     render_gap,
@@ -92,6 +92,10 @@ from .general_answer import (
 from . import sec_facts
 from .company_profile import build_profile_payload, is_profile_question
 from .provenance import issuer_forms
+from .answer_outcome import (
+    PROSE_KINDS, answer_outcome, cited_tags, clip_words, figure_parts, graph_metrics,
+    passage,
+)
 from .answer_order import Step, answer_plan, run_plan
 from .question_terms import _terms, _topic_terms
 from .retrieval import (  # noqa: F401  (re-exported: callers and tests import these from here)
@@ -378,8 +382,9 @@ CANNED_REPORTS: list[dict] = [
         "description": "Highest reported Net Sales value per company across all filings in the graph.",
         "cypher": """
 MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:FinancialMetric)
-WHERE m.canonical_name CONTAINS 'Net Sales'
-   OR m.canonical_name CONTAINS 'Revenue'
+WHERE coalesce(m.fact_origin, '') <> 'xbrl'
+  AND (m.canonical_name CONTAINS 'Net Sales'
+    OR m.canonical_name CONTAINS 'Revenue')
 RETURN c.ticker        AS ticker,
        c.name          AS company,
        f.form_type     AS form,
@@ -400,7 +405,7 @@ ORDER BY c.ticker, r.value DESC
         "description": "Gross Profit, Operating Income, and Net Income for every filing in the graph.",
         "cypher": """
 MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:FinancialMetric)
-WHERE m.account_class IN ['profit']
+WHERE coalesce(m.fact_origin, '') <> 'xbrl' AND m.account_class IN ['profit']
 RETURN c.ticker        AS ticker,
        f.form_type     AS form,
        f.fiscal_year   AS fiscal_year,
@@ -439,7 +444,8 @@ ORDER BY d.fiscal_year DESC, d.value DESC
         "description": "Total Assets, Total Liabilities, and Stockholders Equity across all companies.",
         "cypher": """
 MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:FinancialMetric)
-WHERE m.account_class IN ['asset', 'liability', 'equity']
+WHERE coalesce(m.fact_origin, '') <> 'xbrl'
+  AND m.account_class IN ['asset', 'liability', 'equity']
   AND (m.canonical_name CONTAINS 'Total Assets'
     OR m.canonical_name CONTAINS 'Total Liabilities'
     OR m.canonical_name CONTAINS 'Stockholders')
@@ -461,7 +467,7 @@ ORDER BY c.ticker, f.fiscal_year DESC, m.canonical_name
         "description": "Operating Cash Flow, Capital Expenditures, and Free Cash Flow across all filings.",
         "cypher": """
 MATCH (c:Company)-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:FinancialMetric)
-WHERE m.statement_type = 'cash_flow'
+WHERE coalesce(m.fact_origin, '') <> 'xbrl' AND m.statement_type = 'cash_flow'
 RETURN c.ticker        AS ticker,
        f.fiscal_year   AS fiscal_year,
        f.fiscal_period AS period,
@@ -1354,7 +1360,7 @@ class KnowledgeGraph:
             # SUBMITTED: Company -> Filing
             ("MATCH (a:Company)-[r:SUBMITTED]->(b:Filing) RETURN a.ticker, b.accession_number, 'Submitted filing'", "SUBMITTED"),
             # REPORTS_METRIC: Filing -> Metric (period_code is on Metric node, not the edge)
-            ("MATCH (a:Filing)-[r:REPORTS_METRIC]->(b:FinancialMetric) RETURN a.accession_number, b.metric_id, r.value, r.currency, b.period_code", "REPORTS_METRIC"),
+            ("MATCH (a:Filing)-[r:REPORTS_METRIC]->(b:FinancialMetric) WHERE coalesce(b.fact_origin, '') <> 'xbrl' RETURN a.accession_number, b.metric_id, r.value, r.currency, b.period_code", "REPORTS_METRIC"),
             # DISAGGREGATED_BY: Metric -> Segment (period is on the edge in engine schema)
             ("MATCH (a:FinancialMetric)-[r:DISAGGREGATED_BY]->(b:Segment) RETURN a.metric_id, b.segment_id, r.value, r.period", "DISAGGREGATED_BY"),
             # DISCLOSES_EVENT: Filing -> DisclosureEvent
@@ -1631,23 +1637,26 @@ def _explain_api_error(exc: Exception, state: dict[str, Any]) -> str:
     return f"Error communicating with {NVIDIA_MODEL}: {exc}"
 
 
-def _unavailable_answer(state: dict[str, Any]) -> dict[str, Any]:
+def _unavailable_answer(state: dict[str, Any], question: str, ticker: "str | None",
+                        timer: Any) -> dict[str, Any]:
     """The payload for a question that has no model to phrase it.
 
     The reader can act on this, so it names the two ways out rather than
     reporting a missing setting: paste a key, or start the local server. The
     graph explorer keeps working either way, which the message says outright.
     """
-    return {
-        "error": state["reason"] + (
+    # No route: nothing answered, so no follow-ups are suggested for it.
+    return answer_outcome(
+        question, "", route=None, ticker=ticker, timer=timer,
+        error=state["reason"] + (
             " Paste an NVIDIA API key above to use the hosted model, or run "
             f"`ollama serve` and pull {OLLAMA_MODEL} for a local one. The graph "
             "explorer below does not need either."
         ),
-        "needs_input": True,
-        "rag": state,
-        "id": "n/a",
-    }
+        needs_input=True,
+        rag=state,
+        id="n/a",
+    )
 
 
 def _where_to_look(question: str) -> list[str]:
@@ -1690,7 +1699,7 @@ def _where_to_look(question: str) -> list[str]:
 
 def _ambiguous_response(
     question: str, candidates: "tuple[dict[str, Any], ...] | list[dict[str, Any]]" = (),
-    unmatched: "str | None" = None,
+    unmatched: "str | None" = None, timer: Any = None,
 ) -> dict[str, Any]:
     """Ask for an entity instead of guessing one.
 
@@ -1713,20 +1722,13 @@ def _ambiguous_response(
             # was understood and that nothing was guessed in its place.
             msg = (f"I could not match \u201c{unmatched}\u201d to a company in SEC's list of public "
                    f"companies, and SEC's registrant lookup did not settle it, so no figure is given. {msg}")
-    return {
-        "candidates": candidates,
-        "status": "ambiguous",
-        "message": msg,
-        "text": msg,
-        "prompt": msg,
-        "question": question,
-        "grounded": False,
-        "used_tags": [],
-        "tag_map": {},
-    }
+    return answer_outcome(
+        question, msg, route="AMBIGUOUS", timer=timer, status="ambiguous",
+        candidates=candidates, message=msg, prompt=msg,
+    )
 
 
-def _unregistered_response(question: str, res: Any) -> dict[str, Any]:
+def _unregistered_response(question: str, res: Any, timer: Any = None) -> dict[str, Any]:
     """A GAP for a company with no listed security: what is missing, and why.
 
     Terminal, like :func:`_ambiguous_response`: no database, no model. Company
@@ -1758,29 +1760,15 @@ def _unregistered_response(question: str, res: Any) -> dict[str, Any]:
         "registers securities with the SEC (an S-1 at IPO). Figures from news or "
         "investors are EXTERNAL and are not part of this corpus."
     )
-    return {
-        "status": "unregistered",
-        "entity_name": name,
-        "cik": record.cik,
-        "kind": record.kind,
-        "candidates": [],
-        "message": text,
-        "text": text,
-        "answer": text,
-        "prompt": text,
-        "question": question,
-        "grounded": False,
-        "gap": True,
-        "verdict": REFUSED,
-        "used_tags": [],
-        "tag_map": {},
-        "evidence_refs": [],
-        "route": "AMBIGUOUS",
-        "ticker": None,
-    }
+    return answer_outcome(
+        question, text, route="AMBIGUOUS", timer=timer, status="unregistered",
+        entity_name=name, cik=record.cik, kind=record.kind, candidates=[],
+        message=text, prompt=text, gap=True, verdict=REFUSED,
+    )
 
 
-def _unresolved_response(question: str, routing: Any, resolver: "Resolver | None" = None) -> dict[str, Any]:
+def _unresolved_response(question: str, routing: Any, resolver: "Resolver | None" = None,
+                         timer: Any = None) -> dict[str, Any]:
     """The terminal response for an AMBIGUOUS route, shared by both transports.
 
     A pick list when several companies fit; a GAP when the question names a
@@ -1793,78 +1781,14 @@ def _unresolved_response(question: str, routing: Any, resolver: "Resolver | None
             log.warning("unregistered-company lookup failed: %s", exc)
             unregistered = None
         if unregistered is not None:
-            return _unregistered_response(question, unregistered)
+            return _unregistered_response(question, unregistered, timer)
     unmatched = None
     if not routing.candidates:
         from .router import name_spans
 
         spans = name_spans(question)
         unmatched = spans[0] if spans else None
-    return _ambiguous_response(question, routing.candidates, unmatched)
-
-
-# ── Sources ───────────────────────────────────────────────────────────────────
-
-_SEC_ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
-
-
-def _edgar_url(cik: str, form: str, accession: str) -> str:
-    """A link a reader can follow to the filing on SEC EDGAR.
-
-    The filing's own index page when the graph holds a real SEC accession
-    number; otherwise the issuer's EDGAR filing list for that form, which is
-    exact about *who* and *what* even when the document id is not stored.
-    """
-    digits = re.sub(r"\D", "", cik or "")
-    if not digits:
-        return ""
-    cik_n = str(int(digits))
-    if accession and _SEC_ACCESSION.match(accession):
-        return (f"https://www.sec.gov/Archives/edgar/data/{cik_n}/"
-                f"{accession.replace('-', '')}/{accession}-index.htm")
-    params = f"action=getcompany&CIK={digits.zfill(10)}"
-    if form:
-        params += f"&type={form.replace(' ', '+')}"
-    return f"https://www.sec.gov/cgi-bin/browse-edgar?{params}&dateb=&owner=include&count=40"
-
-
-def _sources_for(evidence_refs: "Sequence[EvidenceRef]", used_tags: "Sequence[str]") -> list[dict[str, Any]]:
-    """The cited evidence, one record per tag, for the Sources list.
-
-    Built from the EvidenceRefs retrieval issued -- never from model text -- so
-    a source can only be something the grader checked the answer against. Each
-    record carries the evidence line itself as the quote, and where it is filed.
-    """
-    by_tag = {e.tag: e for e in evidence_refs}
-    out: list[dict[str, Any]] = []
-
-    def text(value: Any) -> str:
-        # The graph hands dates and integers back as such; the wire is JSON.
-        return "" if value is None else str(value)
-
-    for tag in used_tags:
-        ref = by_tag.get(tag)
-        if ref is None:
-            continue
-        out.append({
-            "tag": tag,
-            "kind": "filing",
-            # The same reading the answer shows; the full line stays in
-            # ``evidence_refs`` for the provenance view.
-            "quote": _clip_words(readable_evidence(ref), _SOURCE_QUOTE_CHARS),
-            "provenance": text(ref.provenance),
-            "ticker": text(ref.source_ticker),
-            "form": text(ref.source_form_type),
-            "fiscal_year": text(ref.source_fiscal_year),
-            "fiscal_period": text(ref.source_fiscal_period),
-            "filing_date": text(ref.source_filing_date),
-            "period_end": text(ref.source_period_end),
-            "section": text(ref.source_section),
-            "cite": ref.cite(),
-            "url": _edgar_url(text(ref.source_cik), text(ref.source_form_type),
-                              text(ref.source_accession)),
-        })
-    return out
+    return _ambiguous_response(question, routing.candidates, unmatched, timer)
 
 
 # ── Direct answers (no graph analysis) ────────────────────────────────────────
@@ -1985,8 +1909,14 @@ def followups_for(kg: Any, result: dict[str, Any]) -> list[str]:
     must not cost the reader the answer they already have.
     """
     try:
-        if result.get("status") in _NO_FOLLOWUPS or not result.get("route"):
+        # A fallback answer is not a prompt for more questions either.
+        if (result.get("degraded") or result.get("status") in _NO_FOLLOWUPS
+                or not result.get("route")):
             return []
+        if result.get("status") == "multi_company":
+            # One question per company named, each naming its own company: the
+            # reader's comparison, asked the one way this system can answer it.
+            return [q for q in (result.get("per_company_questions") or []) if isinstance(q, str)]
         question = str(result.get("question") or "")
         answer = str(result.get("answer") or result.get("text") or "")
         ticker = (result.get("ticker") or "").strip().upper() or None
@@ -2221,18 +2151,10 @@ def _edgar_retry_payload(question: str, ticker: str, exc: BaseException,
                          timer: Any, warming: bool) -> dict[str, Any]:
     """``status: retry``: the live fetch missed its budget; not a refusal."""
     text = _edgar_retry_message(ticker, warming)
-    return {
-        "question": question, "text": text, "answer": text, "reasoning": "",
-        "grounded": False, "used_tags": [], "tag_map": {}, "context_entities": 0,
-        "context_edges": 0, "flow": "", "graph": None, "route": "COLD_START",
-        "ticker": ticker, "status": "retry", "error": f"{type(exc).__name__}: {exc}",
-        "verdict": None, "gap": False, "provenance_mix": {}, "provenance": [],
-        "invented_tags": [], "ungrounded_figures": [], "misattributed": [],
-        "violations": [], "evidence_refs": [], "sources": [],
-        "stage_latencies_ms": timer.as_wire(),
-        "graph_metrics": _graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
-        "background_task_scheduled": warming,
-    }
+    return answer_outcome(
+        question, text, route="COLD_START", ticker=ticker, timer=timer, status="retry",
+        error=f"{type(exc).__name__}: {exc}", background_task_scheduled=warming,
+    )
 
 
 def _coldstart_evidence(
@@ -2630,17 +2552,25 @@ def route_scope(question: str, kg: Any, scope_ticker: "str | None" = None, *,
     return decision._replace(intent=intent)
 
 
-def route_intent(question: str, kg: Any, scope_ticker: "str | None" = None, *,
-                 resolver: "Resolver | None" = None) -> "tuple[Intent | None, Any]":
-    """``(intent, routing)`` for :func:`route_scope`; kept for the transports and the route probe.
+def _company_candidates(names: "Sequence[Any]") -> list[dict[str, Any]]:
+    return [{"ticker": r.ticker, "name": r.company.name if r.company else r.ticker} for r in names]
 
-    ``routing`` is ``None`` when the question was answered before the router (a
-    greeting, the catalogue, a glossary concept), or the router's AMBIGUOUS
-    result when it was answered after. Shared by both transports and the route
-    probe, so the three can never disagree about which path a question takes.
+
+def route_summary(decision: ScopeDecision) -> dict[str, Any]:
+    """What an ask will do with *decision*: the route, and the one company it is about.
+
+    Read by :func:`ask_rag`'s ``on_route`` and by ``GET /api/route``, so neither
+    can name a company for a question that will be refused or answered directly.
     """
-    decision = route_scope(question, kg, scope_ticker, resolver=resolver)
-    return decision.intent, decision.routing
+    if decision.intent is not None:
+        return {"route": GENERAL_ROUTE, "ticker": None, "candidates": [],
+                "intent": decision.intent.kind}
+    if decision.multi_company:
+        return {"route": "AMBIGUOUS", "ticker": None, "cik": None, "multi_company": True,
+                "candidates": _company_candidates(decision.companies)}
+    routing = decision.routing
+    return {"route": routing.route.name, "ticker": routing.ticker, "cik": routing.cik,
+            "candidates": list(routing.candidates)}
 
 
 def _corpus_scope_intent(question: str, kg: Any) -> "Intent | None":
@@ -2674,7 +2604,7 @@ def _corpus_scope_response(kg: Any, question: str, timer: Any) -> dict[str, Any]
     with timer.stage("traversal"):
         resolved = resolve_corpus_scope(kg, question, qtype)
     if resolved is None:
-        return _ambiguous_response(question, [], None)
+        return _ambiguous_response(question, timer=timer)
     issuers = sorted({n["name"].split(" ")[0] for n in resolved.nodes})
     payload = _resolved_payload(resolved, question, "each company", timer)
     payload.update(ticker=None, scope="corpus", issuers=issuers, route="KNOWN")
@@ -2693,7 +2623,7 @@ def _profile_response(question: str, ticker: str, timer: Any) -> dict[str, Any]:
     elapsed_ms = float(raw() if callable(raw) else raw)
     payload.update(
         stage_latencies_ms=timer.as_wire(),
-        graph_metrics=_graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
+        graph_metrics=graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
         latency_ms=round(elapsed_ms, 2),
         elapsed_sec=round(elapsed_ms / 1000.0, 3),
     )
@@ -2711,40 +2641,98 @@ def _multi_company_response(question: str, names: "list[Any]", timer: Any) -> di
 
     labels = [f"{display_name(r.company.name) if r.company else r.ticker} (${r.ticker})" for r in names]
     joined = " and ".join(labels) if len(labels) == 2 else ", ".join(labels[:-1]) + f", and {labels[-1]}"
+    per_company = _per_company_questions(question, names)
     text = (
         f"**GAP — this question spans several companies.**\n\nIt names {joined}. FinGraph answers about "
         "one company at a time, so that a figure is never attributed to the wrong issuer. "
         "Ask about each company separately, for example: "
-        + " · ".join(f"_{q}_" for q in _per_company_questions(question, names))
+        + " · ".join(f"_{q}_" for q in per_company)
     )
     raw = getattr(timer, "elapsed_ms", 0.0)
     elapsed_ms = float(raw() if callable(raw) else raw)
-    return {
-        "question": question, "text": text, "answer": text, "reasoning": "", "grounded": False,
-        "status": "multi_company", "used_tags": [], "tag_map": {}, "context_entities": 0,
-        "context_edges": 0, "flow": "", "graph": None, "route": "AMBIGUOUS", "ticker": None,
-        "candidates": [{"ticker": r.ticker, "name": r.company.name if r.company else r.ticker}
-                       for r in names],
-        "gap": True, "verdict": REFUSED, "provenance_mix": {}, "provenance": [],
-        "invented_tags": [], "ungrounded_figures": [], "misattributed": [], "violations": [],
-        "evidence_refs": [], "sources": [], "stage_latencies_ms": timer.as_wire(),
-        "graph_metrics": _graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
-        "latency_ms": round(elapsed_ms, 2), "elapsed_sec": round(elapsed_ms / 1000.0, 3),
-        "background_task_scheduled": False,
-    }
+    return answer_outcome(
+        question, text, route="AMBIGUOUS", timer=timer, status="multi_company",
+        per_company_questions=per_company, candidates=_company_candidates(names),
+        gap=True, verdict=REFUSED,
+        latency_ms=round(elapsed_ms, 2), elapsed_sec=round(elapsed_ms / 1000.0, 3),
+    )
+
+
+#: A word that joins two companies in a comparison, or introduces the second one.
+_JOINER = r"(?:compared?\s+(?:with|to|against)|relative to|versus|vs\.?|than|and|or|&|with|against)"
+#: Words that are about the comparing, not the topic, dropped when a question is rebuilt from its topic.
+_COMPARE_WORDS = frozenset({
+    "compare", "compared", "comparing", "comparison", "versus", "vs", "than", "higher", "lower", "more", "less",
+    "greater", "larger", "bigger", "smaller", "better", "worse", "which", "who", "what", "how", "did", "does", "do",
+    "is", "are", "was", "were", "the", "a", "an", "of", "in", "for", "and", "or", "with", "to", "between", "had",
+    "has", "have", "their", "its", "from", "against", "relative", "each", "both", "two", "companies", "company", "s",
+})
+
+
+def _name_rx(name: str) -> str:
+    return re.escape(name) + r"(?:['’]s)?"
+
+
+#: A joiner that makes the question a comparison: what is left once the other side is gone has no answer.
+_COMPARATIVE_JOINER = re.compile(r"compare|relative|than|against", re.I)
+
+
+def _drop_company(question: str, other: str) -> "tuple[str, bool]":
+    """*question* without the mention of *other* and the joiner that tied it to the rest.
+
+    The flag is true when that joiner was a comparative one ("higher than X"):
+    the remainder is then a question with its second term missing.
+    """
+    n = _name_rx(other)
+    # "Apple and Microsoft revenue", "Apple vs Microsoft: ...": the name, then the joiner.
+    after = re.compile(rf"\b{n}\s*(?:,\s*|\s)(?:and|or|&|vs\.?|versus)\s+", re.I)
+    # "..., Apple or Microsoft?", "... higher than Microsoft's?": the joiner, then the name.
+    before = re.compile(rf"(?:,?\s*){_JOINER}\s+{n}", re.I)
+    out, hits = after.subn(" ", question, count=1)
+    if hits:
+        return out, False
+    m = before.search(question)
+    if m:
+        return question[: m.start()] + " " + question[m.end():], bool(_COMPARATIVE_JOINER.search(m.group(0)))
+    return question, False
+
+
+def _topic_words(question: str, names: "list[str]") -> str:
+    drop = {w for n in names for w in re.findall(r"[a-z0-9]+", n.lower())}
+    words = [w for w in re.findall(r"[A-Za-z0-9&][A-Za-z0-9&.\-]*", question)
+             if w.lower() not in drop and w.lower() not in _COMPARE_WORDS]
+    return " ".join(words)
 
 
 def _per_company_questions(question: str, names: "list[Any]") -> list[str]:
-    """One-company versions of *question*: the same words with the others' names removed."""
+    """One-company versions of *question*, one per company, each naming its own company.
+
+    The other companies' names are removed together with the word that joined
+    them ("and", "vs", "than", "compare with"), and a possessive goes with its
+    name, so "How did Apple's margin compare with Microsoft's?" never becomes
+    "...compare with 's?". A version that still names another company, or lost
+    its own, is rebuilt from the question's topic words instead of being shown
+    mangled: a company name is never dropped, and a stray one never survives.
+    """
+    labels = [(r.matched or r.ticker) for r in names]
     out = []
     for keep in names:
+        own = keep.matched or keep.ticker
         q = question
+        comparative = False
         for other in names:
             if other is keep:
                 continue
-            q = re.sub(re.escape(other.matched or other.ticker), " ", q, count=1, flags=re.I)
-        q = re.sub(r"\b(?:or|and|versus|vs\.?|than|with)\b\s*(?=[?.]|$)", "", q, flags=re.I)
-        q = re.sub(r"\s+([?.,])", r"\1", " ".join(q.split())).strip(" ,")
+            q, cmp_ = _drop_company(q, other.matched or other.ticker)
+            comparative = comparative or cmp_
+        q = re.sub(r"\s+([?.,:])", r"\1", " ".join(q.split())).strip(" ,")
+        others = [(o.matched or o.ticker) for o in names if o is not keep]
+        stray = any(re.search(rf"(?<![A-Za-z0-9]){re.escape(o)}(?![A-Za-z0-9])", q, re.I) for o in others)
+        lost = not re.search(rf"(?<![A-Za-z0-9]){re.escape(own)}(?![A-Za-z0-9])", q, re.I)
+        broken = bool(re.search(r"(?:^|\s)['’]s\b|\b(?:and|or|vs\.?|versus|than|with|to)\s*[?.]$", q, re.I))
+        if stray or lost or broken or comparative:
+            topic = _topic_words(question, labels)
+            q = f"What does {own} report about {topic}?" if topic else f"What does {own} report?"
         out.append(q if q.endswith("?") else q + "?")
     return out
 
@@ -2800,8 +2788,7 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
 
     refs = [EvidenceRef.from_evidence(e) for e in answer.evidence]
     graded = SECGradingAdapter().grade(answer.text, refs, question)
-    used = sorted({t for t in citation_tags(answer.text) if t in answer.tag_map},
-                  key=lambda x: int(x[1:]))
+    used = cited_tags(answer.text, answer.tag_map)
     ingest = route == "COLD_START" and not answer.gap and answer.ask is not None
     if ingest:
         # An issuer the user asked about is worth keeping: ingest its history
@@ -2809,50 +2796,28 @@ def _facts_cold_start_payload(question: str, routing: Any, timer: Any,
         background_queue.enqueue_coldstart_sync(ticker)
     raw = getattr(timer, "elapsed_ms", 0.0)
     elapsed_ms = float(raw() if callable(raw) else raw)
-    return {
-        "question": question,
-        "text": answer.text,
-        "answer": answer.text,
-        "reasoning": "",
-        "grounded": bool(used) and not graded.gap,
-        "used_tags": used,
-        "tag_map": answer.tag_map,
-        "context_entities": len(answer.nodes),
-        "context_edges": len(answer.edges),
-        "flow": "\n".join([
+    return answer_outcome(
+        question, answer.text, route=route, ticker=ticker, graded=graded, evidence=refs,
+        tag_map=answer.tag_map, timer=timer,
+        graph={"seeds": [ticker], "nodes": answer.nodes, "edges": answer.edges},
+        grounded=bool(used) and not graded.gap,
+        flow="\n".join([
             f"FLOW ({'cold start' if route == 'COLD_START' else 'graph backed up by SEC'} — SEC XBRL facts):",
             f"  Question: {question}",
             f"  ├─ Issuer: {name} ({ticker}), CIK {record.cik}",
             f"  └─ Answer citing: {', '.join(f'[{t}]' for t in used) or 'none'}",
         ]),
-        "graph": {"seeds": [ticker], "nodes": answer.nodes, "edges": answer.edges},
-        "route": route,
-        "ticker": ticker,
-        "answered_by": "market-data" if kind else "sec-xbrl",
-        "rag_backend": "market-data" if kind else "sec-xbrl",
-        "rag_model": "deterministic",
-        "gap": graded.gap or answer.gap,
-        "verdict": REFUSED if answer.gap else graded.verdict,
-        "provenance_mix": graded.mix,
-        "provenance": [
-            {"text": v.text, "provenance": v.provenance, "cites": v.cites, "figures": v.figures,
-             "ungrounded": v.ungrounded, "unknown_cites": v.unknown_cites,
-             "misattributed": v.misattributed, "reason": v.reason}
-            for v in graded.verdicts
-        ],
-        "invented_tags": graded.invented_tags,
-        "ungrounded_figures": graded.ungrounded_figures,
-        "misattributed": graded.misattributed,
-        "violations": graded.violations(),
-        "evidence_refs": [r.block() for r in refs],
-        "sources": _sources_for(refs, used),
-        "stage_latencies_ms": timer.as_wire(),
-        "graph_metrics": _graph_metrics(max_hop_depth=2, node_count=len(answer.nodes),
-                                        edge_count=len(answer.edges)),
-        "latency_ms": round(elapsed_ms, 2),
-        "elapsed_sec": round(elapsed_ms / 1000.0, 3),
-        "background_task_scheduled": ingest,
-    }
+        answered_by="market-data" if kind else "sec-xbrl",
+        rag_backend="market-data" if kind else "sec-xbrl",
+        rag_model="deterministic",
+        gap=graded.gap or answer.gap,
+        verdict=REFUSED if answer.gap else graded.verdict,
+        graph_metrics=graph_metrics(max_hop_depth=2, node_count=len(answer.nodes),
+                                    edge_count=len(answer.edges)),
+        latency_ms=round(elapsed_ms, 2),
+        elapsed_sec=round(elapsed_ms / 1000.0, 3),
+        background_task_scheduled=ingest,
+    )
 
 
 def direct_response(kg: Any, question: str, intent: Intent, timer: Any) -> dict[str, Any]:
@@ -2873,7 +2838,7 @@ def direct_response(kg: Any, question: str, intent: Intent, timer: Any) -> dict[
     elapsed_ms = float(raw() if callable(raw) else raw)
     payload.update(
         stage_latencies_ms=timer.as_wire(),
-        graph_metrics=_graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
+        graph_metrics=graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
         latency_ms=round(elapsed_ms, 2),
         elapsed_sec=round(elapsed_ms / 1000.0, 3),
     )
@@ -2974,27 +2939,6 @@ def _hop_depth_from_seeds(
     return depth
 
 
-def _graph_metrics(
-    *,
-    max_hop_depth: int,
-    node_count: int,
-    edge_count: int,
-) -> dict[str, int]:
-    """The ``graph_metrics`` block.
-
-    Plain counts of what was actually traversed, so a client can report reach
-    and shape without re-deriving them. ``node_count``/``edge_count`` count the
-    subgraph, not the corpus: the number that matters when asking whether a
-    question was answered from context or from the model's memory is how much
-    context it was given.
-    """
-    return {
-        "max_hop_depth": int(max_hop_depth),
-        "node_count": int(node_count),
-        "edge_count": int(edge_count),
-    }
-
-
 #: How questions are answered. ``resolver`` (default): no model at all -- the
 #: fact resolver computes figures, and anything else is answered by quoting the
 #: most relevant retrieved evidence (``extractive_answer``), so every answer
@@ -3027,10 +2971,7 @@ def _resolved_payload(
     graded = resolved.graded
     text = resolved.text
     from_graph = resolved.operation.startswith("corpus:")
-    used_tags = sorted(
-        {t for t in citation_tags(text) if t in resolved.tag_map},
-        key=lambda x: int(x[1:]),
-    )
+    used_tags = cited_tags(text, resolved.tag_map)
     nodes = merge_nodes(resolved.nodes)
     edges = merge_edges([e for e in resolved.edges if e["source"] != e["target"]])
     seeds = [n["id"] for n in nodes]
@@ -3046,16 +2987,9 @@ def _resolved_payload(
     # method on the legacy one; read whichever this timer has.
     raw = getattr(timer, "elapsed_ms", 0.0)
     elapsed_ms = float(raw() if callable(raw) else raw)
-    payload = dict(
-        question=question,
-        text=text,
-        reasoning="",
-        grounded=bool(used_tags),
-        used_tags=used_tags,
-        tag_map=resolved.tag_map,
-        context_entities=len(nodes),
-        context_edges=len(edges),
-        flow=flow,
+    return answer_outcome(
+        question, text, route="KNOWN", ticker=ticker, graded=graded,
+        evidence=resolved.evidence_refs, tag_map=resolved.tag_map, timer=timer,
         graph={
             "seeds": seeds,
             "nodes": [{"id": n["id"], "name": n["name"], "type": n["type"],
@@ -3064,117 +2998,27 @@ def _resolved_payload(
                        "relation": e["relation"], "description": e.get("description", "")}
                       for e in edges],
         },
+        flow=flow,
         elapsed_sec=round(elapsed_ms / 1000.0, 3),
+        latency_ms=round(elapsed_ms, 2),
         rag_backend="graph-query" if from_graph else "fact-resolver",
         rag_model="deterministic",
-        gap=graded.gap,
-        verdict=graded.verdict,
-        provenance_mix=graded.mix,
-        provenance=[
-            {"text": v.text, "provenance": v.provenance, "cites": v.cites,
-             "figures": v.figures, "ungrounded": v.ungrounded,
-             "unknown_cites": v.unknown_cites, "misattributed": v.misattributed,
-             "reason": v.reason}
-            for v in graded.verdicts
-        ],
-        invented_tags=graded.invented_tags,
-        ungrounded_figures=graded.ungrounded_figures,
-        misattributed=graded.misattributed,
-        violations=graded.violations(),
-        answer=text,
-        route="KNOWN",
-        ticker=ticker,
-        stage_latencies_ms=timer.as_wire(),
-        graph_metrics=_graph_metrics(
+        graph_metrics=graph_metrics(
             max_hop_depth=1 if edges else 0,
             node_count=len(nodes),
             edge_count=len(edges),
         ),
-        background_task_scheduled=False,
-        latency_ms=round(elapsed_ms, 2),
-        evidence_refs=[e.block() for e in resolved.evidence_refs],
-        sources=_sources_for(resolved.evidence_refs, used_tags),
         answered_by="graph_query" if from_graph else "fact_resolver",
     )
-    return payload
 
 
 #: Words a question is built from but no evidence line is about: how it asks,
 #: and what it asks to compute ("change from the prior year"), not its topic.
-_PROSE_KINDS = ("DocumentChunk", "RiskFactor", "Filing excerpt", "Business overview")
 _QUOTE_CHARS = 300
 _DOCUMENT_BOILERPLATE = re.compile(
     r"as used herein|unless the context|forward-looking statements|incorporated (?:herein )?by reference", re.I)
-_SOURCE_QUOTE_CHARS = 400
 _MAX_FIGURE_ROWS = 6
 _MAX_QUOTES = 3
-_PERIOD_WORDS = {"3M": "Quarter ended", "6M": "Six months ended",
-                 "9M": "Nine months ended", "FY": "Fiscal year ended"}
-
-
-def _clip_words(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " …"
-
-
-def _figure_parts(ev: "EvidenceRef") -> "tuple[str, str, str, str] | None":
-    """``(line item, period in words, value, currency)`` of a figure line, or None.
-
-    Reads the line ``build_evidence`` wrote ("Net Sales (9M-2026-06-27) — ...
-    value=364,357.00 USD, period 9M ending 2026-06-27"); the value is shown as
-    printed, trailing zero decimals dropped, never rescaled.
-    """
-    if ev.kind in _PROSE_KINDS:
-        return None
-    text = re.sub(r"\s+", " ", html.unescape(ev.text)).strip()
-    value = re.search(r"value=(-?[\d,]+(?:\.\d+)?)\s*([A-Z]{3})?", text)
-    if not value:
-        return None
-    item = re.split(r" \(| — |: ", text, maxsplit=1)[0].strip()
-    number = value.group(1)
-    if "." in number:
-        number = number.rstrip("0").rstrip(".")
-    currency = value.group(2) or ""
-    # "Gross Margin (%)" is a percentage the evidence line still labels USD.
-    if "(%)" in text.split(" — ", 1)[0]:
-        number, currency = f"{number}%", ""
-    period = ""
-    span = re.search(r"period (3M|6M|9M|FY) ending (\d{4}-\d{2}-\d{2})", text)
-    if span:
-        try:
-            end = date.fromisoformat(span.group(2))
-            period = f"{_PERIOD_WORDS[span.group(1)]} {end:%b} {end.day}, {end.year}"
-        except ValueError:
-            period = ""
-    elif (raw := re.search(r"period ([A-Za-z0-9-]+)", text)):
-        period = raw.group(1)
-    return item, period, number, currency
-
-
-def _passage(ev: "EvidenceRef") -> str:
-    """A prose line's passage: no display label, no entities, no trailer."""
-    text = re.sub(r"\s+", " ", html.unescape(ev.text)).strip()
-    if ev.kind in _PROSE_KINDS and " — " in text:
-        text = text.split(" — ", 1)[1]
-    return re.sub(r";\s*(?:10-K|10-Q|8-K|20-F)\b[^;]*prose\s*$", "", text).strip()
-
-
-def readable_evidence(ev: "EvidenceRef") -> str:
-    """One evidence line as a reader should see it.
-
-    A figure reads "Net Sales · Nine months ended Jun 27, 2026 · 364,357 USD";
-    a passage is the filing's own words without the display label, HTML
-    entities or the edge description the evidence block appends. Anything
-    else is returned as written.
-    """
-    figure = _figure_parts(ev)
-    if figure:
-        item, period, number, currency = figure
-        return " · ".join(p for p in (item, period, f"{number} {currency}".strip()) if p)
-    if ev.kind in _PROSE_KINDS:
-        return _passage(ev)
-    return ev.text
-
-
 def extractive_answer(
     question: str,
     refs: "Sequence[EvidenceRef]",
@@ -3222,7 +3066,7 @@ def extractive_answer(
     for rank, ev in enumerate(refs):
         if ev.kind in ("Company", "Filing") or not ev.source_accession:
             continue
-        parts = _figure_parts(ev)
+        parts = figure_parts(ev)
         if parts:
             item_words, _ = _terms(parts[0])
             hits = len(q_words & item_words)
@@ -3232,7 +3076,7 @@ def extractive_answer(
                 coverage = hits / max(1, len(item_words))
                 _, numbers = _terms(ev.text)
                 figures.append((hits * coverage ** 2 + 0.25 * len(q_numbers & numbers), rank, ev, parts))
-        elif ev.kind in _PROSE_KINDS:
+        elif ev.kind in PROSE_KINDS:
             # A passage is quoted at its most relevant sentence, which must
             # itself share two words with the question -- or, for "what does X
             # do?", describe the business in two or more distinct terms.
@@ -3240,7 +3084,7 @@ def extractive_answer(
             #: Every sentence that clears the bar, with its reading position: an explanation is spread
             #: over a passage, so a second one is quoted beside the best (never for an overview).
             qualifying: list[tuple[int, int, str]] = []
-            for position, sentence in enumerate(_split_sentences(_passage(ev))):
+            for position, sentence in enumerate(_split_sentences(passage(ev))):
                 if concepts and not all(rx.search(sentence) for rx in concepts):
                     continue
                 if ev.kind in ("Filing excerpt", "Business overview") and _DOCUMENT_BOILERPLATE.search(sentence):
@@ -3301,7 +3145,7 @@ def extractive_answer(
             seen_text.add(key)
             # Each sentence carries its own tag: the grader reads a sentence at a time.
             quotes.append("> " + " ".join(
-                f"{_clip_words(s.rstrip(' .'), _QUOTE_CHARS)} [{ev.tag}]." for s in sentences))
+                f"{clip_words(s.rstrip(' .'), _QUOTE_CHARS)} [{ev.tag}]." for s in sentences))
             if len(quotes) >= _MAX_QUOTES:
                 break
         if lines:
@@ -3343,23 +3187,15 @@ def _resolver_declined_payload(
             payload["answered_by"] = "evidence_quotes"
             return payload
     text = render_gap(question, evidence, ([absent] if absent else []) + _where_to_look(question))
-    graded = SECGradingAdapter().grade(
-        text, [EvidenceRef.from_evidence(e) for e in evidence], question
-    )
-    return dict(
-        question=question, text=text, reasoning="", grounded=False, used_tags=[],
-        tag_map=tag_map, context_entities=len(nodes), context_edges=len(edges),
-        flow="", graph=None, elapsed_sec=0.0, rag_backend="fact-resolver",
-        rag_model="deterministic", gap=True, verdict=REFUSED,
-        provenance_mix=graded.mix, provenance=[], invented_tags=[],
-        ungrounded_figures=[], misattributed=[], violations=[], answer=text,
-        route="KNOWN", ticker=ticker, stage_latencies_ms=timer.as_wire(),
-        graph_metrics=_graph_metrics(max_hop_depth=0, node_count=len(nodes),
-                                     edge_count=len(edges)),
-        background_task_scheduled=False, latency_ms=0.0,
-        evidence_refs=[EvidenceRef.from_evidence(e).block() for e in evidence],
-        sources=[],
-        answered_by="fact_resolver",
+    graded = SECGradingAdapter().grade(text, refs, question)
+    # The gap text is not an answer to grade sentence by sentence: only its mix is sent.
+    return answer_outcome(
+        question, text, route="KNOWN", ticker=ticker, evidence=refs, tag_map=tag_map,
+        timer=timer, used_tags=[], gap=True, verdict=REFUSED, provenance_mix=graded.mix,
+        context_entities=len(nodes), context_edges=len(edges),
+        graph_metrics=graph_metrics(node_count=len(nodes), edge_count=len(edges)),
+        rag_backend="fact-resolver", rag_model="deterministic", answered_by="fact_resolver",
+        elapsed_sec=0.0, latency_ms=0.0,
     )
 
 
@@ -3450,9 +3286,16 @@ def ask_rag(
     on_detail: "Callable[[str, dict[str, Any]], None] | None" = None,
     scope_ticker: str | None = None,
     resolver: "Resolver | None" = None,
+    on_route: "Callable[[dict[str, Any]], None] | None" = None,
 ) -> dict[str, Any]:
-    """Answer *question* from the graph. ``resolver`` is the company directory
-    routing uses; ``None`` means the process default (what the server passes)."""
+    """Answer *question*: every route, refusals and direct answers included.
+
+    The one entry point both transports use. ``resolver`` is the company
+    directory routing uses; ``None`` means the process default (what the server
+    passes). ``on_route`` is called once, as soon as routing finishes, with
+    :func:`route_summary` plus the ``stages`` the run is expected to cross; an
+    exception from it ends the run.
+    """
     timer = StageTimer(on_enter=on_stage, on_exit=on_stage_exit, request_id=request_id)
 
     def detail(stage: str, *lines: str) -> None:
@@ -3477,11 +3320,24 @@ def ask_rag(
         scope = route_scope(question, kg, scope_ticker, resolver=resolver)
         intent, routing = scope.intent, scope.routing
 
+    if on_route is not None:
+        summary = route_summary(scope)
+        summary["stages"] = list(ROUTE_PLAN.get(summary["route"], ("routing",)))
+        on_route(summary)
+
     # A question that needs no graph analysis -- conversation, the catalogue, a
     # finance concept with no issuer in it -- is answered directly, tagged
     # EXTERNAL by code. Company questions never reach this branch.
     if intent is not None:
-        return direct_response(kg, question, intent, timer)
+        detail("routing", f"GENERAL · {intent.reason}",
+               "The question names no company; each company in the graph is queried on its own"
+               if intent.kind == "corpus_scope" else
+               "No company, period or filed figure in the question, so the graph is not searched")
+        result = direct_response(kg, question, intent, timer)
+        found = [f"{s.get('label', '')}: {s.get('detail', '')}".rstrip(": ")
+                 for s in result.get("sources") or []]
+        detail("synthesis", *([f"Answered by: {result.get('answered_by')}"] + found)[:5])
+        return result
 
     # A pinned subject is the one company this question is about; another name
     # in it is context ("how does it compete with Google"), not a co-subject.
@@ -3582,9 +3438,6 @@ def ask_rag(
             with timer.stage("grading"):
                 grader = SECGradingAdapter()
                 graded = grader.grade(answer_text, evidence_refs, question)
-                provenance_text = "\n".join(
-                    f"[{v.provenance}] {v.text}" for v in graded.verdicts
-                )
 
             # Step 9: Kick off background full ingestion (non-blocking, fire-and-forget)
             if ticker:
@@ -3592,51 +3445,20 @@ def ask_rag(
 
             latency_ms = round((time.perf_counter() - t0) * 1000, 2)
 
-            # Step 10: Return structured response, carrying every grader field.
-            # tests/test_ask_pipeline.py asserts that, per outcome and per
-            # transport; test_provenance_ui still polices the model path's
-            # success payload against its error stub.
-            return {
-                "answer": answer_text,
-                "text": answer_text,
-                "provenance": provenance_text,
-                "provenance_mix": graded.mix,
-                "violations": graded.violations(),
-                "ungrounded_figures": graded.ungrounded_figures,
-                "misattributed": graded.misattributed,
-                "invented_tags": graded.invented_tags,
-                "gap": graded.gap,
-                "verdict": graded.verdict,
-                "graph": {
-                    "nodes": subgraph.get("nodes", []),
-                    "edges": evidence_edges,
-                },
-                "route": "COLD_START",
-                "ticker": ticker,
-                "latency_ms": latency_ms,
-                "stage_latencies_ms": timer.as_wire(),
-                "graph_metrics": _graph_metrics(
-                    max_hop_depth=_hop_depth_from_paths(
-                        subgraph.get("paths", [])
-                    ),
+            # Step 10: Return structured response.
+            return answer_outcome(
+                question, answer_text, route="COLD_START", ticker=ticker, graded=graded,
+                evidence=evidence_refs, tag_map=tag_map, timer=timer,
+                graph={"nodes": subgraph.get("nodes", []), "edges": evidence_edges},
+                grounded=not graded.gap and bool(answer_text),
+                latency_ms=latency_ms,
+                graph_metrics=graph_metrics(
+                    max_hop_depth=_hop_depth_from_paths(subgraph.get("paths", [])),
                     node_count=len(subgraph.get("nodes", [])),
                     edge_count=len(evidence_edges),
                 ),
-                "background_task_scheduled": True,
-                "question": question,
-                "grounded": not graded.gap and bool(answer_text),
-                "used_tags": sorted(
-                    {t for t in citation_tags(answer_text) if t in tag_map},
-                    key=lambda x: int(x[1:]),
-                ),
-                "tag_map": tag_map,
-                "evidence_refs": [e.block() for e in evidence_refs],
-                "sources": _sources_for(
-                    evidence_refs,
-                    sorted({t for t in citation_tags(answer_text) if t in tag_map},
-                           key=lambda x: int(x[1:])),
-                ),
-            }
+                background_task_scheduled=True,
+            )
 
         except Exception as exc:
             # EDGAR was slow or busy: warm the filing in the background and say
@@ -3666,7 +3488,7 @@ def ask_rag(
             _COLDSTART_DEGRADED.set(True)
 
     if routing.route == EntityRoute.AMBIGUOUS:
-        return _unresolved_response(question, routing, resolver)
+        return _unresolved_response(question, routing, resolver, timer)
 
     # Structured fact resolution first (RAG_ANSWER_MODE=hybrid, the default).
     # A quantitative question about one issuer is answered from its own
@@ -3750,7 +3572,7 @@ def ask_rag(
 
     state = get_backends().resolve()
     if state["backend"] == "none":
-        return _unavailable_answer(state)
+        return _unavailable_answer(state, question, routing.ticker, timer)
     backend = state["backend"]
 
     t0 = time.perf_counter()
@@ -3888,62 +3710,32 @@ def ask_rag(
             log.warning("RAG answer from %s hit max_tokens=%s", state["model"], request["max_tokens"])
     except Exception as exc:
         log.error("RAG call to %s (%s) failed: %s", state["model"], backend, exc)
-        return {
-            "question": question,
-            "text": _explain_api_error(exc, state),
-            "reasoning": "",
-            "grounded": False,
-            "used_tags": [],
-            "tag_map": tag_map,
-            "context_entities": len(nodes),
-            "context_edges": len(edges),
-            "flow": "",
-            "graph": None,
-            "gap": False,
-            # No verdict, and never REFUSED. The grader did not run, so it has
-            # nothing to say: there is no answer here, which means there is no
-            # sentence resting on evidence that does not support it either. This
-            # used to be stamped REFUSED, and the UI duly showed "At least one
-            # sentence is not supported by the evidence it cites" over a 503 --
-            # telling a reader their question was refused on quality grounds
-            # when the truth was that the model was overloaded and answered
-            # nothing. `status` is what the client keys on to tell a dead call
-            # apart from a graded one, so the two can never be confused again.
-            "status": "error",
-            "error": _explain_api_error(exc, state),
-            "verdict": None,
-            "provenance_mix": {},
-            "provenance": [],
-            "invented_tags": [],
-            "ungrounded_figures": [],
-            "misattributed": [],
-            "violations": [],
-            # A failed model call still has a real shape: it routed, it retrieved
-            # a graph, and it spent a measurable time failing. Reporting zeros
-            # here rather than omitting the keys keeps a client's telemetry
-            # reader from having to special-case the error path -- and an
-            # omitted key is indistinguishable from a stage that never ran.
-            "ticker": routing.ticker,
-            "stage_latencies_ms": timer.as_wire(),
-            "graph_metrics": _graph_metrics(
+        # No verdict, and never REFUSED. The grader did not run, so it has
+        # nothing to say: there is no answer here, which means there is no
+        # sentence resting on evidence that does not support it either. This
+        # used to be stamped REFUSED, and the UI duly showed "At least one
+        # sentence is not supported by the evidence it cites" over a 503.
+        # `status` is what the client keys on to tell a dead call apart from a
+        # graded one. Nothing was cited either, so there are no sources.
+        explained = _explain_api_error(exc, state)
+        return answer_outcome(
+            question, explained, route="KNOWN", ticker=routing.ticker,
+            evidence=evidence_refs, tag_map=tag_map, timer=timer, used_tags=[],
+            answer="", status="error", error=explained,
+            context_entities=len(nodes), context_edges=len(edges),
+            graph_metrics=graph_metrics(
                 max_hop_depth=_hop_depth_from_seeds(seed_ids, edges),
                 node_count=len(nodes),
                 edge_count=len(edges),
             ),
-            "evidence_refs": [e.block() for e in evidence_refs],
-            # The model never answered, so nothing was cited.
-            "sources": [],
-        }
+        )
 
     # Extract cited tags. The grammar is the grader's, so a citation the grader
     # recognises is a citation the UI counts: the list form "[E1, E3]" and the
     # pairing form the model writes to put a line item next to its value
     # ("[E2->E15]") used to be invisible here, so a correctly cited answer came
     # back with no tags at all and reported itself ungrounded.
-    used_tags = sorted(
-        {t for t in citation_tags(content) if t in tag_map},
-        key=lambda x: int(x[1:]),
-    )
+    used_tags = cited_tags(content, tag_map)
 
     # Grade the answer by rule. The model wrote the prose; this decides what it
     # was actually allowed to say, and it never asks the model. If every
@@ -3986,58 +3778,26 @@ def ask_rag(
     elapsed = time.perf_counter() - t0
     log.info("RAG QA completed in %.2fs (cited: %s)", elapsed, used_tags)
 
-    return {
-        "question": question,
-        "text": content,
-        "reasoning": reasoning,
-        "grounded": bool(used_tags),
-        "used_tags": used_tags,
-        "tag_map": tag_map,
-        "context_entities": len(nodes),
-        "context_edges": len(edges),
-        "flow": flow,
-        "graph": graph_payload,
-        "elapsed_sec": round(elapsed, 2),
-        "rag_backend": backend,
-        "rag_model": state["model"],
-        "gap": graded.gap,
-        "verdict": graded.verdict,
-        "provenance_mix": graded.mix,
-        "provenance": [
-            {
-                "text": v.text,
-                "provenance": v.provenance,
-                "cites": v.cites,
-                "figures": v.figures,
-                "ungrounded": v.ungrounded,
-                "unknown_cites": v.unknown_cites,
-                "misattributed": v.misattributed,
-                "reason": v.reason,
-            }
-            for v in graded.verdicts
-        ],
-        "invented_tags": graded.invented_tags,
-        "ungrounded_figures": graded.ungrounded_figures,
-        "misattributed": graded.misattributed,
-        "violations": graded.violations(),
-        "stripped_sentences": stripped,
-        # Keys shared with the COLD_START return so the UI reads the same field
-        # names regardless of which path produced the response.
-        "answer": content,
-        "route": "KNOWN",
-        "ticker": routing.ticker,
-        "stage_latencies_ms": timer.as_wire(),
-        "graph_metrics": _graph_metrics(
+    return answer_outcome(
+        question, content, route="KNOWN", ticker=routing.ticker, graded=graded,
+        evidence=evidence_refs, tag_map=tag_map, graph=graph_payload, timer=timer,
+        # Only what the final text cites: a rendered GAP cites nothing.
+        used_tags=used_tags,
+        reasoning=reasoning,
+        context_entities=len(nodes),
+        context_edges=len(edges),
+        flow=flow,
+        elapsed_sec=round(elapsed, 2),
+        latency_ms=round(elapsed * 1000, 2),
+        rag_backend=backend,
+        rag_model=state["model"],
+        stripped_sentences=stripped,
+        graph_metrics=graph_metrics(
             max_hop_depth=_hop_depth_from_seeds(seed_ids, graph_payload_edges),
             node_count=len(graph_payload_nodes),
             edge_count=len(graph_payload_edges),
         ),
-        "background_task_scheduled": False,
-        "latency_ms": round(elapsed * 1000, 2),
-        "evidence_refs": [e.block() for e in evidence_refs],
-        # Only what the final text cites: a rendered GAP cites nothing.
-        "sources": _sources_for(evidence_refs, used_tags),
-    }
+    )
 
 
 # ── Health and readiness ─────────────────────────────────────────────────────
@@ -4525,7 +4285,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "last_event": exc.event,
                     "ticker": None,
                     "stage_latencies_ms": {},
-                    "graph_metrics": _graph_metrics(
+                    "graph_metrics": graph_metrics(
                         max_hop_depth=0, node_count=0, edge_count=0
                     ),
                     "latency_ms": round((time.monotonic() - self._sse_started) * 1000, 2),
@@ -4548,16 +4308,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._sse_deadline = None
         self._send_sse(event, data)
 
-    def _run_sse(self, *args: Any, **kwargs: Any) -> None:
-        """Stream one answer; the question is decided once for the whole stream."""
-        err_token = _CLASSIFICATION_ERROR.set(None)
-        try:
-            with request_scope():
-                self._run_sse_stream(*args, **kwargs)
-        finally:
-            _CLASSIFICATION_ERROR.reset(err_token)
-
-    def _run_sse_stream(
+    def _run_sse(
         self,
         question: str,
         fiscal_year: int | None = None,
@@ -4578,223 +4329,139 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
         start_time = time.monotonic()
-        # Same accounting as ask_rag, so the two transports report the same
-        # stage names with the same meaning. A client that measures one
-        # transport and compares against the other should not have to know
-        # which one it got.
-        timer = StageTimer(request_id=request_id)
-        try:
-            # 1. Routing
-            self._send_sse("status", {"step": "routing", "message": "Analyzing entity...", "request_id": request_id})
-            with timer.stage("routing"):
-                intent, routing = (route_intent(question, self.kg, scope_ticker) if scope_ticker
-                                   else route_intent(question, self.kg))
+        # What ask_rag has reported so far: its route, then its stage timings.
+        routed: dict[str, Any] = {}
+        plan: list[str] = []
+        durations: dict[str, float] = {}
 
-            if intent is not None:
-                # Answered directly: the same payload ask_rag returns, streamed
-                # with the same event shapes as the known route.
-                plan = ROUTE_PLAN[GENERAL_ROUTE]
-                corpus_scope = intent.kind == "corpus_scope"
-                direct_msg = ("Querying the graph once per company" if corpus_scope
-                              else "Answering directly — no graph search needed")
+        def elapsed() -> float:
+            return round((time.monotonic() - start_time) * 1000.0, 2)
+
+        def direct_message() -> str:
+            return ("Querying the graph once per company" if routed.get("intent") == "corpus_scope"
+                    else "Answering directly — no graph search needed")
+
+        def unresolved() -> bool:
+            """Routing could not settle on a company, so nothing is run."""
+            return routed.get("route") == "AMBIGUOUS" and not routed.get("multi_company")
+
+        announced: set[str] = set()
+
+        def announce(stage: str) -> None:
+            # ``stage`` accumulates, so a re-entry must not replay it.
+            if stage in announced or stage not in plan:
+                return
+            announced.add(stage)
+            self._send_sse("status", {
+                "step": stage,
+                "message": STAGE_MESSAGES.get(stage, stage),
+                "elapsed_ms": elapsed(),
+            })
+
+        def announce_exit(stage: str, duration_ms: float) -> None:
+            durations[f"{stage}_ms"] = round(duration_ms, 2)
+            if stage not in plan:
+                return
+            self._send_sse("status", {
+                "step": stage,
+                "message": STAGE_MESSAGES.get(stage, stage),
+                "elapsed_ms": elapsed(),
+                "stage_duration_ms": round(duration_ms, 2),
+                "stage_complete": True,
+            })
+
+        def on_route(info: dict[str, Any]) -> None:
+            # Routing is over before its route is known, so its own stage
+            # events are sent from here, after the plan.
+            routed.update(info)
+            if unresolved():
+                self._send_sse("status", {"step": "ambiguous", "message": "Ambiguous entity",
+                                          "request_id": request_id})
+                return
+            if info["route"] == GENERAL_ROUTE:
                 self._send_sse("status", {
-                    "step": "start", "stages": list(plan), "route": GENERAL_ROUTE,
-                    "message": direct_msg,
+                    "step": "start", "stages": info["stages"], "route": GENERAL_ROUTE,
+                    "message": direct_message(),
                 })
                 self._send_sse("status", {
                     "step": "routing", "message": STAGE_MESSAGES["routing"],
                     "stage_complete": True,
-                    "stage_duration_ms": timer.as_wire().get("routing_ms", 0.0),
-                })
-                self._send_sse("detail", {"step": "routing", "lines": [
-                    f"GENERAL · {intent.reason}",
-                    ("The question names no company; each company in the graph is queried on its own"
-                     if corpus_scope else
-                     "No company, period or filed figure in the question, so the graph is not searched"),
-                ]})
-                self._send_sse("status", {"step": "synthesis", "message": direct_msg})
-                result = direct_response(self.kg, question, intent, timer)
-                found = [f"{s.get('label', '')}: {s.get('detail', '')}".rstrip(": ")
-                         for s in result.get("sources") or []]
-                self._send_sse("detail", {"step": "synthesis", "lines": [
-                    _clip(x) for x in ([f"Answered by: {result.get('answered_by')}"] + found)[:5]
-                ]})
-                ans = str(result.get("answer") or "")
-                words = ans.split(" ")
-                for i, w in enumerate(words):
-                    self._send_sse("token", {"token": w + (" " if i < len(words) - 1 else "")})
-                stages = dict(result.get("stage_latencies_ms") or {})
-                stages["total"] = round((time.monotonic() - start_time) * 1000, 2)
-                self._send_sse("done", {
-                    **result,
-                    "status": "complete",
-                    "stage_latencies_ms": stages,
-                    "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
-                    "request_id": request_id,
-                })
-                self._send_followups(result)
-                return
-
-            if routing.route == EntityRoute.AMBIGUOUS:
-                # Same terminal response ask_rag returns, so the streaming and
-                # JSON transports cannot drift apart on what "unresolved" means.
-                self._send_sse("status", {"step": "ambiguous", "message": "Ambiguous entity", "request_id": request_id})
-                ambiguous = _unresolved_response(question, routing)
-                self._send_sse("token", {"token": ambiguous["message"]})
-                # A refusal touched no graph, so the depth is 0 and the counts
-                # are 0 -- stated rather than omitted, so a client reading
-                # graph_metrics unconditionally gets a real "nothing was
-                # traversed" instead of a missing field it has to guess at.
-                self._send_sse("done", {
-                    "status": "complete",
-                    "route": "AMBIGUOUS",
-                    "ticker": None,
-                    "candidates": ambiguous["candidates"],
-                    # Present only for an unregistered company: the GAP the
-                    # token carried, as fields a client can switch on.
-                    **{k: ambiguous[k] for k in ("gap", "verdict", "entity_name", "cik", "kind")
-                       if k in ambiguous},
-                    "stage_latencies_ms": timer.as_wire(),
-                    "graph_metrics": _graph_metrics(
-                        max_hop_depth=0, node_count=0, edge_count=0
-                    ),
-                    "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
-                    "request_id": request_id,
+                    "stage_duration_ms": durations.get("routing_ms", 0.0),
                 })
                 return
+            plan.extend(info["stages"])
+            self._send_sse("status", {
+                "step": "start",
+                "ticker": info["ticker"],
+                "stages": list(plan),
+                "message": STAGE_MESSAGES[plan[0]],
+            })
+            announce("routing")
+            announce_exit("routing", durations.get("routing_ms", 0.0))
 
-            if routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START):
-                # One pipeline for both routes: ask_rag owns the whole sequence
-                # (the cold-start fetch, extraction and fallbacks included) and
-                # this handler only chooses how its stages are delivered.
-                #
-                # Both entity routes are what people actually wait on. Retrieval
-                # is quick, and then the model is silent for as long as it takes, so
-                # the client used to get one "retrieval" line and nothing until
-                # the answer landed -- which reads as a hang rather than as work.
-                #
-                # ask_rag's stage timer reports each boundary as it crosses it, and
-                # every one is forwarded the moment it happens. These are the real
-                # stages, not a scripted animation: a stage that never fires never
-                # shows up, which is why the plan is sent first and the events
-                # that follow are matched against it.
-                plan = ROUTE_PLAN[routing.route.name]
-                self._send_sse("status", {
-                    "step": "start",
-                    "ticker": routing.ticker,
-                    "stages": list(plan),
-                    "message": STAGE_MESSAGES[plan[0]],
+        def on_detail(stage: str, info: dict[str, Any]) -> None:
+            self._send_sse("detail", {"step": stage, **info})
+            if stage == "routing" and routed.get("route") == GENERAL_ROUTE:
+                self._send_sse("status", {"step": "synthesis", "message": direct_message()})
+
+        try:
+            self._send_sse("status", {"step": "routing", "message": "Analyzing entity...",
+                                      "request_id": request_id})
+            # ask_rag owns the whole sequence, routing included; this handler
+            # only chooses how its stages and its result are delivered. Each
+            # stage is forwarded as it happens, so a long model call does not
+            # read as a hang.
+            result = ask_rag(
+                self.kg,
+                question,
+                on_stage=announce,
+                on_stage_exit=announce_exit,
+                fiscal_year=fiscal_year,
+                fiscal_quarter=fiscal_quarter,
+                form_type=form_type,
+                request_id=request_id,
+                on_detail=on_detail,
+                scope_ticker=scope_ticker,
+                on_route=on_route,
+            )
+            ans = str(result.get("answer") or "")
+            # The model's thinking, before its answer, so a client can show
+            # the reasoning and then the reply in the order they were made.
+            # The same text still rides on `done`; this only sends it first.
+            reasoning = str(result.get("reasoning") or "").strip()
+            if reasoning:
+                self._send_sse("reasoning", {
+                    "text": reasoning,
+                    "model": result.get("rag_model") or "",
                 })
-                announced: set[str] = set()
-                stage_started = time.monotonic()
-
-                def announce(stage: str) -> None:
-                    # ``stage`` accumulates, so a re-entry must not replay it.
-                    if stage in announced or stage not in plan:
-                        return
-                    announced.add(stage)
-                    self._send_sse("status", {
-                        "step": stage,
-                        "message": STAGE_MESSAGES.get(stage, stage),
-                        "elapsed_ms": round(
-                            (time.monotonic() - stage_started) * 1000.0, 2
-                        ),
-                    })
-
-                def announce_exit(stage: str, duration_ms: float) -> None:
-                    # Send stage completion with actual duration
-                    if stage not in plan:
-                        return
-                    self._send_sse("status", {
-                        "step": stage,
-                        "message": STAGE_MESSAGES.get(stage, stage),
-                        "elapsed_ms": round(
-                            (time.monotonic() - stage_started) * 1000.0, 2
-                        ),
-                        "stage_duration_ms": round(duration_ms, 2),
-                        "stage_complete": True,
-                    })
-
-                result = ask_rag(
-                    self.kg, 
-                    question, 
-                    on_stage=announce,
-                    on_stage_exit=announce_exit,
-                    fiscal_year=fiscal_year,
-                    fiscal_quarter=fiscal_quarter,
-                    form_type=form_type,
-                    request_id=request_id,
-                    on_detail=lambda stage, info: self._send_sse("detail", {"step": stage, **info}),
-                    scope_ticker=scope_ticker,
-                )
-                ans = str(result.get("answer") or "")
-                # The model's thinking, before its answer, so a client can show
-                # the reasoning and then the reply in the order they were made.
-                # The same text still rides on `done`; this only sends it first.
-                reasoning = str(result.get("reasoning") or "").strip()
-                if reasoning:
-                    self._send_sse("reasoning", {
-                        "text": reasoning,
-                        "model": result.get("rag_model") or "",
-                    })
-                words = ans.split(" ")
-                for i, w in enumerate(words):
-                    self._send_sse("token", {"token": w + (" " if i < len(words) - 1 else "")})
-                # ask_rag already measured this request's stages, so its numbers
-                # are forwarded rather than re-timed -- only ``total`` is
-                # replaced, with the wall clock measured from the first byte
-                # this handler accepted, which is the duration the client
-                # actually experienced.
-                stages = dict(result.get("stage_latencies_ms") or {})
-                stages["total"] = round((time.monotonic() - start_time) * 1000, 2)
-
-                # The whole of ask_rag's result, not just its answer.
-                #
-                # This event used to carry `answer` and four timing fields and
-                # nothing else, so a client reading the stream had the text and
-                # none of the evidence behind it: no verdict, no cited tags, no
-                # tag map, no provenance ledger, no subgraph. The redesigned UI
-                # renders precisely those -- they are the answer pane, the
-                # Sources and Provenance tabs, and the lit-up subgraph -- so a
-                # streamed run showed a verdict of "refused" and a graph with
-                # nothing cited on it, while the very same question over the
-                # plain JSON route graded SUPPORTED with its citations intact.
-                # The grader had run either way; the stream simply dropped its
-                # output on the floor.
-                #
-                # Merged rather than replaced, so the stream-only fields above
-                # (`status`, the measured `total`) win over ask_rag's own, and
-                # `answer` stays a plain string even when ask_rag reported a
-                # failure -- a run that died still has to say so in prose.
-                self._send_sse("done", {
-                    **result,
-                    # ``retry`` and ``not_found`` are real outcomes of a cold
-                    # start that could not read its filing; they pass through.
-                    "status": (
-                        result["status"]
-                        if result.get("status") in ("error", "retry", "not_found")
-                        else "complete"
-                    ),
-                    "route": result.get("route") or routing.route.name,
-                    "ticker": result.get("ticker") or routing.ticker,
-                    "answer": ans,
-                    "stage_latencies_ms": stages,
-                    "graph_metrics": result.get("graph_metrics") or _graph_metrics(
-                        max_hop_depth=0, node_count=0, edge_count=0
-                    ),
-                    "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
-                })
-                # After ``done``: the verdict, sources and graph never wait on it.
-                # Not after a run that answered nothing: "ask again in a few
-                # seconds" and a degraded fallback are not prompts for more.
-                if not result.get("degraded") and result.get("status") not in ("retry", "not_found"):
-                    self._send_followups({**result,
-                                          "route": result.get("route") or routing.route.name,
-                                          "ticker": result.get("ticker") or routing.ticker})
-                return
-
-            # AMBIGUOUS, direct answers and both entity routes are handled above.
-            return
+            if unresolved():
+                self._send_sse("token", {"token": result["message"]})
+            else:
+                self._send_words(ans)
+            # ask_rag's stage timings are forwarded; only ``total`` is replaced
+            # with the duration the client actually experienced.
+            stages = dict(result.get("stage_latencies_ms") or {})
+            stages["total"] = elapsed()
+            # The whole result, so a stream carries the same verdict, sources
+            # and status as the JSON response. ``complete`` only fills in for
+            # a result that states no status of its own.
+            done = {
+                **result,
+                "status": result.get("status") or "complete",
+                "route": result.get("route") or routed.get("route"),
+                "ticker": result["ticker"] if "ticker" in result else routed.get("ticker"),
+                "stage_latencies_ms": stages,
+                "graph_metrics": result.get("graph_metrics") or graph_metrics(
+                    max_hop_depth=0, node_count=0, edge_count=0
+                ),
+                "latency_ms": elapsed(),
+                "request_id": request_id,
+                # A plain string even when ask_rag reported a failure.
+                "answer": ans,
+            }
+            self._send_sse("done", done)
+            # After ``done``: the verdict, sources and graph never wait on it.
+            self._send_followups(done)
         except _SseDeadlineExceeded:
             # Not a failure of the question: the stream hit its lifetime limit.
             # The broad handler below would report this as an error frame and
@@ -4810,11 +4477,11 @@ class _Handler(BaseHTTPRequestHandler):
                 # Timings for the stages that did run before the failure. A
                 # stage that never started is 0.0, not missing, so a client can
                 # tell "never ran" from "took no measurable time".
-                "stage_latencies_ms": timer.as_wire(),
-                "graph_metrics": _graph_metrics(
+                "stage_latencies_ms": {**StageTimer(request_id=request_id).as_wire(), **durations},
+                "graph_metrics": graph_metrics(
                     max_hop_depth=0, node_count=0, edge_count=0
                 ),
-                "latency_ms": round((time.monotonic() - start_time) * 1000, 2),
+                "latency_ms": elapsed(),
             })
 
     def _api_ask(self) -> None:

@@ -1214,20 +1214,12 @@ class _NextHandler(_legacy._Handler):
             if not question:
                 return self._err(400, "q is required")
             # The same decision ask_rag makes, so the probe never announces a
-            # graph search for a question that will be answered directly, and
-            # the same pinned issuer: "what does it do" is about the session's
-            # company, not about nothing.
+            # graph search for a question that will be answered directly or
+            # refused, and the same pinned issuer: "what does it do" is about
+            # the session's company, not about nothing.
             scope_ticker = normalise_scope((qs.get("scope_ticker") or [""])[0])
-            intent, routing = _legacy.route_intent(question, self.kg, scope_ticker)
-            if intent is not None:
-                return self._json({"route": _legacy.GENERAL_ROUTE, "ticker": None,
-                                   "candidates": [], "intent": intent.kind})
-            return self._json({
-                "route": routing.route.name,
-                "ticker": routing.ticker,
-                "cik": routing.cik,
-                "candidates": list(routing.candidates),
-            })
+            return self._json(_legacy.route_summary(
+                _legacy.route_scope(question, self.kg, scope_ticker)))
         if p.startswith("/api/company/"):
             ticker = p.split("/api/company/")[1].split("/")[0].split("?")[0].upper()
             if ticker and ticker.isalpha():

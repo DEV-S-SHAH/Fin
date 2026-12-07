@@ -329,9 +329,9 @@ class ImpossiblePeriodTests(unittest.TestCase):
     def test_a_period_after_the_filings_own_is_not_a_fact(self):
         fped = date(2020, 12, 31)
         row = ("m-real", "Gross Profit (FY2020)", "income_statement", "FY",
-               date(2020, 12, 31), 366, 6630.0, "USD", "f-10k-2020", "10-K", fped)
+               date(2020, 12, 31), 366, 6630.0, "USD", "f-10k-2020", "10-K", fped, 2020)
         bogus = ("m-bogus", "Gross Margin (FY2066)", "income_statement", "FY",
-                 date(2066, 12, 31), 365, 2066.0, "USD", "f-10k-2020", "10-K", fped)
+                 date(2066, 12, 31), 365, 2066.0, "USD", "f-10k-2020", "10-K", fped, 2066)
         store = _Store([])
         store.kg = _RowsGraph([row, bogus])
         store._facts = {}

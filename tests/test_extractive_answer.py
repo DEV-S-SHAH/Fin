@@ -14,7 +14,8 @@ from __future__ import annotations
 import unittest
 
 from sandbox_engine.provenance import REFUSED, EvidenceRef, SECGradingAdapter
-from sandbox_engine.query_ui import extractive_answer, readable_evidence
+from sandbox_engine.answer_outcome import readable_evidence
+from sandbox_engine.query_ui import extractive_answer
 
 QUESTION = "What was Apple's total net sales in fiscal 2026?"
 

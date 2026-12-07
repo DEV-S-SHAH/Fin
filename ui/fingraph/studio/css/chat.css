@@ -718,6 +718,24 @@ a.srccard:focus-visible { border-color: var(--accent); }
 
 .source__type { font-size: var(--text-xs); color: var(--text-muted); flex: 0 0 auto; }
 
+/* The tag retrieval assigned to the cited line, in the provenance colours. Data, so mono uppercase. */
+.source__prov {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.source__prov--stated { color: var(--green); }
+.source__prov--derived { color: #60a5fa; }
+.source__prov--inferred { color: var(--amber); }
+.source__prov--external { color: #a78bfa; }
+.source__prov--gap { color: var(--red); }
+
+.retrieved { margin-top: var(--sp-3); }
+.retrieved > summary { cursor: pointer; font-size: var(--text-sm); color: var(--text-muted); }
+.source--retrieved { cursor: default; }
+
 .prov-row {
   display: flex;
   gap: var(--sp-3);
@@ -2788,6 +2806,10 @@ a.srcrow__main:focus-visible { outline: 2px solid var(--border-focus); outline-o
 .provline__fact { font-weight: 600; color: var(--text); }
 
 .provline__verdict { color: var(--text-muted); }
+
+.provline__omitted { color: var(--text); }
+
+.provline__omitted strong { font-weight: 600; }
 
 .provline__verdict strong { color: var(--text); font-weight: 600; }
 

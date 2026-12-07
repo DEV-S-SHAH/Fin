@@ -227,6 +227,74 @@ class AskPipelineTests(unittest.TestCase):
                 events = [e for e, _ in self.ask_sse(question)]
                 self.assertNotIn("followups", events)
 
+    # -- slice 8: refusals and direct answers arrive the same on both ----------
+
+    def assert_same_outcome(self, question: str, **extra) -> tuple[dict, dict]:
+        """Like :meth:`assert_transports_agree`, for outcomes with sparse payloads.
+
+        The stream always says ``route``, ``ticker`` and ``graph_metrics``; where
+        JSON omits one, only the stream's extra field is ignored.
+        """
+        as_json = self.ask_json(question, **extra)
+        as_sse = self.sse_done(question, **extra)
+        left = {k: v for k, v in as_json.items() if k not in _TIMING}
+        right = {k: v for k, v in as_sse.items() if k not in _TIMING}
+        for key in ("route", "ticker", "graph_metrics"):
+            if key not in left:
+                right.pop(key, None)
+        if "status" not in left and right.get("status") == "complete":
+            right.pop("status")
+        self.assertEqual(right, left)
+        return as_json, as_sse
+
+    def test_both_transports_give_the_same_direct_answer(self):
+        as_json, as_sse = self.assert_same_outcome("What is EBITDA?")
+        self.assertEqual(as_json["route"], "GENERAL")
+        self.assertIn("provenance_summary", as_sse)
+
+    def test_both_transports_ask_for_a_company_the_same_way(self):
+        as_json, as_sse = self.assert_same_outcome("what was net sales in 2024?")
+        self.assertEqual(as_json["status"], "ambiguous")
+        self.assertEqual((as_sse["route"], as_sse["ticker"]), ("AMBIGUOUS", None))
+
+    def test_both_transports_report_an_unregistered_company(self):
+        none_feed = (_FIXTURE.parent / "edgar_company_none.atom").read_bytes()
+        index = CompanyIndex.from_sec_payload(json.loads(_FIXTURE.read_text()))
+        set_default_resolver(CompanyResolver(index=index, edgar_fetch=lambda n: none_feed))
+        self.addCleanup(setUpModule)
+        as_json, _ = self.assert_same_outcome("What does OpenAI do?")
+        self.assertEqual(as_json["status"], "unregistered")
+
+    def test_a_multi_company_refusal_names_no_single_company_on_either_transport(self):
+        with _edgar():
+            _, as_sse = self.assert_same_outcome("compare snowflake and apple revenue")
+            start = [d for e, d in self.ask_sse("compare snowflake and apple revenue")
+                     if e == "status" and d.get("step") == "start"]
+        self.assertEqual(as_sse["status"], "multi_company")
+        self.assertIsNone(as_sse["ticker"])
+        self.assertEqual([d.get("ticker") for d in start], [None])
+
+    def test_both_transports_give_the_same_known_company_answer(self):
+        held = lambda kg, ticker: True
+        with _edgar(), patch("sandbox_engine.router.graph_has_company", held), \
+                patch("sandbox_engine.scope.graph_has_company", held):
+            as_json, _ = self.assert_same_outcome("What are Snowflake's main business risks?")
+        self.assertEqual(as_json["route"], "KNOWN")
+
+    def test_a_degraded_answer_gets_no_follow_ups_over_json(self):
+        with _edgar(error=ValueError("unreadable page")):
+            as_json = self.ask_json("What are Snowflake's main business risks?")
+        self.assertTrue(as_json["degraded"])
+        self.assertEqual(as_json["followups"], [])
+
+    def test_a_live_filing_answer_lists_its_sentence_verdicts_like_any_other(self):
+        with _edgar():
+            as_json = self.ask_json("What are Snowflake's main business risks?")
+        self.assertEqual(as_json["route"], "COLD_START")
+        self.assertIsInstance(as_json["provenance"], list)
+        self.assertTrue(as_json["provenance"])
+        self.assertEqual({"text", "provenance", "cites"} - set(as_json["provenance"][0]), set())
+
     # -- slice 3: a run that fell back says so, a clean run does not ---------
 
     def test_an_unexpected_fetch_failure_is_flagged_degraded_on_both_transports(self):
@@ -276,6 +344,11 @@ class RouteProbeTests(unittest.TestCase):
         """"what does it do" names no company; the session's pinned issuer is the subject."""
         got = self.probe("what does it do", scope_ticker="SNOW")
         self.assertEqual((got["route"], got["ticker"]), ("COLD_START", "SNOW"))
+
+    def test_the_probe_does_not_pick_one_of_several_companies(self):
+        got = self.probe("compare snowflake and apple revenue")
+        self.assertEqual((got["route"], got["ticker"]), ("AMBIGUOUS", None))
+        self.assertEqual({c["ticker"] for c in got["candidates"]}, {"SNOW", "AAPL"})
 
     def test_the_probe_matches_the_route_the_ask_then_takes(self):
         ask = AskPipelineTests("test_a_pinned_issuer_and_fiscal_filters_reach_both_transports")

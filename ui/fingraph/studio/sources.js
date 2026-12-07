@@ -127,9 +127,10 @@ const KINDS = {
 function provenanceSummary(res, cards) {
   const list = Array.isArray(cards) ? cards : [];
   const filings = list.filter((c) => c.kind === "filing");
+  const tags = res && res.provenance_summary && res.provenance_summary.tags || null;
   const mix = res && res.provenance_mix || {};
-  const calculated = (mix.DERIVED || 0) + (mix.INFERRED || 0);
-  const reported = mix.STATED || 0;
+  const calculated = tags ? tags.DERIVED || 0 : (mix.DERIVED || 0) + (mix.INFERRED || 0);
+  const reported = tags ? tags.STATED || 0 : mix.STATED || 0;
   const docs = list.length;
   let kind;
   if (res && res.route === "GENERAL") kind = "general";

@@ -34,7 +34,7 @@ class CanonicalLoadTest(unittest.TestCase):
         self.assertEqual(counts["MetricFact"], 2)       # one table row, one XBRL fact
         self.assertEqual(counts["NarrativeChunk"], 2)
         self.assertEqual(counts["SUBMITTED"], 1)
-        self.assertEqual(counts["REPORTS_METRIC"], 1)
+        self.assertEqual(counts["REPORTS_METRIC"], 2)   # every fact, table or XBRL, has its filing
         self.assertEqual(counts["HAS_CHUNK"], 2)
 
     def test_table_and_xbrl_facts_share_one_table_with_provenance(self) -> None:
@@ -64,7 +64,7 @@ class CanonicalLoadTest(unittest.TestCase):
         load(self.db, stage(self.tmp, make_result("AAPL", "0000320193"), name="a"))
         again = load(self.db, stage(self.tmp, make_result("AAPL", "0000320193"), name="b"))
         self.assertEqual(again["counts"]["MetricFact"], 2)
-        self.assertEqual(again["counts"]["REPORTS_METRIC"], 1)
+        self.assertEqual(again["counts"]["REPORTS_METRIC"], 2)
 
     def test_a_second_company_adds_only_its_own_rows(self) -> None:
         load(self.db, stage(self.tmp, make_result("AAPL", "0000320193"), name="a"))
@@ -96,12 +96,18 @@ class ExplainedByTest(unittest.TestCase):
             "RETURN m.ticker, c.ticker, c.item_code, e.method, e.score, m.fact_origin")
 
     def test_a_metric_links_to_the_mdna_passage_that_names_it(self) -> None:
-        got = self.edges()
-        self.assertEqual(len(got), 1)
-        m_ticker, c_ticker, item, method, score, origin = got[0]
+        table = [e for e in self.edges() if e[5] == "table"]
+        self.assertEqual(len(table), 1)
+        m_ticker, c_ticker, item, method, score, origin = table[0]
         self.assertEqual((m_ticker, c_ticker, item), ("AAPL", "AAPL", "7"))
         self.assertEqual((method, origin), ("label-match", "table"))
         self.assertGreaterEqual(score, 1.0)
+
+    def test_an_xbrl_fact_links_by_its_canonical_metric(self) -> None:
+        xbrl = [e for e in self.edges() if e[5] == "xbrl"]
+        self.assertTrue(xbrl)
+        self.assertEqual({e[3] for e in xbrl}, {"topic-match"})
+        self.assertEqual({(e[0], e[1]) for e in xbrl}, {("AAPL", "AAPL"), ("MSFT", "MSFT")})
 
     def test_no_edge_ever_crosses_issuers(self) -> None:
         self.assertTrue(all(m == c for m, c, *_ in self.edges()))

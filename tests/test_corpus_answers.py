@@ -204,8 +204,9 @@ class CorpusScopeTests(unittest.TestCase):
         self.assertNotIn("Item 7", unquoted('What is "Item 7"?'))
         self.assertIn("Zorblax", unquoted("How many 8-Ks did Zorblax file?"))
 
-    def test_route_intent_sends_a_corpus_question_to_the_corpus_scope(self):
-        intent, routing = q.route_intent("How many 8-K filings are in the corpus for each company?", self.kg)
+    def test_route_scope_sends_a_corpus_question_to_the_corpus_scope(self):
+        decision = q.route_scope("How many 8-K filings are in the corpus for each company?", self.kg)
+        intent, routing = decision.intent, decision.routing
         self.assertIsNotNone(intent)
         self.assertEqual(intent.kind, "corpus_scope")
 

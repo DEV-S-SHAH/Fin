@@ -15,9 +15,11 @@ What this builds, deterministically and with no model:
 * margins and free cash flow are ``DERIVED``, with the arithmetic spelled out;
 * a line the graph does not hold is ``GAP`` -- shown as missing, never filled.
 
-Period labels live in the metric names (``Net Sales (FY2024)``,
-``Net Sales (FY-2024-09-28)``, ``Net Sales (2025-09-27)``, and quarter forms
-like ``(3M-FY2024)``). Only annual labels are used; a dated label is mapped to
+The period is in the metric's ``period_code``/``period_end``/``fiscal_year``
+and is rebuilt here as the label this module ranks (``FY2024``,
+``FY-2024-09-28``, ``2025-09-27``, and quarter forms like ``3M-2025-12-27``);
+older graphs carried it in the name (``Net Sales (FY2024)``) and still read.
+Only annual labels are used; a dated label is mapped to
 the fiscal year whose year end is nearest that date, using the company's own
 fiscal year-end month, so 52/53-week years (Apple, NVIDIA) land correctly.
 
@@ -96,11 +98,35 @@ _DATED = re.compile(r"^(?:FY-)?(\d{4})-(\d{2})-(\d{2})$")
 
 _QUERY = """
 MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing)-[r:REPORTS_METRIC]->(m:MetricFact)
-WHERE f.form_type = '10-K'
+WHERE f.form_type = '10-K' AND m.fact_origin = 'table'
   AND m.statement_category IN ['income_statement', 'balance_sheet', 'cash_flow']
 RETURN m.canonical_name AS name, r.value AS value, r.currency AS currency,
-       f.id AS filing_id, f.fiscal_year AS filing_fy, f.filing_date AS filed
+       f.id AS filing_id, f.fiscal_year AS filing_fy, f.filing_date AS filed,
+       m.period_code AS code, m.period_end AS period_end, m.period_days AS days,
+       m.fiscal_year AS fiscal_year
 """
+
+
+def period_label(code: Any, end: Any, days: Any, fiscal_year: Any) -> str:
+    """The period of a fact as a label this module reads: ``FY2025``, ``FY-2025-09-27``,
+    ``2025-09-27`` or a quarter form (``3M-2025-12-27``), from the structured period columns.
+
+    The period is not in the metric's name any more, so the label is rebuilt:
+    a year header that printed no date is ``FY<year>``; an annual column with a
+    banner is ``FY-<end>``; a point in time, and an annual column that carried no
+    banner (zero days), is the bare date. ``""`` for a period this summary does
+    not use.
+    """
+    stamp = end.isoformat() if isinstance(end, (dt.date, dt.datetime)) else str(end or "")
+    stamp = "" if stamp.startswith("0001-01-01") else stamp[:10]
+    code = str(code or "")
+    if code in ("3M", "6M", "9M"):
+        return f"{code}-{stamp}" if stamp else ""
+    if code == "FY":
+        if not stamp:
+            return f"FY{int(fiscal_year)}" if isinstance(fiscal_year, int) and fiscal_year > 0 else ""
+        return f"FY-{stamp}" if days else stamp
+    return stamp if code == "instant" else ""
 
 
 def _year_end(year: int, month: int) -> dt.date:
@@ -163,14 +189,22 @@ def summarize(rows: Iterable[dict], fye_month: int | None, years: int = 4) -> di
     found: dict[tuple[str, int], dict[float, dict]] = {}
     currencies: set[str] = set()
     for row in rows:
-        match = _SUFFIX.match(str(row.get("name") or ""))
-        if not match:
+        base = str(row.get("name") or "")
+        if "code" in row:
+            period = period_label(row.get("code"), row.get("period_end"), row.get("days"), row.get("fiscal_year"))
+        else:
+            # A row from a graph built before the period moved out of the name.
+            match = _SUFFIX.match(base)
+            if not match:
+                continue
+            base, period = match.group("base"), match.group("period")
+        if not period:
             continue
-        item = _NAME_TO_ITEM.get(match.group("base"))
+        item = _NAME_TO_ITEM.get(base)
         value = row.get("value")
         if item is None or not isinstance(value, (int, float)):
             continue
-        fy = fiscal_year_of_label(match.group("period"), fye_month)
+        fy = fiscal_year_of_label(period, fye_month)
         if fy is None:
             continue
         filing_fy = row.get("filing_fy")
@@ -180,7 +214,7 @@ def summarize(rows: Iterable[dict], fye_month: int | None, years: int = 4) -> di
             currencies.add(str(row["currency"]))
         source = {"filing_id": row.get("filing_id"), "form": "10-K",
                   "fiscal_year": row.get("filing_fy"), "filed": _iso(row.get("filed"))}
-        label_rank = _LABEL_RANK[item.statement].get(_label_kind(match.group("period")))
+        label_rank = _LABEL_RANK[item.statement].get(_label_kind(period))
         if label_rank is None:
             continue
         by_value = found.setdefault((item.key, fy), {})
@@ -279,7 +313,8 @@ def build_summary(kg: Any, ticker: str, years: int = 4) -> dict | None:
         return None
     name, fye_month = company[0][0], company[0][1]
     raw = kg.execute(_QUERY, {"ticker": ticker})
-    keys = ("name", "value", "currency", "filing_id", "filing_fy", "filed")
+    keys = ("name", "value", "currency", "filing_id", "filing_fy", "filed",
+            "code", "period_end", "days", "fiscal_year")
     rows = [dict(zip(keys, r)) if not isinstance(r, dict) else r for r in raw]
     out = summarize(rows, int(fye_month) if fye_month else None, years)
     out.update({"ticker": ticker, "company": name, "fiscal_year_end_month": fye_month})

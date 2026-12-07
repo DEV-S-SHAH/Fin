@@ -45,6 +45,7 @@ __all__ = [
     "MAX_CHUNK_CHARS",
     "MAX_EVENTS",
     "MIN_CHUNK_CHARS",
+    "COVER_BOILERPLATE_MAX_CHARS",
     "DATA_DIR",
     "FINGRAPH_DATA_DIR",
     "FORM_FOLDERS",
@@ -96,18 +97,27 @@ COPY_THRESHOLD = 250
 MAX_CHUNK_CHARS = 2000
 MIN_CHUNK_CHARS = 40
 
+#: A chunk shorter than this that sits on the cover page (before the first SEC
+#: item heading) or merely repeats an item heading is boilerplate -- "(Exact name
+#: of registrant as specified in its charter)", "No", "Item 9.01 Financial
+#: Statements and Exhibits." -- and is not indexed. Short prose *inside* an item
+#: is kept: "Operating income included a favorable foreign currency impact of
+#: 2%." is 68 characters of MD&A evidence.
+COVER_BOILERPLATE_MAX_CHARS = 80
+
 #: Cap on 8-K ``Item`` events per filing. Bounds a pathological document that
 #: cross-references item codes in running text.
 MAX_EVENTS = 32
 
-#: ``True`` makes the reporting period part of ``Metric`` identity, written
-#: into ``canonical_name`` as ``"Net Sales (3M-2026-03-28)"``.
+#: ``True`` makes the reporting period part of a metric node's *identity* (its
+#: registry scope), so one node holds one period's value.
 #:
-#: This is a deliberate trade of node count for comparative data.
-#: ``REPORTS_METRIC`` carries a single ``value``, so a 10-K showing three years
-#: of Net Sales needs three distinct ``Metric`` nodes. With ``False`` you get a
-#: clean one-node-per-concept taxonomy and the comparative columns overwrite
-#: each other, losing two years of every line.
+#: The period is **not** written into ``canonical_name``: the name is the line
+#: item ("Net Sales") and the period is in ``period_code``, ``period_end`` and
+#: ``fiscal_year``. ``REPORTS_METRIC`` carries a single ``value``, so a 10-K
+#: showing three years of Net Sales needs three distinct nodes; with ``False``
+#: the comparative columns would overwrite each other and lose two years of
+#: every line.
 #:
 #: The period is keyed on its end date rather than the fiscal year and quarter
 #: it implies, because a fiscal year holds up to four quarters: ``3M-FY2026``

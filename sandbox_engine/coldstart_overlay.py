@@ -42,7 +42,8 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable, Optional
 
 from .derived_metrics import derive_metrics
-from .edgar_submissions import entity_profile, fetch_submissions
+from .edgar_submissions import entity_profile
+from .edgar_submissions import fetch_submissions as fetch_submissions_document
 from .query_plan import Issuer
 from .tier1_fetch import (
     MAX_SOCKET_TIMEOUT_SECONDS,
@@ -153,7 +154,7 @@ def _live_payload(cik: str, budget: float, socket_timeout: float) -> dict[str, A
 
 def _live_submissions(cik: str, budget: float, socket_timeout: float) -> dict[str, Any]:
     fetcher = SECRuntimeFetcher(total_budget=budget, socket_timeout=socket_timeout)
-    return fetch_submissions(cik, get=lambda url, _timeout: fetcher.get_budgeted(url))
+    return fetch_submissions_document(cik, get=lambda url, _timeout: fetcher.get_budgeted(url))
 
 
 #: The share of the budget the submissions document may take. The facts are the answer;

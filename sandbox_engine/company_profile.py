@@ -38,7 +38,8 @@ from .company_resolver import (
     CompanyRecord,
 )
 from . import sec_http, yahoo
-from .general_answer import _external_grade, _verdict_rows
+from .answer_outcome import answer_outcome
+from .general_answer import _external_grade
 
 __all__ = [
     "PROFILE_ROUTE",
@@ -254,42 +255,23 @@ def build_profile_payload(
     text = "\n".join(lines)
 
     graded = _external_grade(text, claims, reason="SEC registry or public web source, not the filed corpus")
-    return {
-        "question": question,
-        "text": text,
-        "answer": text,
-        "reasoning": "",
-        "grounded": False,
-        "used_tags": [],
-        "tag_map": {},
-        "context_entities": 0,
-        "context_edges": 0,
-        "flow": "\n".join([
+    return answer_outcome(
+        question, text, route=PROFILE_ROUTE, ticker=ticker or None, graded=graded, sources=sources,
+        graph=({"seeds": [ticker],
+                "nodes": [{"id": ticker, "name": name, "type": "Company",
+                           "description": "; ".join(claims[:2])}],
+                "edges": []} if ticker else None),
+        # One identity node is not retrieved context.
+        context_entities=0,
+        flow="\n".join([
             "FLOW (company profile — no graph analysis):",
             f"  Question: {question}",
             f"  ├─ Company: {name}" + (f" ({ticker})" if ticker else ""),
             "  └─ Answered by: SEC registry + web profile",
         ]),
-        "graph": ({"seeds": [ticker],
-                   "nodes": [{"id": ticker, "name": name, "type": "Company",
-                              "description": "; ".join(claims[:2])}],
-                   "edges": []} if ticker else None),
-        "route": PROFILE_ROUTE,
-        "intent": "profile",
-        "ticker": ticker or None,
-        "entity_name": name,
-        "answered_by": "profile",
-        "rag_backend": "direct",
-        "rag_model": "deterministic",
-        "gap": False,
-        "verdict": graded.verdict,
-        "provenance_mix": graded.mix,
-        "provenance": _verdict_rows(graded),
-        "invented_tags": [],
-        "ungrounded_figures": [],
-        "misattributed": [],
-        "violations": graded.violations(),
-        "evidence_refs": [],
-        "sources": sources,
-        "background_task_scheduled": False,
-    }
+        intent="profile",
+        entity_name=name,
+        answered_by="profile",
+        rag_backend="direct",
+        rag_model="deterministic",
+    )
