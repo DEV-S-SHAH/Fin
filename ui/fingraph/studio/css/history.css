@@ -903,3 +903,6 @@
 }
 
 .account__out svg { width: 15px; height: 15px; }
+
+/* Without this the grid column grows to its widest child and overflows the card. */
+.history__bottom { grid-template-columns: minmax(0, 1fr); }

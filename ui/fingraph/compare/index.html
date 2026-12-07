@@ -226,7 +226,7 @@
       </div>
 
       <div class="compare-tabs" role="tablist" aria-label="Comparison views">
-        <button class="tab tab--compare" role="tab" data-tab="comparison" aria-selected="true">AI Comparison</button>
+        <button class="tab tab--compare" role="tab" data-tab="comparison" aria-selected="true">Comparison</button>
         <button class="tab tab--compare" role="tab" data-tab="graph" aria-selected="false">Graph</button>
       </div>
 
@@ -234,12 +234,7 @@
         <div class="tabpanel tabpanel--compare" id="tab-comparison" role="tabpanel" tabindex="0">
           <div class="compare-table-wrapper">
             <table class="compare-table" id="metrics-table">
-              <thead>
-                <tr>
-                  <th scope="col">Aspect</th>
-                  <th scope="col" colspan="3">Details</th>
-                </tr>
-              </thead>
+              <thead id="metrics-head"></thead>
               <tbody id="metrics-body"></tbody>
             </table>
           </div>

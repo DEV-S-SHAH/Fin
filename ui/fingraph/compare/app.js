@@ -10,6 +10,7 @@ import { GraphView } from "/static/graph.js";
 import { set, setCollection, state, subscribe } from "/static/store.js";
 import {
   $,
+  announce,
   clear,
   debounce,
   el,
@@ -18,12 +19,20 @@ import {
   savePref,
   toast,
   typeColor,
-  stampLogos
+  stampLogos,
+  md
 } from "/static/util.js";
 const DEFAULT_TICKERS = ["AAPL", "MSFT", "NVDA"];
+const METRICS = [
+  ["Total revenue", "total revenue"],
+  ["Gross margin", "gross margin"],
+  ["Operating income", "operating income"],
+  ["Net income", "net income"],
+  ["Total assets", "total assets"]
+];
 class CompareApp {
-  companyData;
-  comparisonAnswer;
+  results;
+  run;
   entityTerm;
   graph;
   selectedTickers;
@@ -40,8 +49,8 @@ class CompareApp {
     });
     this.entityTerm = "";
     this.selectedTickers = [...DEFAULT_TICKERS];
-    this.companyData = {};
-    this.comparisonAnswer = null;
+    this.results = [];
+    this.run = 0;
   }
   async start() {
     stampLogos();
@@ -236,96 +245,95 @@ class CompareApp {
     }
   }
   #onSelectorChange() {
-    const selects = $$(".compare-select");
-    this.selectedTickers = Array.from(selects).map((s) => s.value).filter(Boolean);
-    this.#updateTableHeaders();
-  }
-  #updateTableHeaders() {
-    const tickers = this.selectedTickers;
-    const metricHeaders = ["AAPL", "MSFT", "NVDA"];
-    const segmentHeaders = ["AAPL", "MSFT", "NVDA"];
-    for (let i = 0; i < 3; i++) {
-      const col = $(`#metrics-col-${["aapl", "msft", "nvda"][i]}`);
-      if (col) col.textContent = tickers[i] || `Company ${i + 1}`;
-    }
-    for (let i = 0; i < 3; i++) {
-      const col = $(`#segments-col-${["aapl", "msft", "nvda"][i]}`);
-      if (col) col.textContent = tickers[i] || `Company ${i + 1}`;
-    }
+    const selects = [...document.querySelectorAll(".compare-select")];
+    this.selectedTickers = [...new Set(selects.map((s) => s.value).filter(Boolean))];
   }
   async #runComparison() {
-    if (this.selectedTickers.length === 0) return;
-    const question = `Compare ${this.selectedTickers.join(" vs ")} across revenue, profit margins, and key metrics`;
-    try {
-      const result = await askJson(question);
-      this.comparisonAnswer = result;
-      await this.#updateGraphForComparison();
-      this.#renderComparisonFromAnswer(result);
-    } catch (error) {
-      toast(`comparison failed: ${error.message}`, "bad");
-    }
+    const tickers = [...this.selectedTickers];
+    if (tickers.length === 0) return;
+    const run = ++this.run;
+    this.results = [];
+    const cells = this.#renderGrid(tickers);
+    this.#updateGraphForComparison();
+    await Promise.all(tickers.map(async (ticker) => {
+      for (const [label, metric] of METRICS) {
+        let result = null;
+        let failure = "";
+        try {
+          result = await askJson(`What was ${ticker}'s ${metric} in the latest fiscal year?`);
+          if (result.ticker && result.ticker !== ticker) {
+            failure = `The answer was about ${result.ticker}, so it is not shown.`;
+          }
+        } catch (error) {
+          failure = `Could not get an answer: ${error.message}`;
+        }
+        if (run !== this.run) return;
+        const cell = cells.get(`${ticker} ${metric}`);
+        if (failure) cell.replaceChildren(el("p", { class: "compare-error", text: failure }));
+        else {
+          this.results.push({ ticker, label, result });
+          this.#renderCell(cell, result);
+        }
+      }
+    }));
+    if (run === this.run) announce("Comparison ready");
   }
-  #renderComparisonFromAnswer(result) {
-    const body = clear($("metrics-body"));
-    const tickers = this.selectedTickers;
-    const row = document.createElement("tr");
-    const cells = [
-      el("td", { class: "compare-table__metric", text: "GraphRAG Comparison" }),
-      el("td", { class: "compare-table__value", text: result.text || result.answer || "Loading...", colspan: 3, style: "text-align:left; font-size: 0.9rem; line-height: 1.5;" })
-    ];
-    row.append(...cells);
-    body.append(row);
-    const addRow = (label, value) => body.append(el("tr", {}, [
-      el("td", { class: "compare-table__metric", text: label }),
-      el("td", { class: "compare-table__value", text: value, colspan: 3 })
+  #renderGrid(tickers) {
+    clear($("metrics-head")).append(el("tr", {}, [
+      el("th", { scope: "col", text: "Metric" }),
+      ...tickers.map((ticker) => el("th", { scope: "col", text: ticker }))
     ]));
-    if (result.verdict) addRow("Verdict", result.verdict);
-    if (Object.keys(result.provenance_mix || {}).length) {
-      addRow("Provenance Mix", Object.entries(result.provenance_mix).map(([k, v]) => `${k}: ${v}`).join(", "));
+    const cells = /* @__PURE__ */ new Map();
+    const body = clear($("metrics-body"));
+    for (const [label, metric] of METRICS) {
+      const row = el("tr", {}, el("th", { scope: "row", class: "compare-table__metric", text: label }));
+      for (const ticker of tickers) {
+        const cell = el("td", { class: "compare-table__value" }, el("p", { class: "compare-pending", text: "Asking\u2026" }));
+        cells.set(`${ticker} ${metric}`, cell);
+        row.append(cell);
+      }
+      body.append(row);
     }
-    if (result.used_tags?.length) addRow("Citations", result.used_tags.join(", "));
-    if (result.graph_metrics) {
-      addRow("Graph Retrieved", `${result.graph_metrics.node_count} nodes, ${result.graph_metrics.edge_count} edges`);
+    return cells;
+  }
+  /** Answer, verdict, tags and sources, all as retrieval and the grader issued them. */
+  #renderCell(cell, result) {
+    const answer = el("div", { class: "compare-answer" });
+    answer.innerHTML = md(result.text || result.answer || "");
+    const used = new Set(result.used_tags || []);
+    const sources = (result.sources || []).filter((s) => used.has(s.tag));
+    const tag = (name, text = name) => el("span", { class: "compare-tag", "data-provenance": name, text });
+    cell.replaceChildren(answer, el("p", { class: "compare-tags" }, [
+      result.verdict ? el(
+        "span",
+        { class: `verdict verdict--${result.verdict} compare-verdict` },
+        el("span", { class: "verdict__label", text: result.verdict })
+      ) : null,
+      ...Object.keys(result.provenance_mix || {}).map((name) => tag(name))
+    ].filter(Boolean)));
+    if (sources.length) {
+      cell.append(el("details", { class: "compare-sources" }, [
+        el("summary", { text: `Sources: ${sources.map((s) => s.tag).join(", ")}` }),
+        ...sources.map((s) => el("p", {}, [
+          tag(s.provenance, `${s.tag} ${s.provenance}`),
+          ` ${s.quote} (${s.ticker} ${s.form} FY${s.fiscal_year}, filed ${s.filing_date})`
+        ]))
+      ]));
     }
   }
-  #renderMetricsTable() {
-  }
-  #renderSegmentsTable() {
-    const body = clear($("#segments-body"));
-    const tickers = this.selectedTickers;
-    const allSegments = /* @__PURE__ */ new Set();
-    for (const ticker of tickers) {
-      const data = this.companyData[ticker]?.fundamentals || {};
-    }
-    const row = document.createElement("tr");
-    row.innerHTML = '<td colspan="4" style="text-align:center;color:var(--color-text-muted);padding:32px;">Segment breakdown requires additional API data. Showing key segment metrics from filings.</td>';
-    body.append(row);
-  }
-  #renderFilingsComparison() {
-    const host = clear($("#filings-comparison"));
-    const tickers = this.selectedTickers;
-    for (const ticker of tickers) {
-      const data = this.companyData[ticker]?.graph_info || {};
-      const filings = data.filings || [];
-      const section = el("div", { class: "filings-company-section" }, [
-        el("h3", { class: "filings-company-title", text: `${ticker} Recent Filings` }),
-        filings.length > 0 ? el("table", { class: "filings-mini-table" }, [
-          el("thead", {}, el("tr", {}, [
-            el("th", { text: "Form" }),
-            el("th", { text: "Fiscal Year" }),
-            el("th", { text: "Period" }),
-            el("th", { text: "Period End" })
-          ])),
-          el("tbody", {}, ...filings.slice(0, 5).map((f) => el("tr", {}, [
-            el("td", { class: "form-type", text: f.form }),
-            el("td", { text: f.fiscal_year }),
-            el("td", { text: f.period === "FY" ? "Full Year" : "Q" + f.period }),
-            el("td", { text: formatDate(f.period_end) })
-          ])))
-        ]) : el("p", { class: "filings-empty", text: "No filing data in graph" })
-      ]);
-      host.append(section);
-    }
+  #exportCsv() {
+    if (!this.results.length) return toast("nothing to export yet", "bad");
+    const cell = (value) => `"${String(value ?? "").replace(/^[=+@-]/, "'$&").replace(/"/g, '""')}"`;
+    const rows = [["ticker", "metric", "verdict", "answer", "sources"], ...this.results.map(({ ticker, label, result }) => [
+      ticker,
+      label,
+      result.verdict,
+      result.text || result.answer,
+      (result.sources || []).filter((s) => result.used_tags?.includes(s.tag)).map((s) => `${s.tag} ${s.provenance}: ${s.quote} (${s.form} filed ${s.filing_date})`).join("; ")
+    ])];
+    const url = URL.createObjectURL(new Blob([rows.map((r) => r.map(cell).join(",")).join("\n")], { type: "text/csv" }));
+    el("a", { href: url, download: `compare_${this.selectedTickers.join("_")}.csv` }).click();
+    URL.revokeObjectURL(url);
   }
   async #updateGraphForComparison() {
     if (this.selectedTickers.length > 0) {
@@ -434,6 +442,7 @@ class CompareApp {
     });
     $("theme-btn").addEventListener("click", () => this.toggleTheme());
     $("compare-run")?.addEventListener("click", () => this.#runComparison());
+    $("compare-export")?.addEventListener("click", () => this.#exportCsv());
     for (const tab of document.querySelectorAll(".tab--compare[data-tab]")) {
       tab.addEventListener("click", () => this.#showCompareTab(tab.dataset.tab));
     }
@@ -484,11 +493,5 @@ function formatPct(num) {
   const sign = num >= 0 ? "+" : "";
   return `${sign}${num.toFixed(2)}%`;
 }
-function formatDate(timestamp) {
-  if (!timestamp) return "\u2014";
-  const date = timestamp > 1e10 ? new Date(timestamp) : new Date(timestamp * 1e3);
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
-const $$ = (sel, ctx = document) => [...ctx.querySelectorAll(sel)];
 const app = new CompareApp();
 app.start();

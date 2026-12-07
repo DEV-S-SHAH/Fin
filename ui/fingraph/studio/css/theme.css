@@ -556,7 +556,7 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
   .app .workspace--single { grid-template-columns: minmax(0, 1fr); }
   .app .workspace--split { grid-template-columns: minmax(0, 1fr) var(--panel-gap) var(--w-qa); }
   .app .workspace--compare {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     grid-template-rows: auto minmax(0, 1fr);
     column-gap: var(--panel-gap);
   }
@@ -573,8 +573,24 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 .tabpanel--compare { padding: 16px 24px; }
 .workspace--compare > .splitter { display: none; }
 .compare-select { height: 36px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface-2); color: var(--text); }
-.compare-table__metric { width: 25%; vertical-align: top; color: var(--text-muted); }
-.compare-table__value { white-space: pre-line; overflow-wrap: anywhere; }
+.compare-table-wrapper { overflow-x: auto; }
+.compare-table .compare-table__metric { vertical-align: top; color: var(--text-muted); background: none; position: static; }
+.compare-table th, .compare-table td { padding: 12px 8px; }
+.compare-table__value { min-width: 180px; vertical-align: top; overflow-wrap: anywhere; }
+.compare-answer p { margin: 0 0 8px; }
+.compare-pending { color: var(--text-muted); }
+.compare-error { color: var(--red); }
+.compare-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
+.verdict.compare-verdict { display: inline-flex; width: auto; margin: 0; padding: 2px 8px; border-radius: 999px; }
+.compare-verdict .verdict__label { font: 600 11px var(--font-mono); }
+.compare-tag { padding: 2px 8px; border-radius: 999px; font: 600 11px var(--font-mono); background: var(--surface-2); }
+.compare-tag[data-provenance="STATED"] { color: var(--green); }
+.compare-tag[data-provenance="DERIVED"] { color: var(--primary); }
+.compare-tag[data-provenance="INFERRED"] { color: var(--amber); }
+.compare-tag[data-provenance="EXTERNAL"] { color: #FF6B35; }
+.compare-tag[data-provenance="GAP"] { color: var(--red); }
+.compare-sources { font-size: 13px; color: var(--text-muted); }
+.compare-sources summary { cursor: pointer; }
 
 /* Phones: compare has no bottom nav, so its two panels stack and scroll. */
 @media (max-width: 859px) {
