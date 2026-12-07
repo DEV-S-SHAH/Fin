@@ -11,7 +11,7 @@ already emitted, and the final verdict per sentence is computed here, by rule,
 from the evidence block and the sentence's own content. The model's own opinion
 of what it said is never consulted.
 
-Five tags, from :data:`EVAL_SET.md`:
+Five tags:
 
 ``STATED``    read directly off a graph node, cited to its Source.
 ``DERIVED``   computed by arithmetic over cited facts, with the arithmetic shown.

@@ -44,10 +44,25 @@ from sandbox_engine import answering
 from sandbox_engine import graph_store
 from sandbox_engine.coldstart_extract import ColdStartExtractor, _norm_text  # noqa: E402
 from sandbox_engine.fact_resolver import resolve_fact_answer  # noqa: E402
-from sandbox_engine.eval_set import prose_defects  # noqa: E402
-from sandbox_engine.provenance import EvidenceRef, build_evidence, citation_tags, serialise_evidence_refs  # noqa: E402
+from sandbox_engine.provenance import CITATION_RE, EvidenceRef, build_evidence, citation_tags, serialise_evidence_refs  # noqa: E402
 from sandbox_engine.qa_eval import QUESTIONS, grade, norm  # noqa: E402
 from sandbox_engine.router import EntityRoute, route_query  # noqa: E402
+
+#: Machinery that must never leak into answer prose (ADR-0010).
+_PROSE_DEFECTS = (
+    ("provenance label", re.compile(r"\b(?:STATED|DERIVED|INFERRED|EXTERNAL)\s*[\u00b7|:]\s")),
+    ("code fence", re.compile(r"```")),
+    ("evidence header", re.compile(r"EVIDENCE\s+[\u2014-]\s+every line")),
+    ("json fragment", re.compile(r"\{\s*\"[^\"]+\"\s*:")),
+    ("placeholder", re.compile(r"(?<![\w'])(?:None|null|nan|undefined|NaN)(?![\w'])")),
+    ("template marker", re.compile(r"<DOT>|\{\{|\}\}|<\w+>")),
+)
+
+
+def prose_defects(text: str) -> tuple[str, ...]:
+    """Names of the machinery leaks in *text*, ignoring citation brackets."""
+    body = CITATION_RE.sub(" ", text or "")
+    return tuple(name for name, rx in _PROSE_DEFECTS if rx.search(body))
 
 OUT = ROOT / "benchmarks" / "results"
 
