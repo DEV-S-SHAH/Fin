@@ -892,9 +892,9 @@ class SegmentResolutionTests(unittest.TestCase):
         seen: list[str] = []
 
         class RecordingGraph(SegmentResolutionTests.FakeGraph):
-            def execute(self, q):
+            def execute(self, q, params=None):
                 seen.append(q)
-                return super().execute(q)
+                return super().execute(q, params)
 
         SourceResolver(RecordingGraph()).sources_for(
             [{"id": "Americas", "name": "Americas", "type": "Segment"}]
@@ -921,7 +921,7 @@ class EvidenceTagAndGroundingTests(unittest.TestCase):
     """
 
     class NoGraph:
-        def execute(self, q):
+        def execute(self, q, params=None):
             return []
 
     def test_tags_are_positional_not_node_ids(self):

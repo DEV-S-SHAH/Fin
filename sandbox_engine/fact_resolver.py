@@ -37,6 +37,7 @@ No model is called anywhere in this module.
 
 from __future__ import annotations
 
+import logging
 import calendar as _calendar
 import re
 import threading
@@ -53,6 +54,8 @@ from .provenance import (
     build_evidence,
     serialise_evidence_refs,
 )
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "Fact",
@@ -286,25 +289,22 @@ class FactStore:
         if key in self._scale:
             return self._scale[key]
         scale: Optional[int] = None
-        try:
-            candidates = [f.value * (10 ** s) for s in (0, 3, 6, 9)]
-            rows = self.kg.execute(
-                "MATCH (fl:Filing {id: $f})-[:CONTAINS_SECTION]->(:Section)"
-                "<-[:REPORTED_IN]-(r:MetricFact) WHERE r.fact_origin = 'xbrl' AND r.value IN $vals "
-                "RETURN DISTINCT r.value, r.scale",
-                {"f": f.filing_id, "vals": candidates},
-            )
-            found = set()
-            for reported, s in rows:
-                if s is None or reported is None:
-                    continue
-                expected = f.value * (10 ** int(s))
-                if abs(float(reported) - expected) <= 1e-9 * max(1.0, abs(expected)):
-                    found.add(int(s))
-            if len(found) == 1:
-                scale = found.pop()
-        except Exception:
-            scale = None
+        candidates = [f.value * (10 ** s) for s in (0, 3, 6, 9)]
+        rows = self.kg.execute(
+            "MATCH (fl:Filing {id: $f})-[:CONTAINS_SECTION]->(:Section)"
+            "<-[:REPORTED_IN]-(r:MetricFact) WHERE r.fact_origin = 'xbrl' AND r.value IN $vals "
+            "RETURN DISTINCT r.value, r.scale",
+            {"f": f.filing_id, "vals": candidates},
+        )
+        found = set()
+        for reported, s in rows:
+            if s is None or reported is None:
+                continue
+            expected = f.value * (10 ** int(s))
+            if abs(float(reported) - expected) <= 1e-9 * max(1.0, abs(expected)):
+                found.add(int(s))
+        if len(found) == 1:
+            scale = found.pop()
         with self._lock:
             self._scale[key] = scale
         return scale
@@ -326,17 +326,15 @@ class FactStore:
             if company is not None and company.fiscal_calendar is not None:
                 fn = company.fiscal_calendar.year_end_date
         except Exception:
+            log.warning("%s", "registry calendar unavailable; using the 10-K period end", exc_info=True)
             fn = None
         if fn is None:
-            try:
-                rows = self.kg.execute(
-                    "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing) "
-                    "WHERE f.form_type = '10-K' "
-                    "RETURN f.fiscal_year, f.period_end_date",
-                    {"t": ticker},
-                )
-            except Exception:
-                rows = []
+            rows = self.kg.execute(
+                "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing) "
+                "WHERE f.form_type = '10-K' "
+                "RETURN f.fiscal_year, f.period_end_date",
+                {"t": ticker},
+            )
             for fy, ped in rows:
                 ped = _as_date(ped)
                 if fy and ped:
@@ -421,16 +419,13 @@ class FactStore:
             )
             out.append(fact)
             by_metric.setdefault(mid, fact)
-        try:
-            seg_rows = self.kg.execute(
-                "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing)-[:REPORTS_METRIC]->"
-                "(m:MetricFact)-[h:HAS_SEGMENT]->(s:Segment) "
-                "WHERE f.form_type IN ['10-K', '10-Q'] AND coalesce(m.fact_origin, '') <> 'xbrl' "
-                "RETURN DISTINCT m.id, s.name, s.segment_type, h.value, h.period",
-                {"t": ticker},
-            )
-        except Exception:
-            seg_rows = []
+        seg_rows = self.kg.execute(
+            "MATCH (c:Company {ticker: $t})-[:SUBMITTED]->(f:Filing)-[:REPORTS_METRIC]->"
+            "(m:MetricFact)-[h:HAS_SEGMENT]->(s:Segment) "
+            "WHERE f.form_type IN ['10-K', '10-Q'] AND coalesce(m.fact_origin, '') <> 'xbrl' "
+            "RETURN DISTINCT m.id, s.name, s.segment_type, h.value, h.period",
+            {"t": ticker},
+        )
         for mid, sname, stype, value, period in seg_rows:
             parent = by_metric.get(mid)
             if parent is None or value is None or not sname:
@@ -967,6 +962,7 @@ def _company_label(kg: Any, ticker: str) -> str:
         if rows and rows[0][0]:
             return f"{rows[0][0]} ({ticker})"
     except Exception:
+        log.warning("%s", "company name lookup failed; using the ticker", exc_info=True)
         pass
     return ticker
 
@@ -1418,10 +1414,7 @@ def coverage_gap(kg: Any, question: str, ticker: Optional[str],
         return None
     who = _company_label(kg, ticker)
     store = store or _store_for(kg)
-    try:
-        product = unreported_qualifier(question, ticker, store, who)
-    except Exception:
-        product = None
+    product = unreported_qualifier(question, ticker, store, who)
     if product:
         return (f"{who} reports no \u201c{product}\u201d line in its filings in this corpus, so its "
                 f"totals are not an answer for it.")
@@ -1445,10 +1438,7 @@ def coverage_gap(kg: Any, question: str, ticker: Optional[str],
     ye = store.year_end_fn(ticker)
     if ye is None:
         return None
-    try:
-        flows = [f for f in store.facts(ticker) if f.duration in ("3M", "6M", "9M", "FY")]
-    except Exception:
-        return None
+    flows = [f for f in store.facts(ticker) if f.duration in ("3M", "6M", "9M", "FY")]
     ends = [f.end for f in flows if f.end is not None]
     if not ends:
         return None
@@ -1483,24 +1473,15 @@ def resolve_fact_answer(
         # answer one half and drop the other, so the text of the filings answers it instead.
         return None
     if ticker and question and _CALENDAR_RE.search(question):
-        try:
-            return resolve_fiscal_calendar(kg, question, ticker)
-        except Exception:
-            return None
+        return resolve_fiscal_calendar(kg, question, ticker)
     if ticker and question and _8K_RE.search(question):
-        try:
-            hit = resolve_8k_event(kg, question, ticker)
-        except Exception:
-            hit = None
+        hit = resolve_8k_event(kg, question, ticker)
         if hit is not None:
             return hit
     if not ticker or not question or not _QUANT_CUE.search(question):
         return None
     store = store or _store_for(kg)
-    try:
-        facts = store.facts(ticker)
-    except Exception:
-        return None
+    facts = store.facts(ticker)
     if not facts:
         return None
     fq = parse_fact_query(question, ticker, store)

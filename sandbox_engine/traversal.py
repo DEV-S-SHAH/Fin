@@ -7,9 +7,12 @@ cycles and outputting structured provenance ledgers.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 from .parser import stable_id
 from .stitch import InMemoryOverlayGraph
+
+log = logging.getLogger(__name__)
 
 
 class HybridGraphTraverser:
@@ -196,6 +199,7 @@ class HybridGraphTraverser:
                 })
         except Exception:
             # Tolerates mock variations or non-standard Cypher returns
+            log.warning("%s", "backbone traversal query failed", exc_info=True)
             pass
 
         return results

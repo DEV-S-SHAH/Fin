@@ -509,6 +509,7 @@ def _retrieve(
         except Exception:
             # If the registry is unavailable, fall back to the fiscal_year /
             # fiscal_period filters above alone.
+            log.warning("%s", "fiscal calendar filter unavailable", exc_info=True)
             pass
 
     temporal_where_clause = " AND ".join(temporal_where) if temporal_where else "1=1"
@@ -527,13 +528,10 @@ def _retrieve(
         for f in filings:
             filer[f[0]] = ticker
     else:
-        try:
-            for acc, tick in kg.execute(
-                "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) RETURN f.accession_number, c.ticker"
-            ):
-                filer[acc] = tick
-        except Exception:
-            pass
+        for acc, tick in kg.execute(
+            "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) RETURN f.accession_number, c.ticker"
+        ):
+            filer[acc] = tick
         filings = kg.execute(
             f"MATCH (f:Filing) WHERE {temporal_where_clause} "
             f"RETURN f.accession_number, f.form_type, f.fiscal_year, f.fiscal_period, f.period_end_date",
@@ -668,10 +666,7 @@ def _retrieve(
             "-[:CONTAINS_SECTION]->(sec:Section)<-[:REPORTED_IN]-(r:MetricFact)"
             "-[:BROKEN_DOWN_BY]->(s:Segment) RETURN DISTINCT s.name",
         ):
-            try:
-                own_segments |= {row[0] for row in kg.execute(query, {"ticker": ticker}) if row[0]}
-            except Exception:
-                continue
+            own_segments |= {row[0] for row in kg.execute(query, {"ticker": ticker}) if row[0]}
         segments = [s for s in segments if s[1] in own_segments]
 
     # Segments that a metric the question already matched is broken down by.
@@ -691,17 +686,14 @@ def _retrieve(
             (row[1] or ""): (row[0], row[2])
             for row in segments
         }
-        try:
-            for sname, sdtype in kg.execute(
-                "MATCH (m:FinancialMetric)-[d:DISAGGREGATED_BY]->(s:Segment) "
-                "RETURN DISTINCT s.dimension_name, s.dimension_type"
-            ):
-                hit = by_name.get(sname or "")
-                if hit:
-                    add_node(hit[0], sname, "Segment",
-                             f"Dimension type: {hit[1] or sdtype}")
-        except Exception:
-            pass
+        for sname, sdtype in kg.execute(
+            "MATCH (m:FinancialMetric)-[d:DISAGGREGATED_BY]->(s:Segment) "
+            "RETURN DISTINCT s.dimension_name, s.dimension_type"
+        ):
+            hit = by_name.get(sname or "")
+            if hit:
+                add_node(hit[0], sname, "Segment",
+                         f"Dimension type: {hit[1] or sdtype}")
 
     # Check segments
     for s in segments:

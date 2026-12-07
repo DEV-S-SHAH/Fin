@@ -1205,13 +1205,10 @@ class SourceResolver:
         filing reached from three issuers rendered as three identical boxes and
         every figure off one of them reached the prompt unattributed.
         """
-        try:
-            rows = self.kg.execute(
-                "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) "
-                "RETURN f.id, c.ticker, c.cik"
-            )
-        except Exception:
-            rows = []
+        rows = self.kg.execute(
+            "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) "
+            "RETURN f.id, c.ticker, c.cik"
+        )
         for fid, ticker, cik in rows:
             entry = idx.get(fid)
             if entry is None or not ticker:
@@ -1240,10 +1237,7 @@ class SourceResolver:
             "MATCH (f:Filing)-[r]->(n) WHERE n.id IN $ids "
             "RETURN n.id, f.id, coalesce(r.item_code, '')"
         )
-        try:
-            rows = self.kg.execute(q, {"ids": sorted(ids)})
-        except Exception:
-            return out
+        rows = self.kg.execute(q, {"ids": sorted(ids)})
         for node_id, filing_id, item_code in rows:
             if node_id in ids and node_id not in out and filing_id:
                 out[node_id] = filing_id
@@ -1287,10 +1281,7 @@ class SourceResolver:
             "RETURN s.name, f.id, f.filing_date",
         )
         for query in segment_queries:
-            try:
-                rows = self.kg.execute(query)
-            except Exception:
-                continue
+            rows = self.kg.execute(query)
             for seg_name, filing_id, filing_date in rows:
                 if seg_name in ids and filing_id:
                     segment_filings.setdefault(seg_name, []).append(
@@ -1340,10 +1331,7 @@ class SourceResolver:
             "RETURN r.id, coalesce(x.item_code, ''), coalesce(s.section_title, '')",
         )
         for query in queries:
-            try:
-                rows = self.kg.execute(query)
-            except Exception:
-                continue
+            rows = self.kg.execute(query)
             for node_id, item_code, title in rows:
                 if node_id in ids and node_id not in out and (item_code or title):
                     out[node_id] = (item_code or "", title or "")

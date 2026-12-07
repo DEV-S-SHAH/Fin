@@ -202,6 +202,8 @@ class TestRetrieveFinancialContextFiscalCalendar(unittest.TestCase):
             # Filing query with company: MATCH (c:Company)-[:SUBMITTED]->(f:Filing)
             if has_submitted and has_filing:
                 self._filing_calls.append((cypher, dict(params)))
+                if "RETURN f.accession_number, c.ticker" in cypher:
+                    return [["0000320193-25-000123", "AAPL"]]
                 # Return a properly structured filing row:
                 # accession_number, form_type, fiscal_year, fiscal_period, period_end_date
                 return [["0000320193-25-000123", "10-K", 2025, "FY", "2025-09-27"]]

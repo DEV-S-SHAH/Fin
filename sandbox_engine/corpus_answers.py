@@ -85,15 +85,12 @@ def resolve_corpus_answer(
     """
     if not ticker or not question:
         return None
-    try:
-        if question_type == "corpus_event":
-            if _FORM_TYPES.search(question):
-                return _form_types(kg, question, ticker.upper())
-            return _filings(kg, question, ticker.upper())
-        if question_type == "structural":
-            return _sections(kg, question, ticker.upper())
-    except Exception:
-        return None
+    if question_type == "corpus_event":
+        if _FORM_TYPES.search(question):
+            return _form_types(kg, question, ticker.upper())
+        return _filings(kg, question, ticker.upper())
+    if question_type == "structural":
+        return _sections(kg, question, ticker.upper())
     return None
 
 
@@ -330,42 +327,39 @@ def resolve_corpus_scope(kg: Any, question: str, question_type: str) -> Optional
 
     if question_type not in ("corpus_event", "structural") or not question:
         return None
-    try:
-        tickers = corpus_issuers(kg)
-        if not tickers or len(tickers) > MAX_ISSUERS:
-            return None
-        parts = []
-        for t in tickers:
-            a = resolve_corpus_answer(kg, question, t, question_type)
-            if a is None:
-                return None
-            parts.append((t, a))
-
-        nodes: list[dict[str, Any]] = []
-        texts: list[str] = []
-        owner: dict[str, str] = {}
-        for t, a in parts:
-            offset = len(nodes)
-            texts.append(re.sub(r"\[E(\d+)\]", lambda m: f"[E{int(m.group(1)) + offset}]", a.text))
-            for n in a.nodes:
-                owner[f"E{len(nodes) + 1}"] = t
-                nodes.append(n)
-        tag_map = {f"E{i + 1}": n["id"] for i, n in enumerate(nodes)}
-        evidence = build_evidence(nodes, kg, tag_map, [], scope_ticker=None)
-        refs = [EvidenceRef.from_evidence(e) for e in evidence]
-        # Every cited line must belong to the issuer its sentence is about.
-        for e in evidence:
-            if (e.source.ticker or "").upper() != owner.get(e.tag, ""):
-                return None
-        text = "\n\n".join(texts)
-        graded = SECGradingAdapter().grade(text, refs, question)
-        if graded.gap or graded.invented_tags or graded.misattributed or any(
-                v.provenance not in ("STATED", "DERIVED") for v in graded.verdicts):
-            return None
-        return ResolvedAnswer(text=text, evidence_refs=refs, nodes=nodes, edges=[], tag_map=tag_map,
-                              graded=graded, operation="corpus:scope", facts=[])
-    except Exception:
+    tickers = corpus_issuers(kg)
+    if not tickers or len(tickers) > MAX_ISSUERS:
         return None
+    parts = []
+    for t in tickers:
+        a = resolve_corpus_answer(kg, question, t, question_type)
+        if a is None:
+            return None
+        parts.append((t, a))
+
+    nodes: list[dict[str, Any]] = []
+    texts: list[str] = []
+    owner: dict[str, str] = {}
+    for t, a in parts:
+        offset = len(nodes)
+        texts.append(re.sub(r"\[E(\d+)\]", lambda m: f"[E{int(m.group(1)) + offset}]", a.text))
+        for n in a.nodes:
+            owner[f"E{len(nodes) + 1}"] = t
+            nodes.append(n)
+    tag_map = {f"E{i + 1}": n["id"] for i, n in enumerate(nodes)}
+    evidence = build_evidence(nodes, kg, tag_map, [], scope_ticker=None)
+    refs = [EvidenceRef.from_evidence(e) for e in evidence]
+    # Every cited line must belong to the issuer its sentence is about.
+    for e in evidence:
+        if (e.source.ticker or "").upper() != owner.get(e.tag, ""):
+            return None
+    text = "\n\n".join(texts)
+    graded = SECGradingAdapter().grade(text, refs, question)
+    if graded.gap or graded.invented_tags or graded.misattributed or any(
+            v.provenance not in ("STATED", "DERIVED") for v in graded.verdicts):
+        return None
+    return ResolvedAnswer(text=text, evidence_refs=refs, nodes=nodes, edges=[], tag_map=tag_map,
+                          graded=graded, operation="corpus:scope", facts=[])
 
 
 _QUOTED = re.compile(r"""(?<!\w)'(.+?)'(?!\w)|["\u201c](.+?)["\u201d]""")

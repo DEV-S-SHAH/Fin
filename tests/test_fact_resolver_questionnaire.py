@@ -23,9 +23,14 @@ def _fact(base, value, end, dur, **kw):
                 filing_period_end=kw.pop("filed_end", end), **kw)
 
 
+class _EmptyGraph:
+    def execute(self, cypher, params=None):
+        return []
+
+
 class _Store(FactStore):
     def __init__(self, facts, year_end):
-        super().__init__(kg=None)
+        super().__init__(kg=_EmptyGraph())
         self._facts = {"TEST": facts}
         self._ye = year_end
 
