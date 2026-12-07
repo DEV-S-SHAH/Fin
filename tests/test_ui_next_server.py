@@ -195,3 +195,18 @@ class NoSecretsServedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class LoopbackOriginTests(unittest.TestCase):
+    """Credentialed CORS is granted by parsed host, never by substring."""
+
+    def test_loopback_hosts_are_allowed(self) -> None:
+        for origin in ("http://127.0.0.1:9100", "http://localhost:5173", "http://[::1]:9100"):
+            with self.subTest(origin=origin):
+                self.assertTrue(ui_server._is_loopback_origin(origin))
+
+    def test_lookalike_and_malformed_origins_are_refused(self) -> None:
+        for origin in ("https://localhost.attacker.example", "https://127.0.0.1.attacker.example",
+                       "https://attacker.example/?localhost", "https://localhost@attacker.example",
+                       "http://[", "null", ""):
+            with self.subTest(origin=origin):
+                self.assertFalse(ui_server._is_loopback_origin(origin))

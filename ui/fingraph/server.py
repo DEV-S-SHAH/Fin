@@ -952,6 +952,20 @@ def _read_json_body(handler: Any, limit: int = 4096) -> dict[str, Any]:
     return payload
 
 
+def _is_loopback_origin(origin: str) -> bool:
+    """Whether *origin*'s host is this machine.
+
+    The parsed host is compared whole: ``localhost.example.com`` contains
+    "localhost" and is somebody else's site.
+    """
+    try:
+        parsed = urlparse(origin)
+        host = parsed.hostname
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and host in ("localhost", "127.0.0.1", "::1")
+
+
 # ── request handler ──────────────────────────────────────────────────────────
 
 class _NextHandler(_legacy._Handler):
@@ -966,7 +980,7 @@ class _NextHandler(_legacy._Handler):
         # Use the request's Origin header for CORS, allowing any origin from loopback.
         # This works across different ports without hardcoding.
         origin = self.headers.get("Origin", "")
-        if origin and ("127.0.0.1" in origin or "localhost" in origin):
+        if _is_loopback_origin(origin):
             allow_origin = origin
         else:
             allow_origin = os.environ.get("FINGRAPH_CORS_ORIGIN", "http://127.0.0.1:9100").strip()
