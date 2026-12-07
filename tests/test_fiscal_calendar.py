@@ -186,7 +186,7 @@ class TestRetrieveFinancialContextFiscalCalendar(unittest.TestCase):
         """Run retrieve_financial_context with a filing-query capture mock."""
         from unittest.mock import MagicMock
 
-        from sandbox_engine.query_ui import retrieve_financial_context
+        from sandbox_engine.answering import retrieve_financial_context
 
         kg = MagicMock()
         self._filing_calls = []

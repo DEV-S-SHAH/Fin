@@ -9,11 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import sandbox_engine.query_ui as q
+from sandbox_engine import graph_store
 from sandbox_engine.ddl import ensure_schema
 from tools.repair_event_codes import find_malformed, repair
 
-lb = q.lb
+lb = graph_store.lb
 
 
 def build(path: Path) -> None:

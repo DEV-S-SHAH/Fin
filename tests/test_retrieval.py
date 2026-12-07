@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 import ladybug as lb
 
 from sandbox_engine import ddl
-from sandbox_engine.query_ui import KnowledgeGraph
+from sandbox_engine.graph_store import KnowledgeGraph
 from sandbox_engine.retrieval import Retriever, retriever_for
 
 #: (ticker, filing id, fiscal year, period end, metric id, value, segment, event id)

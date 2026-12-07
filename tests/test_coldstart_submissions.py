@@ -370,7 +370,9 @@ class EndToEndLatency(unittest.TestCase):
         cls.addClassCleanup(set_default_resolver, None)
 
     def test_a_cold_issuer_is_answered_cited_in_under_2_5_seconds_with_no_filing_download(self) -> None:
-        from sandbox_engine import coldstart_overlay, query_ui
+        from sandbox_engine import coldstart_overlay
+        from sandbox_engine import answering
+        from sandbox_engine import coldstart_flow
         from tests.support.xbrl_fixture import microsoft
 
         def slow(doc):
@@ -383,11 +385,11 @@ class EndToEndLatency(unittest.TestCase):
         kg.has_company.return_value = False
         del kg.execute
         with patch.object(coldstart_overlay, "default_loader", lambda: loader), \
-                patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: True), \
+                patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: True), \
                 patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
                       side_effect=AssertionError("the 10-K must not be downloaded")):
             t0 = time.monotonic()
-            res = query_ui.ask_rag(kg, "What were Microsoft's total revenues in fiscal 2025?")
+            res = answering.ask_rag(kg, "What were Microsoft's total revenues in fiscal 2025?")
             elapsed = time.monotonic() - t0
         self.assertLess(elapsed, 2.5)
         self.assertEqual(res["route"], "COLD_START")

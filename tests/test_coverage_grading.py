@@ -205,7 +205,7 @@ class CrossCompanyTests(unittest.TestCase):
     NAMES = [SimpleNamespace(matched="Apple", ticker="AAPL"), SimpleNamespace(matched="Microsoft", ticker="MSFT")]
 
     def ask(self, q):
-        from sandbox_engine.query_ui import _per_company_questions
+        from sandbox_engine.answering import per_company_questions as _per_company_questions
         return _per_company_questions(q, self.NAMES)
 
     def test_each_question_names_exactly_its_own_company(self):
@@ -232,7 +232,7 @@ class CrossCompanyTests(unittest.TestCase):
         self.assertIn("revenue in FY2025", msft)
 
     def test_the_followups_for_a_comparison_are_the_per_company_questions(self):
-        from sandbox_engine.query_ui import followups_for
+        from sandbox_engine.answering import followups_for
         result = {"status": "multi_company", "route": "AMBIGUOUS", "question": "x",
                   "per_company_questions": ["What was Apple's revenue?", "What was Microsoft's revenue?"]}
         self.assertEqual(followups_for(None, result), result["per_company_questions"])

@@ -24,8 +24,11 @@ from tempfile import TemporaryDirectory
 
 import ladybug as lb
 
-from sandbox_engine import ddl, query_ui
-from sandbox_engine.query_ui import KnowledgeGraph, RagBackends, _ConnectionPool
+from sandbox_engine import ddl
+from sandbox_engine import graph_store
+from sandbox_engine import llm_client
+from sandbox_engine.graph_store import KnowledgeGraph, ConnectionPool as _ConnectionPool
+from sandbox_engine.llm_client import RagBackends
 
 
 def _temp_graph(read_only: bool = True) -> tuple[TemporaryDirectory, KnowledgeGraph]:
@@ -52,7 +55,7 @@ class RagBackendsIsNotASerializer(unittest.TestCase):
     def test_the_lock_is_not_held_across_the_ollama_probe(self) -> None:
         """A network call inside the critical section would serialise every
         request in the process for the length of a probe."""
-        source = inspect_source(query_ui.RagBackends.ollama_models)
+        source = inspect_source(llm_client.RagBackends.ollama_models)
         probe_call = source.index("self._probe_ollama()")
         first_lock = source.index("with self._lock")
         last_lock = source.rindex("with self._lock")
@@ -354,7 +357,7 @@ class ReadWriteHandlesStaySerialised(unittest.TestCase):
     def test_a_read_only_handle_gets_the_configured_slots(self) -> None:
         tmp, kg = _temp_graph(read_only=True)
         try:
-            self.assertEqual(kg.pool.max_size, query_ui.GRAPH_QUERY_SLOTS)
+            self.assertEqual(kg.pool.max_size, graph_store.GRAPH_QUERY_SLOTS)
             self.assertGreaterEqual(kg.pool.max_size, 2)
         finally:
             kg.close()

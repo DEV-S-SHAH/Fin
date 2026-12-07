@@ -57,7 +57,7 @@ Embedded, file-based (`.lbug`). Respect:
 
 ### Graph + Retrieval
 **Do not replace graph traversal with generic vector-only retrieval.** Architecture relies on:
-- Graph neighborhood traversal (`traversal.py`, `query_ui.KnowledgeGraph.neighborhood()`)
+- Graph neighborhood traversal (`traversal.py`, `graph_store.KnowledgeGraph.neighborhood()`)
 - Company-aware traversal (seed protection when the edge budget bites; `tests/test_neighborhood_seed.py`)
 - Issuer-scoped index search: `indexes.search_chunks(conn, CompanyScope, ...)` builds the candidate set from `Company -> Filing -> NarrativeChunk` first and only then ranks it with BM25 and HNSW (ADR-0005, ADR-0007)
 - Provenance-aware evidence blocks (`build_evidence()`)
@@ -94,8 +94,8 @@ Embedded, file-based (`.lbug`). Respect:
 
 ### ALLOWED
 - Cold-start extraction (`coldstart_extract.py`)
-- Answer synthesis (`coldstart_synthesis.py`, `qa.py`)
-- Supported providers: `OpenAICompatibleClient`, `GeminiClient`, `AnthropicClient`, `NvidiaNimClient`, `HeuristicClient` (testing only)
+- Answer synthesis (`coldstart_synthesis.py`, `answering.py`)
+- Model access goes through `llm_client.py` only (OpenAI-compatible client: NVIDIA or local Ollama)
 
 ### FORBIDDEN
 - Fabricate evidence

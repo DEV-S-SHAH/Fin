@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from sandbox_engine import yahoo
-from sandbox_engine.query_ui import KnowledgeGraph
+from sandbox_engine.graph_store import KnowledgeGraph
 from ui.fingraph import server as ui_server
 
 

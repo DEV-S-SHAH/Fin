@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sandbox_engine import query_ui
+from sandbox_engine import answering
 from sandbox_engine.qa_eval import QUESTIONS, grade, is_unanswerable, norm
 
 #: Words that name a filer, checked against the questions rather than the
@@ -133,12 +133,12 @@ class NegativeControlTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from sandbox_engine import query_ui
+        from sandbox_engine import graph_store
 
-        path = query_ui.resolve_db_path()
+        path = graph_store.resolve_db_path()
         if not Path(path).exists():
             raise unittest.SkipTest(f"graph not built at {path}")
-        cls.kg = query_ui.KnowledgeGraph(path)
+        cls.kg = graph_store.KnowledgeGraph(path)
         # go through the public handle so the read is pooled and translation-
         # aware, rather than reaching into the private connection.
         rows = cls.kg.execute(
@@ -155,7 +155,7 @@ class NegativeControlTests(unittest.TestCase):
     def _evidence_for(self, question):
         from sandbox_engine.provenance import build_evidence
 
-        nodes, edges, tag_map, _s = query_ui.retrieve_financial_context(
+        nodes, edges, tag_map, _s = answering.retrieve_financial_context(
             self.kg, question
         )
         return build_evidence(nodes, self.kg, tag_map, edges)

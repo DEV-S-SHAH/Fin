@@ -135,7 +135,7 @@ class DerivedArithmeticTests(unittest.TestCase):
 
 class TranslationTests(unittest.TestCase):
     def test_period_end_date_stays_native_on_filing(self):
-        from sandbox_engine.query_ui import translate_for_engine
+        from sandbox_engine.graph_store import translate_for_engine
         out = translate_for_engine("MATCH (f:Filing) WHERE f.period_end_date >= $a RETURN f.accession_number")
         self.assertIn("f.period_end_date", out)
         self.assertIn("f.id", out)  # accession_number -> id is still translated
@@ -211,8 +211,8 @@ def _live_kg():
     if not DB.exists():
         return None
     try:
-        from sandbox_engine import query_ui as q
-        return q.KnowledgeGraph(DB)
+        from sandbox_engine import graph_store
+        return graph_store.KnowledgeGraph(DB)
     except Exception:
         return None
 
@@ -282,11 +282,11 @@ class LiveCorpusTests(unittest.TestCase):
             self.assertEqual(ref.to_evidence().source.ticker, "MSFT")
 
     def test_known_route_retrieval_carries_no_other_issuer(self):
-        from sandbox_engine import query_ui as q
+        from sandbox_engine import answering
         from sandbox_engine.provenance import build_evidence
         for question in ("Which 10-K item contains Apple's risk factor disclosures?",
                          "What were Apple's net sales for fiscal year 2025?"):
-            nodes, edges, tag_map, _ = q.retrieve_financial_context(
+            nodes, edges, tag_map, _ = answering.retrieve_financial_context(
                 self.kg, question, ticker="AAPL", fiscal_year=2025 if "2025" in question else None)
             ev = build_evidence(nodes, self.kg, tag_map, edges, scope_ticker="AAPL")
             foreign = [e for e in ev if e.kind != "Company" and e.source.ticker
@@ -295,8 +295,8 @@ class LiveCorpusTests(unittest.TestCase):
 
     def test_fiscal_year_filter_keeps_the_annual_report(self):
         """FY2025's 10-K was filed after FY2025 ended; it must still be retrieved."""
-        from sandbox_engine import query_ui as q
-        nodes, *_ = q.retrieve_financial_context(
+        from sandbox_engine import answering
+        nodes, *_ = answering.retrieve_financial_context(
             self.kg, "What were Apple's net sales for fiscal year 2025?", ticker="AAPL", fiscal_year=2025)
         self.assertTrue(any(n["type"] == "Filing" and "10-K" in n["name"] for n in nodes))
 

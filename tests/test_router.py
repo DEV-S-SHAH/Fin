@@ -177,7 +177,8 @@ class TestRouter(unittest.TestCase):
 
     def test_real_db_integration(self):
         """Test with real database if available."""
-        from sandbox_engine.query_ui import _DB_CANDIDATES, KnowledgeGraph, ask_rag, retrieve_financial_context
+        from sandbox_engine.answering import ask_rag, retrieve_financial_context
+        from sandbox_engine.graph_store import DB_CANDIDATES as _DB_CANDIDATES, KnowledgeGraph
 
         if not _DB_CANDIDATES[0].exists():
             self.skipTest("sandbox.lbug not found")
@@ -342,9 +343,9 @@ class TestCompanyNameRouting(unittest.TestCase):
         self.mock_kg.execute.assert_not_called()
 
     def test_ambiguous_response_carries_the_pick_list(self):
-        from sandbox_engine import query_ui
+        from sandbox_engine import answering
 
-        response = query_ui.ask_rag(self.mock_kg, "How is Brown doing this year?")
+        response = answering.ask_rag(self.mock_kg, "How is Brown doing this year?")
 
         self.assertEqual(response["status"], "ambiguous")
         self.assertEqual([c["ticker"] for c in response["candidates"]], ["BRO", "BF-B"])
@@ -384,9 +385,9 @@ class TestCompanyNameRouting(unittest.TestCase):
 
     def test_ambiguous_response_asks_for_entity_without_querying(self):
         """AMBIGUOUS returns the prompt and never touches the database or model."""
-        from sandbox_engine import query_ui
+        from sandbox_engine import answering
 
-        response = query_ui._ambiguous_response("what is the weather?")
+        response = answering.ambiguous_response("what is the weather?")
 
         self.assertEqual(response["status"], "ambiguous")
         self.assertEqual(
@@ -411,7 +412,7 @@ class TestCompanyNameRouting(unittest.TestCase):
         """A company-name query runs the JIT pipeline for the resolved ticker."""
         from unittest.mock import patch
 
-        from sandbox_engine import query_ui
+        from sandbox_engine import answering
 
         sample_10k = (
             "<html><body>"
@@ -424,7 +425,7 @@ class TestCompanyNameRouting(unittest.TestCase):
             "sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
             return_value=(sample_10k, {"form": "10-K"}),
         ):
-            response = query_ui.ask_rag(self.mock_kg, "what does JP MORGAN DO")
+            response = answering.ask_rag(self.mock_kg, "what does JP MORGAN DO")
 
         # The pipeline may fall back to standard QA if a backend is unavailable,
         # but it must never come back as an AAPL/MSFT answer or an empty stub.

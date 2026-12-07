@@ -20,6 +20,8 @@ from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 
 from sandbox_engine import provenance, query_ui
+from sandbox_engine import answering
+from sandbox_engine import llm_client
 
 try:  # openai 3.x moved its transport to httpx2; accept either
     import httpx2 as httpx
@@ -67,7 +69,7 @@ class AskTransportTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.saved_ask = query_ui.ask_rag
+        cls.saved_ask = answering.ask_rag
         handler = type("H", (query_ui._Handler,), {"kg": _StubGraph()})
         # Port 0 lets the OS pick a free port, so the suite never collides with
         # a server the developer already has on 9000.
@@ -79,7 +81,7 @@ class AskTransportTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        query_ui.ask_rag = cls.saved_ask
+        answering.ask_rag = cls.saved_ask
         cls.server.shutdown()
         cls.server.server_close()
 
@@ -113,8 +115,8 @@ class AskTransportTests(unittest.TestCase):
         def explode(kg, question, **kwargs):
             raise RuntimeError("ladybug: cannot bind DISAGGREGATED_BY")
 
-        query_ui.ask_rag = explode
-        self.addCleanup(setattr, query_ui, "ask_rag", self.__class__.saved_ask)
+        answering.ask_rag = explode
+        self.addCleanup(setattr, answering, "ask_rag", self.__class__.saved_ask)
 
         try:
             status, body = self._post_ask()
@@ -134,8 +136,8 @@ class AskTransportTests(unittest.TestCase):
         def ok(kg, question, **kwargs):
             return {"question": question, "text": "Net sales were $46.7B.", "grounded": True}
 
-        query_ui.ask_rag = ok
-        self.addCleanup(setattr, query_ui, "ask_rag", self.__class__.saved_ask)
+        answering.ask_rag = ok
+        self.addCleanup(setattr, answering, "ask_rag", self.__class__.saved_ask)
 
         status, body = self._post_ask()
         self.assertEqual(status, 200)
@@ -154,8 +156,8 @@ class AskTransportTests(unittest.TestCase):
 
     def test_sse_streaming_response(self):
         """POST /api/ask with Accept: text/event-stream must return valid SSE events."""
-        query_ui.ask_rag = lambda kg, q, **kwargs: {"answer": "Streaming test answer", "evidence": []}
-        self.addCleanup(setattr, query_ui, "ask_rag", self.__class__.saved_ask)
+        answering.ask_rag = lambda kg, q, **kwargs: {"answer": "Streaming test answer", "evidence": []}
+        self.addCleanup(setattr, answering, "ask_rag", self.__class__.saved_ask)
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/api/ask",
             data=json.dumps({"question": "What is Apple revenue?"}).encode("utf-8"),
@@ -273,7 +275,7 @@ class RetrievalRobustnessTests(unittest.TestCase):
                     return key
             return "CONTAINS_CHUNK" if "CONTAINS_CHUNK" in query else ""
 
-        nodes, edges, tag_map, seeds = query_ui.retrieve_financial_context(
+        nodes, edges, tag_map, seeds = answering.retrieve_financial_context(
             G(), "what are the segments and risks"
         )
         # The return value is what the prompt is built from: the nodes, the
@@ -300,7 +302,7 @@ class CitationGrammarTests(unittest.TestCase):
 
     def test_the_ui_uses_the_graders_grammar(self):
         self.assertFalse(
-            hasattr(query_ui, "_CITATION_RE"),
+            hasattr(answering, "_CITATION_RE"),
             "a second citation grammar is back in the UI",
         )
 
@@ -338,17 +340,17 @@ class NvidiaConnectionErrorTests(unittest.TestCase):
             return exc
 
     def test_connection_error_surfaces_underlying_cause(self):
-        text = query_ui._explain_api_error(self._connection_error(), {"backend": "nvidia"})
+        text = llm_client.explain_api_error(self._connection_error(), {"backend": "nvidia"})
         self.assertNotIn("Error communicating with", text)
         self.assertIn("ConnectError", text)
         self.assertIn("nodename nor servname", text)
-        self.assertIn(query_ui.NVIDIA_BASE_URL, text)
+        self.assertIn(llm_client.NVIDIA_BASE_URL, text)
 
     def test_timeout_is_named(self):
         from openai import APITimeoutError
 
         exc = APITimeoutError(request=httpx.Request("POST", "https://integrate.api.nvidia.com/v1"))
-        text = query_ui._explain_api_error(exc, {"backend": "nvidia"})
+        text = llm_client.explain_api_error(exc, {"backend": "nvidia"})
         self.assertIn("did not answer within", text)
         self.assertIn("RAG_TIMEOUT", text)
 
@@ -366,7 +368,7 @@ class NewlyListedColdStartTests(unittest.TestCase):
              {"side_effect": _no_annual_report}),
             ("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
              {"return_value": (_PROSPECTUS, dict(_PROSPECTUS_META))}),
-            ("sandbox_engine.query_ui.background_queue.enqueue_coldstart_sync",
+            ("sandbox_engine.coldstart_flow.background_queue.enqueue_coldstart_sync",
              {"return_value": True}),
         ):
             patcher = patch(target, **kwargs)

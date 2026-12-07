@@ -152,9 +152,10 @@ def render(results: list[ChainResult]) -> str:
 def _in_process() -> tuple[Ask, Followups]:
     import os
     os.environ.setdefault("RAG_ANSWER_MODE", "resolver")
-    from sandbox_engine import query_ui as q
-    kg = q.KnowledgeGraph(ROOT / "data" / "sandbox.lbug")
-    return (lambda question: q.ask_rag(kg, question)), (lambda result: q.followups_for(kg, result))
+    from sandbox_engine import answering
+    from sandbox_engine import graph_store
+    kg = graph_store.KnowledgeGraph(ROOT / "data" / "sandbox.lbug")
+    return (lambda question: answering.ask_rag(kg, question)), (lambda result: answering.followups_for(kg, result))
 
 
 def main(argv: Optional[list[str]] = None) -> int:

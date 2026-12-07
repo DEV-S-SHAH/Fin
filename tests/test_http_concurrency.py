@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from sandbox_engine import query_ui
+from sandbox_engine import llm_client
 from sandbox_engine.http_limits import (
     ENV_NAMES,
     BoundedThreadingHTTPServer,
@@ -699,7 +700,7 @@ class TestSseLifetime:
             server.close()
 
     def test_default_sse_lifetime_matches_the_model_timeout(self) -> None:
-        assert query_ui.SSE_MAX_SECONDS == float(int(query_ui.RAG_TIMEOUT))
+        assert query_ui.SSE_MAX_SECONDS == float(int(llm_client.RAG_TIMEOUT))
 
 
 class TestSseDeadlineLogic:

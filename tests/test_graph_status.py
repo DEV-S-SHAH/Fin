@@ -15,7 +15,7 @@ from pathlib import Path
 import ladybug as lb
 
 from sandbox_engine.__main__ import main
-from sandbox_engine.query_ui import KnowledgeGraph
+from sandbox_engine.graph_store import KnowledgeGraph
 from sandbox_engine.status import format_status, graph_status
 from tests.support.graph_fixture import load, make_result, stage
 from ui.fingraph import server as ui_server

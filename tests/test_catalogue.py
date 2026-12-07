@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import ladybug as lb
 
 from sandbox_engine import catalogue, ddl
-from sandbox_engine.query_ui import KnowledgeGraph
+from sandbox_engine.graph_store import KnowledgeGraph
 
 
 def _graph(tmp: str) -> KnowledgeGraph:

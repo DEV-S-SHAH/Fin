@@ -325,7 +325,7 @@ class ExtractiveAnswerSynthesisTest(unittest.TestCase):
             source_fiscal_period="FY", source_ticker="AAPL", source_cik="0000320193")
 
     def test_two_sentences_of_a_passage_and_the_next_passage_are_quoted(self):
-        from sandbox_engine.query_ui import extractive_answer
+        from sandbox_engine.extractive import extractive_answer
         refs = [
             self._chunk("E1", "Gross margin declined because tariffs raised component costs. "
                               "Gross margin was also reduced by a mix shift toward Services partnerships. "

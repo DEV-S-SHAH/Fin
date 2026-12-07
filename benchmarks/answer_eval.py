@@ -40,7 +40,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from sandbox_engine import query_ui as q  # noqa: E402
+from sandbox_engine import answering
+from sandbox_engine import graph_store
 from sandbox_engine.coldstart_extract import ColdStartExtractor, _norm_text  # noqa: E402
 from sandbox_engine.fact_resolver import resolve_fact_answer  # noqa: E402
 from sandbox_engine.eval_set import prose_defects  # noqa: E402
@@ -98,7 +99,7 @@ def eval_answering(kg) -> dict:
                 fy = fiscal_year_for_question(kg, question, r.ticker) or fy
             except Exception:
                 pass
-            nodes, edges, tag_map, _ = q.retrieve_financial_context(
+            nodes, edges, tag_map, _ = answering.retrieve_financial_context(
                 kg, question, ticker=r.ticker, fiscal_year=fy,
                 fiscal_quarter=r.fiscal_quarter, form_type=r.form_type)
             ev = build_evidence(nodes, kg, tag_map, edges, scope_ticker=r.ticker)
@@ -322,7 +323,7 @@ def render(answer: dict, extraction: dict) -> str:
 
 
 def main() -> None:
-    kg = q.KnowledgeGraph(q.resolve_db_path())
+    kg = graph_store.KnowledgeGraph(graph_store.resolve_db_path())
     t0 = time.perf_counter()
     answer = eval_answering(kg)
     extraction = eval_extraction(kg)

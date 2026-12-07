@@ -22,7 +22,7 @@ python -m pytest tests/test_provenance.py::TestName::test_name -q   # single tes
 python -m benchmarks.hard_50 --base http://127.0.0.1:9100 --min-pass 0.9   # needs a live server; run after retrieval/routing/synthesis changes
 ```
 
-There is no Python linter or formatter config in the repo. Pytest is the only gate (`pytest.ini`: `testpaths = tests`).
+CI (`.github/workflows/tests.yml`) runs `ruff check .` (pyflakes rules only, `ruff.toml`), builds the graph, runs pytest (`pytest.ini`: `testpaths = tests`), then typechecks, builds and tests the UI.
 
 Frontend: the UI is TypeScript in `ui/src/<surface>/*.ts` compiled one-to-one (no bundling) into **committed** `ui/fingraph/<surface>/*.js`. Edit the `.ts`, then `cd ui && npm run build` (or `npm run watch`; `npm run typecheck`). Never hand-edit the generated `.js`. `server.py` serves them from explicit filename allow-lists, so a new file must be added to the allow-list. (The README says "no Node.js"; that is only true for running the app, not for changing the UI.)
 
@@ -30,11 +30,15 @@ Backups: `python -m sandbox_engine --backup create|list|verify|restore` (restore
 
 ## Architecture
 
-Two processes' worth of code sit behind one port: `ui/fingraph/server.py` (pages, auth, static assets) fronts the JSON/SSE API and QA engine in `sandbox_engine/query_ui.py`, which serves no page of its own. `ui/` must call into `sandbox_engine/`, not reimplement it.
+`ui/fingraph/server.py` (pages, auth, static assets) subclasses the JSON/SSE handler in `sandbox_engine/query_ui.py`, which is HTTP only. `ui/` must call into `sandbox_engine/`, not reimplement it.
+
+The engine behind it is layered, and each module imports only from those above it in this list: `env_settings.py` (env/`.env`), `llm_client.py` (the optional model), `graph_store.py` (`KnowledgeGraph`, connection pool, schema translation), `extractive.py` (quoting without a model), `coldstart_flow.py` (live SEC answers), `answering.py` (`ask_rag`, the one entry point), `query_ui.py`. Call across modules as `module.name`, so a test patch on the defining module takes effect.
+
+A failing graph read raises and reaches the user as an error. Do not catch it into an empty result: that reads as "the filings do not say".
 
 **Build path (offline, deterministic, no LLM):** `sandbox_engine/data/<company>/<year>/<form>/*.htm` → `parser.py` → Arrow/Parquet staging → `loader.py`/`buffer.py` → LadybugDB at `$FINGRAPH_DATA_DIR/sandbox.lbug` (default `./data`). `buffer.py` is the schema source of truth (`NODE_TABLES`, `REL_TABLES`, `PRIMARY_KEYS`); `ddl.py` and `ensure_schema()` introspect for drift. `ingestion/` holds the company registry (fiscal calendars) and SEC acquisition. `tools/drain_staging.py` is the single-writer drain and refuses to run if a server holds the DB.
 
-**Question path (the part that spans many files):** `router.py` classifies a question as KNOWN / COLD_START / AMBIGUOUS. The default answer mode is graph-only (ADR-0004): `fact_resolver.py` answers figures, comparative periods and segment fan-out from the graph with no model. Otherwise `retrieval.py` / `hybrid_retrieval.py` combine graph neighbourhood traversal (`traversal.py`) with issuer-scoped BM25 + HNSW search (`indexes.search_chunks`, ADR-0005) and assemble provenance-tagged `Evidence` blocks (`provenance.py`). An LLM writes prose only under `RAG_ANSWER_MODE=hybrid|llm` (wired in `query_ui.py` and `answer_order.py`; cold-start prose in `coldstart_synthesis.py`; `AGENTS.md` mentions a `qa.py` that is not in the tree). Afterwards `grade_answer()` (`provenance.py`) reduces each sentence to SUPPORTED/QUALIFIED/PARTIAL/REFUSED against only the cited evidence (ADR-0010, plus coverage-aware grading in the uncommitted ADR-0011).
+**Question path (the part that spans many files):** `router.py` classifies a question as KNOWN / COLD_START / AMBIGUOUS. The default answer mode is graph-only (ADR-0004): `fact_resolver.py` answers figures, comparative periods and segment fan-out from the graph with no model. Otherwise `retrieval.py` assembles provenance-tagged `Evidence` blocks (`provenance.py`) from the graph. Issuer-scoped BM25 + HNSW search (`indexes.search_chunks`, `hybrid_retrieval.py`, ADR-0005/0009) is built and tested but **not wired into the answer path**. An LLM writes prose only under `RAG_ANSWER_MODE=hybrid|llm` (wired in `answering.py` and `answer_order.py`; cold-start prose in `coldstart_synthesis.py`). Afterwards `grade_answer()` (`provenance.py`) reduces each sentence to SUPPORTED/QUALIFIED/PARTIAL/REFUSED against only the cited evidence (ADR-0010, plus coverage-aware grading in ADR-0011).
 
 **Cold start:** an issuer not in the graph is fetched live within the Tier-1 budget (`tier1_fetch.py`; SEC XBRL via `xbrl_companyfacts.py`/`sec_facts.py`), extracted (`coldstart_extract.py`) and stitched into an in-memory overlay (`coldstart_overlay.py`, `stitch.py`) scoped to the target ticker only. Overlay issuer count is capped by `FINGRAPH_OVERLAY_MAX_ISSUERS`. Market data comes from `yahoo.py`/`market_data.py` and is always `EXTERNAL`/`QUALIFIED`.
 
@@ -42,7 +46,7 @@ Two processes' worth of code sit behind one port: `ui/fingraph/server.py` (pages
 
 ## Repo notes
 
-- `docs/adr/` is the decision record. There are currently two files numbered `0011-*` (untracked work in progress); there is no `0006`. Check ADRs before changing retrieval, grading or the graph shape.
+- `docs/adr/` is the decision record. There are currently two files numbered `0011-*`; there is no `0006`. Check ADRs before changing retrieval, grading or the graph shape.
 - `benchmarks/hard_50_truth.json` is ground truth pinned from SEC; do not edit it to make a benchmark pass.
 - Issues live as markdown under `.scratch/<feature>/` (see `docs/agents/issue-tracker.md`).
 - Commits and PRs in this repo omit Claude attribution lines (per the user's saved preference), even if the harness suggests adding them.

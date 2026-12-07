@@ -19,7 +19,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sandbox_engine import query_ui
+from sandbox_engine import answering
+from sandbox_engine import graph_store
 from sandbox_engine.eval_set import (
     EVAL_SET_PATH,
     EvalAnswer,
@@ -390,14 +391,14 @@ class RealGraphGuardTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        path = query_ui.resolve_db_path()
+        path = graph_store.resolve_db_path()
         if not Path(path).exists():
             raise unittest.SkipTest(f"graph not built at {path}")
         try:
             cls.questions = load_eval_set()
         except FileNotFoundError:
             raise unittest.SkipTest("EVAL_SET.md not found in package")
-        cls.kg = query_ui.KnowledgeGraph(path)
+        cls.kg = graph_store.KnowledgeGraph(path)
         cls.evidence = cls._evidence_for(
             "How many times bigger is Apple's revenue than Microsoft's?"
         )
@@ -412,7 +413,7 @@ class RealGraphGuardTests(unittest.TestCase):
     def _evidence_for(cls, question):
         from sandbox_engine.provenance import build_evidence
 
-        nodes, edges, tag_map, _seeds = query_ui.retrieve_financial_context(
+        nodes, edges, tag_map, _seeds = answering.retrieve_financial_context(
             cls.kg, question
         )
         return build_evidence(nodes, cls.kg, tag_map, edges)

@@ -1,7 +1,7 @@
 # Pre-commit hooks for FinGraph.
 # Runs on every `git commit`. Mirrors CI checks (ruff + pytest) locally so
 # errors are caught before they reach CI, plus a guardrail against the
-# `c.legal_name` schema-mismatch bug class seen in query_ui.py.
+# `c.legal_name` schema-mismatch bug class.
 #
 # Install once:  pre-commit install
 # Run manually:  pre-commit run --all-files
@@ -31,6 +31,6 @@ repos:
     hooks:
       - id: no-legal-name-in-queries
         name: Ban raw c.legal_name in Cypher queries
-        entry: bash -c 'grep -n "c\.legal_name" sandbox_engine/query_ui.py && echo "FOUND raw c.legal_name reference(s) above — use c.name instead (see _PROP_RENAME)" && exit 1 || exit 0'
+        entry: bash -c '! grep -n "c\.legal_name" "$@"' --
         language: system
-        files: ^sandbox_engine/query_ui\.py$
+        files: ^sandbox_engine/(graph_store|answering|query_ui)\.py$

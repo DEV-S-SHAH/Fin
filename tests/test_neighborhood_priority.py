@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sandbox_engine.query_ui import KnowledgeGraph, resolve_db_path
+from sandbox_engine.graph_store import KnowledgeGraph, resolve_db_path
 
 
 class NeighborhoodPriorityTests(unittest.TestCase):

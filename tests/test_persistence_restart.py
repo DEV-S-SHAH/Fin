@@ -21,7 +21,7 @@ import pytest
 from sandbox_engine.background import BackgroundIngestQueue
 from sandbox_engine.config import FINGRAPH_DATA_DIR
 from sandbox_engine.parser import stable_id
-from sandbox_engine.query_ui import KnowledgeGraph
+from sandbox_engine.graph_store import KnowledgeGraph
 
 
 class TestPersistentDataDirectory:

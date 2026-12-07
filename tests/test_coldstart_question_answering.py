@@ -9,16 +9,19 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from sandbox_engine import provenance, query_ui
+from sandbox_engine import provenance
+from sandbox_engine import answering
+from sandbox_engine import coldstart_flow
+from sandbox_engine import llm_client
 from tests.test_coldstart_overview import _META, _TENK, _StubGraph
 
 
 def _ask(question):
     with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
                return_value=(_TENK, dict(_META))), \
-            patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: None), \
-            patch.object(query_ui, "_model_client", lambda *a, **k: None):
-        return query_ui.ask_rag(_StubGraph(), question)
+            patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: None), \
+            patch.object(llm_client, "model_client", lambda *a, **k: None):
+        return answering.ask_rag(_StubGraph(), question)
 
 
 class ColdStartWithoutModel(unittest.TestCase):

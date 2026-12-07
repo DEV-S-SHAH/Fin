@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sandbox_engine.query_ui import KnowledgeGraph
+from sandbox_engine.graph_store import KnowledgeGraph
 from tests.support.graph_fixture import load, make_result, stage
 
 

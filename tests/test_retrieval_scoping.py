@@ -15,13 +15,7 @@ from __future__ import annotations
 
 import unittest
 
-from sandbox_engine.query_ui import (
-    _bound_metric_periods,
-    _names_issuer,
-    _owned_risk_ids,
-    _prune_filings,
-    _wants_section_index,
-)
+from sandbox_engine.query_ui import _bound_metric_periods, _names_issuer, _owned_risk_ids, _prune_filings, _wants_section_index
 from sandbox_engine.ufgs_extract import extract_risk_factors
 
 

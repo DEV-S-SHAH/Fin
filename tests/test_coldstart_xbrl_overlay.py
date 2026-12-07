@@ -8,7 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from sandbox_engine import coldstart_overlay, query_ui
+from sandbox_engine import coldstart_overlay
+from sandbox_engine import answering
+from sandbox_engine import coldstart_flow
 from sandbox_engine.company_resolver import CompanyIndex, CompanyResolver, set_default_resolver
 from sandbox_engine.coldstart_overlay import ColdFactsLoader, FactsOverlay
 from tests.support.xbrl_fixture import microsoft
@@ -39,11 +41,11 @@ class ColdStartOverlay(unittest.TestCase):
         self.addCleanup(loader.close)
         queued = []
         with patch.object(coldstart_overlay, "default_loader", lambda: loader), \
-                patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: queued.append(t) or True), \
+                patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: queued.append(t) or True), \
                 patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
                       side_effect=AssertionError("the 10-K must not be downloaded")):
             start = time.monotonic()
-            res = query_ui.ask_rag(_kg(), question)
+            res = answering.ask_rag(_kg(), question)
             return res, time.monotonic() - start, queued, loader
 
     def test_a_cold_start_is_answered_stated_and_cited_in_under_2_5_seconds(self) -> None:
@@ -61,9 +63,9 @@ class ColdStartOverlay(unittest.TestCase):
         loader = ColdFactsLoader(FactsOverlay(), fetch_payload=lambda cik: calls.append(cik) or microsoft())
         self.addCleanup(loader.close)
         with patch.object(coldstart_overlay, "default_loader", lambda: loader), \
-                patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: True):
-            query_ui.ask_rag(_kg(), "What were Microsoft's total revenues in fiscal 2025?")
-            query_ui.ask_rag(_kg(), "What were Microsoft's total revenues in fiscal 2024?")
+                patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: True):
+            answering.ask_rag(_kg(), "What were Microsoft's total revenues in fiscal 2025?")
+            answering.ask_rag(_kg(), "What were Microsoft's total revenues in fiscal 2024?")
         self.assertEqual(len(calls), 1)
 
     def test_a_stalled_sec_gives_up_at_the_budget_and_reads_as_an_outage(self) -> None:

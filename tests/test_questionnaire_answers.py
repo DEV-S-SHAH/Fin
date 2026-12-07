@@ -15,8 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data" / "sandbox.lbug"
 
 try:
-    from sandbox_engine import query_ui as q
-    _KG = q.KnowledgeGraph(DB) if DB.exists() else None
+    from sandbox_engine import answering
+    from sandbox_engine import graph_store
+    _KG = graph_store.KnowledgeGraph(DB) if DB.exists() else None
 except Exception:  # noqa: BLE001 - missing ladybug, locked file
     _KG = None
 
@@ -28,7 +29,7 @@ class QuestionnaireAnswers(unittest.TestCase):
         os.environ.setdefault("RAG_ANSWER_MODE", "resolver")
 
     def ask(self, question):
-        return q.ask_rag(_KG, question)
+        return answering.ask_rag(_KG, question)
 
     def assertAnswers(self, question, *tokens):
         r = self.ask(question)

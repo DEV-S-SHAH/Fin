@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from sandbox_engine import query_ui
+from sandbox_engine import coldstart_flow
 from sandbox_engine.tier1_fetch import DEFAULT_SEC_USER_AGENT, user_agent_advice
 
 SAMPLES_JS = Path(__file__).resolve().parent.parent / "ui" / "fingraph" / "studio" / "samples.js"
@@ -21,42 +21,42 @@ SAMPLES_JS = Path(__file__).resolve().parent.parent / "ui" / "fingraph" / "studi
 
 @pytest.fixture(autouse=True)
 def _clean_warming():
-    with query_ui._WARMING_LOCK:
-        query_ui._WARMING.clear()
+    with coldstart_flow.WARMING_LOCK:
+        coldstart_flow.WARMING.clear()
     yield
-    with query_ui._WARMING_LOCK:
-        query_ui._WARMING.clear()
+    with coldstart_flow.WARMING_LOCK:
+        coldstart_flow.WARMING.clear()
 
 
 def _record(monkeypatch):
     calls: list[tuple[str, bool]] = []
-    monkeypatch.setattr(query_ui, "_warm_fetch", lambda ticker, full=False: calls.append((ticker, full)))
+    monkeypatch.setattr(coldstart_flow, "warm_fetch", lambda ticker, full=False: calls.append((ticker, full)))
     return calls
 
 
 def test_warms_each_valid_ticker_once_in_order(monkeypatch):
     calls = _record(monkeypatch)
-    thread = query_ui.prewarm_filing_cache(["snow", "RIVN", "SNOW", "not a ticker", "UNKNOWN", "WMT"])
+    thread = coldstart_flow.prewarm_filing_cache(["snow", "RIVN", "SNOW", "not a ticker", "UNKNOWN", "WMT"])
     assert thread is not None
     thread.join(5)
     assert [t for t, _ in calls] == ["SNOW", "RIVN", "WMT"]
-    assert query_ui._WARMING == set()
+    assert coldstart_flow.WARMING == set()
 
 
 def test_nothing_valid_starts_nothing(monkeypatch):
     calls = _record(monkeypatch)
-    assert query_ui.prewarm_filing_cache([]) is None
-    assert query_ui.prewarm_filing_cache(["", "UNKNOWN", "bad ticker!"]) is None
+    assert coldstart_flow.prewarm_filing_cache([]) is None
+    assert coldstart_flow.prewarm_filing_cache(["", "UNKNOWN", "bad ticker!"]) is None
     assert calls == []
 
 
 def test_a_ticker_already_warming_is_left_to_that_warm_up(monkeypatch):
     calls = _record(monkeypatch)
-    query_ui._WARMING.add("SNOW")
-    thread = query_ui.prewarm_filing_cache(["SNOW", "RIVN"])
+    coldstart_flow.WARMING.add("SNOW")
+    thread = coldstart_flow.prewarm_filing_cache(["SNOW", "RIVN"])
     thread.join(5)
     assert [t for t, _ in calls] == ["RIVN"]
-    assert query_ui._WARMING == {"SNOW"}  # not ours to release
+    assert coldstart_flow.WARMING == {"SNOW"}  # not ours to release
 
 
 def test_one_failure_does_not_stop_the_rest(monkeypatch):
@@ -67,19 +67,19 @@ def test_one_failure_does_not_stop_the_rest(monkeypatch):
         if ticker == "SNOW":
             raise TimeoutError("EDGAR slow")
 
-    monkeypatch.setattr(query_ui, "_warm_fetch", fetch)
-    thread = query_ui.prewarm_filing_cache(["SNOW", "RIVN"])
+    monkeypatch.setattr(coldstart_flow, "warm_fetch", fetch)
+    thread = coldstart_flow.prewarm_filing_cache(["SNOW", "RIVN"])
     thread.join(5)
     assert seen == ["SNOW", "RIVN"]
-    assert query_ui._WARMING == set()
+    assert coldstart_flow.WARMING == set()
 
 
 def test_request_path_warm_up_still_uses_the_shared_fetch(monkeypatch):
     calls = _record(monkeypatch)
-    assert query_ui.warm_filing_cache("SNOW", full=True) is True
+    assert coldstart_flow.warm_filing_cache("SNOW", full=True) is True
     for _ in range(100):
-        with query_ui._WARMING_LOCK:
-            if not query_ui._WARMING:
+        with coldstart_flow.WARMING_LOCK:
+            if not coldstart_flow.WARMING:
                 break
         import time; time.sleep(0.02)
     assert calls == [("SNOW", True)]
@@ -89,14 +89,14 @@ def test_sample_companies_match_the_starter_chips():
     """The Python list is a copy of samples.js' OUTSIDE; this keeps them one list."""
     source = SAMPLES_JS.read_text(encoding="utf-8")
     body = re.search(r"const OUTSIDE = \[(.*?)\];", source, re.S).group(1)
-    assert tuple(re.findall(r'"([^"]+)"', body)) == query_ui.SAMPLE_COLDSTART_COMPANIES
+    assert tuple(re.findall(r'"([^"]+)"', body)) == coldstart_flow.SAMPLE_COLDSTART_COMPANIES
 
 
 def test_sample_tickers_skip_what_the_graph_already_holds():
-    everything = query_ui.sample_coldstart_tickers(set())
+    everything = coldstart_flow.sample_coldstart_tickers(set())
     assert "SNOW" in everything and "RIVN" in everything
     assert all(t == t.upper() for t in everything)
-    held = query_ui.sample_coldstart_tickers({"SNOW", "NVDA"})
+    held = coldstart_flow.sample_coldstart_tickers({"SNOW", "NVDA"})
     assert "SNOW" not in held and "NVDA" not in held
     assert "RIVN" in held
 
@@ -113,16 +113,16 @@ def test_a_real_contact_gets_no_advice():
 
 def test_prewarm_waits_for_a_free_slot_instead_of_exceeding_the_cap(monkeypatch):
     """Request-path warm-ups keep their cap: pre-warm is the one that waits."""
-    monkeypatch.setattr(query_ui, "PREWARM_SLOT_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(coldstart_flow, "PREWARM_SLOT_POLL_SECONDS", 0.01)
     calls = _record(monkeypatch)
-    with query_ui._WARMING_LOCK:
-        for i in range(query_ui.MAX_CONCURRENT_WARMUPS):
-            query_ui._WARMING.add(f"BUSY{i}")
-    thread = query_ui.prewarm_filing_cache(["SNOW"])
+    with coldstart_flow.WARMING_LOCK:
+        for i in range(coldstart_flow.MAX_CONCURRENT_WARMUPS):
+            coldstart_flow.WARMING.add(f"BUSY{i}")
+    thread = coldstart_flow.prewarm_filing_cache(["SNOW"])
     thread.join(0.2)
     assert thread.is_alive() and calls == []  # still waiting, cap respected
-    with query_ui._WARMING_LOCK:
-        query_ui._WARMING.discard("BUSY0")
+    with coldstart_flow.WARMING_LOCK:
+        coldstart_flow.WARMING.discard("BUSY0")
     thread.join(5)
     assert [t for t, _ in calls] == ["SNOW"]
 

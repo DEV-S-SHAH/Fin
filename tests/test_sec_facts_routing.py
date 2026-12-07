@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from sandbox_engine import query_ui
+from sandbox_engine import answering
+from sandbox_engine import coldstart_flow
 from sandbox_engine.company_resolver import CompanyIndex, CompanyResolver, set_default_resolver
 from tests.test_sec_facts import DATA
 
@@ -37,8 +38,8 @@ def _kg():
 class TestColdStartFigure(unittest.TestCase):
     def _ask(self, question):
         with patch("sandbox_engine.sec_facts.fetch_concept", _concept), \
-                patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: True):
-            return query_ui.ask_rag(_kg(), question)
+                patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: True):
+            return answering.ask_rag(_kg(), question)
 
     def test_revenue_is_answered_and_supported_without_reading_a_filing(self):
         with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
@@ -67,10 +68,10 @@ class TestColdStartFigure(unittest.TestCase):
     def test_a_share_price_is_external_and_a_forecast_is_refused(self):
         quote = {"price": 351.42, "currency": "USD", "time": 1796235977}
         with patch("sandbox_engine.market_data.fetch_quote", lambda t: quote), \
-                patch.object(query_ui.background_queue, "enqueue_coldstart_sync",
+                patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync",
                              side_effect=AssertionError("a price must not trigger ingestion")):
-            price = query_ui.ask_rag(_kg(), "What is Tesla's stock price today?")
-            forecast = query_ui.ask_rag(_kg(), "What will Tesla's revenue be in fiscal 2027?")
+            price = answering.ask_rag(_kg(), "What is Tesla's stock price today?")
+            forecast = answering.ask_rag(_kg(), "What will Tesla's revenue be in fiscal 2027?")
         self.assertEqual((price["route"], price["verdict"]), ("COLD_START", "QUALIFIED"))
         self.assertIn("$351.42", price["text"])
         self.assertEqual(forecast["verdict"], "REFUSED")
@@ -78,10 +79,10 @@ class TestColdStartFigure(unittest.TestCase):
     def test_what_does_it_do_still_reads_the_filing(self):
         with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
                    side_effect=TimeoutError("slow")), \
-                patch("sandbox_engine.query_ui.warm_filing_cache", lambda *a, **k: True), \
+                patch("sandbox_engine.coldstart_flow.warm_filing_cache", lambda *a, **k: True), \
                 patch("sandbox_engine.company_profile.fetch_sec_submissions", return_value=None), \
                 patch("sandbox_engine.company_profile.fetch_web_summary", return_value=None):
-            res = query_ui.ask_rag(_kg(), "What does Microsoft do?")
+            res = answering.ask_rag(_kg(), "What does Microsoft do?")
         self.assertEqual(res["route"], "PROFILE")
 
 

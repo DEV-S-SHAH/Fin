@@ -5,7 +5,8 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from sandbox_engine import query_ui
+from sandbox_engine import answering
+from sandbox_engine import coldstart_flow
 from sandbox_engine.answer_outcome import answer_outcome
 from sandbox_engine.general_answer import Intent, build_direct_payload
 from sandbox_engine.observability import StageTimer
@@ -27,13 +28,13 @@ def _outcomes() -> dict[str, dict]:
     names = [SimpleNamespace(ticker=t, matched=n, company=None)
              for t, n in (("AAPL", "Apple"), ("MSFT", "Microsoft"))]
     return {
-        "ambiguous": query_ui._ambiguous_response("revenue?", timer=timer),
-        "unregistered": query_ui._unregistered_response(
+        "ambiguous": answering.ambiguous_response("revenue?", timer=timer),
+        "unregistered": answering.unregistered_response(
             "What does it do?", SimpleNamespace(company=record), timer),
-        "multi_company": query_ui._multi_company_response("Apple vs Microsoft revenue", names, timer),
-        "retry": query_ui._edgar_retry_payload("q", "SNOW", TimeoutError("slow"), timer, True),
-        "not_found": query_ui._no_filing_payload("q", "SNOW", ValueError("none"), timer),
-        "no_model": query_ui._unavailable_answer({"reason": "No model."}, "q", "AAPL", timer),
+        "multi_company": answering.multi_company_response("Apple vs Microsoft revenue", names, timer),
+        "retry": coldstart_flow.edgar_retry_payload("q", "SNOW", TimeoutError("slow"), timer, True),
+        "not_found": coldstart_flow.no_filing_payload("q", "SNOW", ValueError("none"), timer),
+        "no_model": answering.unavailable_answer({"reason": "No model."}, "q", "AAPL", timer),
         "direct": build_direct_payload("hello", Intent("greeting", reason="a greeting")),
     }
 

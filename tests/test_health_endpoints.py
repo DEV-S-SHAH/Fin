@@ -32,7 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import ladybug as lb
 
 from sandbox_engine import ddl, query_ui
-from sandbox_engine.query_ui import KnowledgeGraph
+from sandbox_engine import graph_store
+from sandbox_engine import llm_client
+from sandbox_engine.graph_store import KnowledgeGraph
 
 
 class _GraphStub:
@@ -53,7 +55,7 @@ class _GraphStub:
         self._current = current
         self._current_detail = current_detail
 
-    def probe_read(self, timeout=query_ui.READINESS_LOCK_TIMEOUT):
+    def probe_read(self, timeout=graph_store.READINESS_LOCK_TIMEOUT):
         self.probe_calls += 1
         if self._raises is not None:
             raise self._raises
@@ -482,9 +484,9 @@ class EndpointTests(unittest.TestCase):
         # get_backends() probes Ollama over the network; markets() and
         # company_detail() reach Yahoo. A readiness probe calling any of them
         # would turn a balancer poll into an outbound request storm.
-        original = query_ui.get_backends
-        query_ui.get_backends = _forbidden("get_backends")
-        self.addCleanup(setattr, query_ui, "get_backends", original)
+        original = llm_client.get_backends
+        llm_client.get_backends = _forbidden("get_backends")
+        self.addCleanup(setattr, llm_client, "get_backends", original)
 
         for path in ("/healthz", "/readyz"):
             with self.subTest(path=path):
@@ -592,15 +594,15 @@ class ConfigTests(unittest.TestCase):
         # The path is resolved once at startup and never re-read, so a path that
         # has since been deleted must not turn readiness into a file-exists test.
         payload = query_ui.readiness_payload(_GraphStub(), "svc")
-        self.assertNotIn(str(query_ui._DB_CANDIDATES[0]), json.dumps(payload))
+        self.assertNotIn(str(graph_store.DB_CANDIDATES[0]), json.dumps(payload))
         self.assertTrue(payload["ready"])
 
     def test_probe_timeout_is_configurable_and_non_negative(self):
         # A negative or zero budget must not raise; it should report busy.
         kg_probe = _GraphStub().probe_read
         self.assertEqual(kg_probe(timeout=0)[2], 0.42)
-        self.assertIsInstance(query_ui.READINESS_LOCK_TIMEOUT, float)
-        self.assertGreater(query_ui.READINESS_LOCK_TIMEOUT, 0.0)
+        self.assertIsInstance(graph_store.READINESS_LOCK_TIMEOUT, float)
+        self.assertGreater(graph_store.READINESS_LOCK_TIMEOUT, 0.0)
 
 
 if __name__ == "__main__":

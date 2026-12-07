@@ -439,7 +439,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - live r
     """
     import argparse
 
-    from .query_ui import ask_rag
+    from .answering import ask_rag
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", action="append", metavar="ID", help="ask just these rows")

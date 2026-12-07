@@ -10,7 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from sandbox_engine import query_ui
+from sandbox_engine import answering
+from sandbox_engine import coldstart_flow
+from sandbox_engine import llm_client
 from sandbox_engine.company_resolver import CompanyIndex, CompanyResolver, set_default_resolver
 from tests.test_sec_facts import DATA
 
@@ -41,9 +43,9 @@ def _concept(cik, tag):
 class TestKnownIssuer(unittest.TestCase):
     def _ask(self, question, resolver_result=None):
         with patch("sandbox_engine.sec_facts.fetch_concept", _concept), \
-                patch.object(query_ui, "resolve_fact_answer", return_value=resolver_result) as resolver, \
-                patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: True):
-            res = query_ui.ask_rag(_known_kg(), question)
+                patch.object(answering, "resolve_fact_answer", return_value=resolver_result) as resolver, \
+                patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: True):
+            res = answering.ask_rag(_known_kg(), question)
         return res, resolver
 
     def test_latest_is_read_from_sec_so_it_is_never_older_than_the_graph(self):
@@ -62,11 +64,11 @@ class TestKnownIssuer(unittest.TestCase):
         yahoo = MagicMock(side_effect=AssertionError("Yahoo must not be asked for a KNOWN issuer"))
         with patch("sandbox_engine.sec_facts.fetch_concept", lambda c, t: None), \
                 patch("sandbox_engine.sec_facts.fetch_yahoo_series", yahoo), \
-                patch.object(query_ui, "resolve_fact_answer", return_value=None), \
-                patch.object(query_ui, "answer_mode", return_value="resolver"), \
-                patch.object(query_ui, "_resolver_declined_payload",
+                patch.object(answering, "resolve_fact_answer", return_value=None), \
+                patch.object(llm_client, "answer_mode", return_value="resolver"), \
+                patch.object(answering, "resolver_declined_payload",
                              return_value={"route": "KNOWN", "answer": "graph quotes"}):
-            res = query_ui.ask_rag(_known_kg(), "What were Microsoft's total revenues in its latest fiscal year?")
+            res = answering.ask_rag(_known_kg(), "What were Microsoft's total revenues in its latest fiscal year?")
         self.assertEqual(res["answer"], "graph quotes")
 
     def test_the_graph_still_answers_when_it_can(self):
@@ -75,7 +77,7 @@ class TestKnownIssuer(unittest.TestCase):
         graded.violations.return_value = []
         resolved = MagicMock(graded=graded, text="Net sales were X [E1].", tag_map={"E1": "n1"},
                              nodes=[], edges=[], facts=[1], operation="value", evidence_refs=[])
-        with patch.object(query_ui, "_resolved_payload", return_value={"route": "KNOWN", "answer": "graph"}):
+        with patch.object(answering, "resolved_payload", return_value={"route": "KNOWN", "answer": "graph"}):
             res, _ = self._ask("What was Microsoft's revenue in fiscal 2025?", resolver_result=resolved)
         self.assertEqual(res["answer"], "graph")
 

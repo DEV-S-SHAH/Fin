@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from sandbox_engine import query_ui
+from sandbox_engine import answering
 from sandbox_engine.company_resolver import CompanyIndex, CompanyResolver, set_default_resolver
 from sandbox_engine.router import EntityRoute, RoutingResult
 
@@ -31,7 +31,7 @@ class TestUnresolvedNameMessage(unittest.TestCase):
         def down(name):
             raise TimeoutError("EDGAR slow")
         _use_resolver(down)
-        res = query_ui._unresolved_response("What were Zorblax Quantum Holdings' total revenues in fiscal 2024?",
+        res = answering.unresolved_response("What were Zorblax Quantum Holdings' total revenues in fiscal 2024?",
                                             _routing())
         self.assertEqual(res["status"], "ambiguous")
         self.assertIn("Zorblax Quantum Holdings", res["message"])
@@ -41,7 +41,7 @@ class TestUnresolvedNameMessage(unittest.TestCase):
 
     def test_a_question_naming_no_company_keeps_the_plain_prompt(self):
         _use_resolver(lambda n: (_ for _ in ()).throw(AssertionError("no EDGAR")))
-        res = query_ui._unresolved_response("what is the weather?", _routing())
+        res = answering.unresolved_response("what is the weather?", _routing())
         self.assertEqual(res["message"],
                          "Please specify a valid company name or stock ticker (e.g. $JPM, $AAPL) to analyze.")
 

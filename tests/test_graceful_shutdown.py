@@ -46,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import ladybug as lb
 
 from sandbox_engine import ddl, query_ui
+from sandbox_engine import graph_store
 from sandbox_engine.background import BackgroundIngestQueue
 from sandbox_engine.shutdown import (
     DatabaseSealed,
@@ -388,7 +389,7 @@ class DrainSequenceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             db = _temp_db(Path(tmp))
-            kg = query_ui.KnowledgeGraph(db, read_only=True)
+            kg = graph_store.KnowledgeGraph(db, read_only=True)
             self.addCleanup(kg.close)
 
             holding = threading.Event()
@@ -524,7 +525,7 @@ class DrainHttpTests(unittest.TestCase):
 
         self._tmp = tempfile.TemporaryDirectory()
         self.db = _temp_db(Path(self._tmp.name))
-        self.kg = query_ui.KnowledgeGraph(self.db, read_only=True)
+        self.kg = graph_store.KnowledgeGraph(self.db, read_only=True)
         self.addCleanup(self.kg.close)
         self.c = ShutdownCoordinator(service="test", timeout=10.0)
         self.ports: list = []
@@ -736,6 +737,7 @@ _SERVER_SCRIPT = textwrap.dedent(
     from pathlib import Path
     from http.server import ThreadingHTTPServer
     from sandbox_engine import query_ui
+    from sandbox_engine import graph_store
     from sandbox_engine.shutdown import (
         ShutdownCoordinator, install_signal_handlers, serve_until_signalled)
 

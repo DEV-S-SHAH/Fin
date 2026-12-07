@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from sandbox_engine import query_ui
+from sandbox_engine import coldstart_flow
 from sandbox_engine.company_resolver import CompanyIndex, CompanyResolver, set_default_resolver
 from ui.fingraph import server as ui_server
 
@@ -73,8 +74,8 @@ def _edgar(*, html: str | None = _TENK, error: BaseException | None = None):
         stack.enter_context(patch(
             "sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html", fetch))
         stack.enter_context(patch.object(
-            query_ui.background_queue, "enqueue_coldstart_sync", lambda t: None))
-        stack.enter_context(patch.object(query_ui, "warm_filing_cache", lambda *a, **k: True))
+            coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: None))
+        stack.enter_context(patch.object(coldstart_flow, "warm_filing_cache", lambda *a, **k: True))
         stack.enter_context(patch(
             "sandbox_engine.company_profile.fetch_sec_submissions", return_value=_SEC))
         stack.enter_context(patch(

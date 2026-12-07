@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sandbox_engine import query_ui
+from sandbox_engine import answering
 from sandbox_engine.answer_outcome import answer_outcome
 from sandbox_engine.provenance import grade_answer
 
@@ -47,7 +47,7 @@ GRADER_KEYS = frozenset({
 
 def _ask_rag_dict_returns() -> int:
     """How many responses ``ask_rag`` writes out by hand instead of building."""
-    tree = ast.parse(Path(query_ui.__file__).read_text(encoding="utf-8"))
+    tree = ast.parse(Path(answering.__file__).read_text(encoding="utf-8"))
     fn = next(
         node for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef) and node.name == "ask_rag"

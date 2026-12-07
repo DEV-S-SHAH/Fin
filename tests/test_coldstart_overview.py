@@ -24,6 +24,9 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 from sandbox_engine import provenance, query_ui
+from sandbox_engine import answering
+from sandbox_engine import coldstart_flow
+from sandbox_engine import llm_client
 from sandbox_engine import tier1_clean
 from sandbox_engine.coldstart_rules import business_overview
 from sandbox_engine.coldstart_synthesis import display_name
@@ -244,7 +247,7 @@ class ColdStartTransportTests(unittest.TestCase):
                      return_value=(_TENK, dict(_META)))
 
     def test_json_answer_quotes_the_filing_and_is_supported(self):
-        with self._patched(), patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: None):
+        with self._patched(), patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: None):
             body = json.loads(self._post("What does $EXRB do?", stream=False))
         self.assertEqual(body["route"], "COLD_START")
         self.assertIn("“Example Robotics, Inc. designs, manufactures and sells warehouse robots", body["answer"])
@@ -255,7 +258,7 @@ class ColdStartTransportTests(unittest.TestCase):
         self.assertIn("000000000126000001", overview[0]["url"])
 
     def test_streamed_answer_is_graded_with_sources(self):
-        with self._patched(), patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: None):
+        with self._patched(), patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: None):
             raw = self._post("What does $EXRB do?", stream=True)
         done = json.loads(raw.split("event: done\ndata: ", 1)[1].split("\n", 1)[0])
         self.assertEqual(done["route"], "COLD_START")
@@ -292,9 +295,9 @@ class ColdStartModelTests(unittest.TestCase):
         fake = _FakeStream(reply)
         with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
                    return_value=(_TENK, dict(_META))), \
-                patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: None), \
-                patch.object(query_ui, "_model_client", lambda *a, **k: (fake, "fake-model", None)):
-            res = query_ui.ask_rag(_StubGraph(), "What does $EXRB do?")
+                patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: None), \
+                patch.object(llm_client, "model_client", lambda *a, **k: (fake, "fake-model", None)):
+            res = answering.ask_rag(_StubGraph(), "What does $EXRB do?")
         return res, fake
 
     def _overview_tag(self):
@@ -329,9 +332,9 @@ class ColdStartModelTests(unittest.TestCase):
 
         with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
                    return_value=(_TENK, dict(_META))), \
-                patch.object(query_ui.background_queue, "enqueue_coldstart_sync", lambda t: None), \
-                patch.object(query_ui, "_model_client", lambda *a, **k: (Broken(), "m", None)):
-            res = query_ui.ask_rag(_StubGraph(), "What does $EXRB do?")
+                patch.object(coldstart_flow.background_queue, "enqueue_coldstart_sync", lambda t: None), \
+                patch.object(llm_client, "model_client", lambda *a, **k: (Broken(), "m", None)):
+            res = answering.ask_rag(_StubGraph(), "What does $EXRB do?")
         self.assertIn("in its own words", res["answer"])
 
 
@@ -348,8 +351,8 @@ class SlowEdgarTests(unittest.TestCase):
         warmed = []
         with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
                    side_effect=FetchTimeoutError("Socket timed out after 2.18s")), \
-                patch.object(query_ui, "warm_filing_cache", lambda ticker: warmed.append(ticker) or True):
-            res = query_ui.ask_rag(_StubGraph(), "What does $EXRB do?")
+                patch.object(coldstart_flow, "warm_filing_cache", lambda ticker: warmed.append(ticker) or True):
+            res = answering.ask_rag(_StubGraph(), "What does $EXRB do?")
         self.assertEqual(warmed, ["EXRB"])
         self.assertEqual(res["route"], "COLD_START")
         self.assertEqual(res["status"], "retry")
@@ -365,7 +368,7 @@ class SlowEdgarTests(unittest.TestCase):
         warmed = []
         with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html",
                    side_effect=FetchTimeoutError("Socket timed out")), \
-                patch.object(query_ui, "warm_filing_cache", lambda ticker: warmed.append(ticker) or True):
+                patch.object(coldstart_flow, "warm_filing_cache", lambda ticker: warmed.append(ticker) or True):
             raw = ColdStartTransportTests._post(server, "What does $EXRB do?", stream=True)
         done = json.loads(raw.split("event: done\ndata: ", 1)[1].split("\n", 1)[0])
         self.assertEqual(warmed, ["EXRB"])
@@ -379,9 +382,9 @@ class ColdStartFailureTests(unittest.TestCase):
     def _ask(self, **fetch):
         warmed = []
         with patch("sandbox_engine.tier1_fetch.SECRuntimeFetcher.fetch_best_filing_html", **fetch), \
-                patch.object(query_ui, "warm_filing_cache",
+                patch.object(coldstart_flow, "warm_filing_cache",
                              lambda ticker, full=False: warmed.append((ticker, full)) or True):
-            res = query_ui.ask_rag(_StubGraph(), "What does $EXRB do?")
+            res = answering.ask_rag(_StubGraph(), "What does $EXRB do?")
         return res, warmed
 
     def test_a_blocked_url_is_not_promised_as_a_retry(self):
@@ -422,15 +425,15 @@ class WarmupGuardTests(unittest.TestCase):
                                lambda target, name, daemon: type("T", (), {"start": lambda s: self.started.append(name)})())
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.addCleanup(query_ui._WARMING.clear)
+        self.addCleanup(coldstart_flow.WARMING.clear)
 
     def test_a_placeholder_ticker_is_never_warmed(self):
-        self.assertFalse(query_ui.warm_filing_cache("UNKNOWN"))
-        self.assertFalse(query_ui.warm_filing_cache(""))
-        self.assertFalse(query_ui.warm_filing_cache("not a ticker"))
+        self.assertFalse(coldstart_flow.warm_filing_cache("UNKNOWN"))
+        self.assertFalse(coldstart_flow.warm_filing_cache(""))
+        self.assertFalse(coldstart_flow.warm_filing_cache("not a ticker"))
         self.assertEqual(self.started, [])
 
     def test_warmups_are_capped_across_tickers(self):
-        results = [query_ui.warm_filing_cache(t) for t in ("AAA", "BBB", "CCC", "DDD", "EEE")]
-        self.assertEqual(results.count(True), query_ui.MAX_CONCURRENT_WARMUPS)
-        self.assertFalse(query_ui.warm_filing_cache("AAA"))  # already in flight
+        results = [coldstart_flow.warm_filing_cache(t) for t in ("AAA", "BBB", "CCC", "DDD", "EEE")]
+        self.assertEqual(results.count(True), coldstart_flow.MAX_CONCURRENT_WARMUPS)
+        self.assertFalse(coldstart_flow.warm_filing_cache("AAA"))  # already in flight

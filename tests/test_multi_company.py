@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from sandbox_engine import query_ui
+from sandbox_engine import answering
 from sandbox_engine.company_resolver import CompanyIndex, CompanyResolver, set_default_resolver
 from sandbox_engine.router import named_companies
 
@@ -42,7 +42,7 @@ class TestRefusal(unittest.TestCase):
         kg = MagicMock()
         kg.has_company.return_value = False
         del kg.execute
-        res = query_ui.ask_rag(kg, "Which had higher revenue, Microsoft or Tesla?")
+        res = answering.ask_rag(kg, "Which had higher revenue, Microsoft or Tesla?")
         self.assertEqual(res["verdict"], "REFUSED")
         self.assertEqual(res["status"], "multi_company")
         self.assertIn("Microsoft", res["text"])

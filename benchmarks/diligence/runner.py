@@ -38,12 +38,13 @@ def graph_ask(db_path: Path, scope_ticker: Optional[str] = None) -> Ask:
     ``scope_ticker`` pins the subject company, the way a chat session that has
     selected an issuer does; omit it to ask each question cold.
     """
-    from sandbox_engine import query_ui as q
+    from sandbox_engine import answering
+    from sandbox_engine import graph_store
 
-    kg = q.KnowledgeGraph(db_path)
+    kg = graph_store.KnowledgeGraph(db_path)
     if scope_ticker:
-        return lambda question: q.ask_rag(kg, question, scope_ticker=scope_ticker)
-    return lambda question: q.ask_rag(kg, question)
+        return lambda question: answering.ask_rag(kg, question, scope_ticker=scope_ticker)
+    return lambda question: answering.ask_rag(kg, question)
 
 
 def _one(question: Question, ask: Ask, scope: str) -> Capture:

@@ -72,9 +72,9 @@ def test_hand_labelled_accuracy_floor():
 
 def test_ask_rag_reports_the_question_type_without_changing_the_answer():
     """The type is telemetry: added to the result, never replacing a field."""
-    from sandbox_engine import query_ui
+    from sandbox_engine import answering
 
-    @query_ui._with_question_type
+    @answering.with_question_type
     def fake(kg, question):
         return {"answer": "x", "route": "KNOWN"}
 
@@ -84,9 +84,9 @@ def test_ask_rag_reports_the_question_type_without_changing_the_answer():
 
 
 def test_ask_rag_is_wrapped():
-    from sandbox_engine import query_ui
+    from sandbox_engine import answering
 
-    assert query_ui.ask_rag.__name__ == "ask_rag" and hasattr(query_ui.ask_rag, "__wrapped__")
+    assert answering.ask_rag.__name__ == "ask_rag" and hasattr(answering.ask_rag, "__wrapped__")
 
 
 # --- one decision, consumed by routing, the ask path and telemetry -----------
@@ -141,13 +141,14 @@ def test_the_corpus_resolver_only_sees_questions_the_classifier_sent_it():
 
 
 def test_telemetry_reads_the_decision_it_does_not_recompute(monkeypatch):
-    from sandbox_engine import query_ui, question_type as qt
+    from sandbox_engine import question_type as qt
+    from sandbox_engine import answering
 
     seen = []
     real = qt.classify_question
     monkeypatch.setattr(qt, "classify_question", lambda *a, **k: seen.append(1) or real(*a, **k))
 
-    @query_ui._with_question_type
+    @answering.with_question_type
     def fake(kg, question):
         qt.decide(question)  # the ask path consumes the decision first
         return {"answer": "x"}
@@ -157,11 +158,12 @@ def test_telemetry_reads_the_decision_it_does_not_recompute(monkeypatch):
 
 
 def test_a_classifier_failure_is_reported_not_swallowed(monkeypatch, caplog):
-    from sandbox_engine import query_ui, question_type as qt
+    from sandbox_engine import question_type as qt
+    from sandbox_engine import answering
 
     monkeypatch.setattr(qt, "classify_question", lambda *a, **k: 1 / 0)
 
-    @query_ui._with_question_type
+    @answering.with_question_type
     def fake(kg, question):
         return {"answer": "x"}
 
@@ -173,9 +175,10 @@ def test_a_classifier_failure_is_reported_not_swallowed(monkeypatch, caplog):
 
 
 def test_corpus_scope_intent_uses_the_decision_and_reports_failure(monkeypatch, caplog):
-    from sandbox_engine import query_ui, question_type as qt
+    from sandbox_engine import question_type as qt
+    from sandbox_engine import answering
 
     monkeypatch.setattr(qt, "classify_question", lambda *a, **k: 1 / 0)
     with caplog.at_level("ERROR"):
-        assert query_ui._corpus_scope_intent("Which form types are present?", object()) is None
+        assert answering.corpus_scope_intent("Which form types are present?", object()) is None
     assert caplog.records, "a disabled corpus answer must leave a trace"

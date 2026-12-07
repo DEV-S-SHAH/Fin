@@ -7,12 +7,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import sandbox_engine.query_ui as q
+from sandbox_engine import answering
+from sandbox_engine import graph_store
 from sandbox_engine.corpus_answers import (
     MAX_LISTED, corpus_scope_applies, resolve_corpus_answer, resolve_corpus_scope, unquoted)
 from sandbox_engine.ddl import ensure_schema
 
-lb = q.lb
+lb = graph_store.lb
 
 
 def _build(path: Path, extra: bool = True) -> None:
@@ -73,7 +74,7 @@ class _Base(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         path = Path(cls.tmp.name) / "t.lbug"
         _build(path)
-        cls.kg = q.KnowledgeGraph(path)
+        cls.kg = graph_store.KnowledgeGraph(path)
 
     @classmethod
     def tearDownClass(cls):
@@ -158,7 +159,7 @@ class CorpusScopeTests(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         path = Path(cls.tmp.name) / "scope.lbug"
         _build(path, extra=False)
-        cls.kg = q.KnowledgeGraph(path)
+        cls.kg = graph_store.KnowledgeGraph(path)
 
     @classmethod
     def tearDownClass(cls):
@@ -206,7 +207,7 @@ class CorpusScopeTests(unittest.TestCase):
         self.assertIn("Zorblax", unquoted("How many 8-Ks did Zorblax file?"))
 
     def test_route_scope_sends_a_corpus_question_to_the_corpus_scope(self):
-        decision = q.route_scope("How many 8-K filings are in the corpus for each company?", self.kg)
+        decision = answering.route_scope("How many 8-K filings are in the corpus for each company?", self.kg)
         intent = decision.intent
         self.assertIsNotNone(intent)
         self.assertEqual(intent.kind, "corpus_scope")
@@ -221,7 +222,7 @@ class CorpusScopeTests(unittest.TestCase):
             def as_wire(self):
                 return {}
 
-        payload = q.direct_response(self.kg, "How many 8-K filings are in the corpus for each company?", intent, T())
+        payload = answering.direct_response(self.kg, "How many 8-K filings are in the corpus for each company?", intent, T())
         self.assertIsNone(payload["ticker"])
         self.assertEqual(payload["scope"], "corpus")
         self.assertEqual(payload["issuers"], ["AAA", "BBB"])
@@ -273,7 +274,7 @@ class RoutedThroughAskRagTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / "t.lbug"
         _build(path)
-        kg = q.KnowledgeGraph(path)
+        kg = graph_store.KnowledgeGraph(path)
         a = resolve_corpus_answer(kg, "How many 8-K filings does Alpha have?", "AAA", "corpus_event")
 
         class T:
@@ -282,7 +283,7 @@ class RoutedThroughAskRagTests(unittest.TestCase):
             def as_wire(self):
                 return {}
 
-        payload = q._resolved_payload(a, "How many 8-K filings does Alpha have?", "AAA", T())
+        payload = answering.resolved_payload(a, "How many 8-K filings does Alpha have?", "AAA", T())
         self.assertEqual(payload["answered_by"], "graph_query")
         self.assertEqual(payload["rag_backend"], "graph-query")
         self.assertEqual(payload["rag_model"], "deterministic")

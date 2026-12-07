@@ -63,13 +63,12 @@ from urllib.parse import parse_qs, urlparse
 # on import: importing this module -- as the tests do -- must not pick up one
 # machine's local settings, such as a developer's FINGRAPH_DEV_LOGIN=1.
 from sandbox_engine import query_ui as _legacy
-from sandbox_engine.query_ui import (
-    KnowledgeGraph,
-    _int_param,
-    _listeners,
-    parse_ports,
-    resolve_db_path,
-)
+from sandbox_engine import answering
+from sandbox_engine import coldstart_flow
+from sandbox_engine import env_settings
+from sandbox_engine import llm_client
+from sandbox_engine.graph_store import KnowledgeGraph, resolve_db_path
+from sandbox_engine.query_ui import _int_param, _listeners, parse_ports
 from sandbox_engine.company_resolver import get_default_resolver
 from sandbox_engine.scope import normalise_scope
 from sandbox_engine.tier1_fetch import user_agent_advice
@@ -805,7 +804,7 @@ def load_env_file() -> dict[str, str]:
     """
     global AUTH_PROVIDERS, AUTH_SECRET, _ALLOWED_PROVIDERS
     applied: dict[str, str] = {}
-    for name, value in _legacy._env_map().items():
+    for name, value in env_settings.env_map().items():
         if name not in os.environ:
             os.environ[name] = value
             applied[name] = value
@@ -1172,7 +1171,7 @@ class _NextHandler(_legacy._Handler):
             if len(query) > COMPANY_SEARCH_MAX_QUERY:
                 return self._err(400, f"q is longer than {COMPANY_SEARCH_MAX_QUERY} characters")
             limit = max(1, min(COMPANY_SEARCH_LIMIT, _int_param(qs, "limit", COMPANY_SEARCH_LIMIT)))
-            background = getattr(self, "background", None) or _legacy.background_queue
+            background = getattr(self, "background", None) or coldstart_flow.background_queue
             return self._json({
                 "query": query,
                 "results": company_search(self.kg, background, query, limit),
@@ -1215,8 +1214,8 @@ class _NextHandler(_legacy._Handler):
             # refused, and the same pinned issuer: "what does it do" is about
             # the session's company, not about nothing.
             scope_ticker = normalise_scope((qs.get("scope_ticker") or [""])[0])
-            return self._json(_legacy.route_summary(
-                _legacy.route_scope(question, self.kg, scope_ticker)))
+            return self._json(answering.route_summary(
+                answering.route_scope(question, self.kg, scope_ticker)))
         if p.startswith("/api/company/"):
             ticker = p.split("/api/company/")[1].split("/")[0].split("?")[0].upper()
             if ticker and ticker.isalpha():
@@ -1266,7 +1265,7 @@ class _NextHandler(_legacy._Handler):
 
     def _list_reports(self, ticker: str | None) -> list[dict]:
         """List available reports, optionally filtered by company."""
-        from sandbox_engine.query_ui import CANNED_REPORTS
+        from sandbox_engine.graph_store import CANNED_REPORTS
         reports = []
         for r in CANNED_REPORTS:
             meta = {"id": r["id"], "title": r["title"], "description": r["description"]}
@@ -1277,7 +1276,7 @@ class _NextHandler(_legacy._Handler):
 
     def _run_report(self, report_id: str, ticker: str | None) -> dict:
         """Execute a report, optionally filtered by company."""
-        from sandbox_engine.query_ui import CANNED_REPORTS
+        from sandbox_engine.graph_store import CANNED_REPORTS
         rpt = next((r for r in CANNED_REPORTS if r["id"] == report_id), None)
         if rpt is None:
             return {"error": f"Unknown report: {report_id}"}
@@ -1430,7 +1429,7 @@ def serve(host: str = "127.0.0.1",
 
     # Built here, at start-up, so a missing credential is a line in the banner
     # rather than a hang on the first question.
-    _legacy.get_backends()
+    llm_client.get_backends()
 
     kg = KnowledgeGraph(db_path, read_only=read_only)
     # Fetch SEC's company list in the background if today's copy is missing;
@@ -1465,8 +1464,8 @@ def serve(host: str = "127.0.0.1",
         # The starter chips ask about companies the graph does not hold. Their
         # filings are fetched now, off the request path, so the first click is
         # answered from the cache instead of racing EDGAR's 2.5 s budget.
-        warm = _legacy.sample_coldstart_tickers({c["ticker"] for c in companies(kg)})
-        if _legacy.prewarm_filing_cache(warm):
+        warm = coldstart_flow.sample_coldstart_tickers({c["ticker"] for c in companies(kg)})
+        if coldstart_flow.prewarm_filing_cache(warm):
             print(f"  Filing cache : warming {', '.join(warm)} in the background")
     print("  Press Ctrl-C to stop")
     print(f"{bar}\n")
@@ -1486,7 +1485,7 @@ def serve(host: str = "127.0.0.1",
     try:
         summary = serve_until_signalled(
             servers, coordinator, graph=kg,
-            background=_legacy.background_queue,
+            background=coldstart_flow.background_queue,
         )
     finally:
         _legacy._safe_close(kg)

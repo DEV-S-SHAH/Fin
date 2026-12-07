@@ -9,7 +9,7 @@ the answer against the full EvidenceRefs, never against the shortened view.
 import unittest
 from types import SimpleNamespace
 
-from sandbox_engine import query_ui
+from sandbox_engine import llm_client
 from sandbox_engine.provenance import EvidenceRef, serialise_evidence_refs
 
 
@@ -85,7 +85,7 @@ class StreamedAnswerTests(unittest.TestCase):
             _chunk(reasoning="think "), _chunk(content="Net sales were "),
             _chunk(content="364,357 [E6]."), _chunk(finish="stop"), _chunk(empty=True),
         ])
-        out = query_ui._stream_answer(client, {"model": "m", "stream": False}, clock=_Clock())
+        out = llm_client.stream_answer(client, {"model": "m", "stream": False}, clock=_Clock())
         self.assertEqual(out.content, "Net sales were 364,357 [E6].")
         self.assertEqual(out.reasoning, "think ")
         self.assertEqual(out.finish_reason, "stop")
@@ -95,14 +95,14 @@ class StreamedAnswerTests(unittest.TestCase):
         seen = []
         client = _FakeClient([_chunk(content="one two "), _chunk(content="three four five"),
                               _chunk(finish="stop")])
-        query_ui._stream_answer(client, {"model": "m"}, on_progress=seen.append,
+        llm_client.stream_answer(client, {"model": "m"}, on_progress=seen.append,
                                 clock=_Clock(), every=0.0)
         self.assertEqual(seen[-1]["words"], 5)
         self.assertTrue(all("elapsed_s" in p for p in seen))
 
     def test_time_to_first_word_and_truncation_are_recorded(self):
         client = _FakeClient([_chunk(content=""), _chunk(content="Net"), _chunk(finish="length")])
-        out = query_ui._stream_answer(client, {"model": "m"}, clock=_Clock())
+        out = llm_client.stream_answer(client, {"model": "m"}, clock=_Clock())
         self.assertEqual(out.finish_reason, "length")
         self.assertTrue(out.truncated)
         self.assertGreater(out.first_token_s, 0)
@@ -112,17 +112,17 @@ class StreamedAnswerTests(unittest.TestCase):
         def boom(_):
             raise RuntimeError("socket gone")
         client = _FakeClient([_chunk(content="ok [E1]."), _chunk(finish="stop")])
-        out = query_ui._stream_answer(client, {"model": "m"}, on_progress=boom,
+        out = llm_client.stream_answer(client, {"model": "m"}, on_progress=boom,
                                       clock=_Clock(), every=0.0)
         self.assertEqual(out.content, "ok [E1].")
 
 
 class AnswerBudgetTests(unittest.TestCase):
     def test_answer_length_is_bounded_without_thinking(self):
-        self.assertLessEqual(query_ui._answer_max_tokens(thinking=False), 2048)
+        self.assertLessEqual(llm_client.answer_max_tokens(thinking=False), 2048)
 
     def test_thinking_keeps_room_for_its_trace(self):
-        self.assertGreaterEqual(query_ui._answer_max_tokens(thinking=True), 8192)
+        self.assertGreaterEqual(llm_client.answer_max_tokens(thinking=True), 8192)
 
 
 class ModelEvidenceCutTests(unittest.TestCase):

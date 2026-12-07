@@ -24,6 +24,8 @@ from unittest.mock import patch
 
 from sandbox_engine import general_answer as ga
 from sandbox_engine import answer_outcome, provenance, query_ui
+from sandbox_engine import answering
+from sandbox_engine import graph_store
 from sandbox_engine.company_resolver import CompanyRecord, InMemoryResolver
 
 #: Definition, conversation and catalogue questions: answered directly.
@@ -219,7 +221,7 @@ class AskRagRoutingTests(unittest.TestCase):
         for question in ("What does FCF mean?", "What is the P/E ratio?", "What is a 20-F?",
                          "What is revenue recognition under ASC 606?"):
             with self.subTest(question=question):
-                res = query_ui.ask_rag(_StubGraph(), question, resolver=resolver)
+                res = answering.ask_rag(_StubGraph(), question, resolver=resolver)
                 self.assertEqual(res["route"], ga.GENERAL_ROUTE)
                 self.assertEqual(res["verdict"], provenance.QUALIFIED)
                 self.assertIn("routing_ms", res["stage_latencies_ms"])
@@ -227,25 +229,25 @@ class AskRagRoutingTests(unittest.TestCase):
 
     def test_company_questions_still_route(self):
         resolver = _RecordingResolver()
-        res = query_ui.ask_rag(_StubGraph(), "What is Apple's EPS?", resolver=resolver)
+        res = answering.ask_rag(_StubGraph(), "What is Apple's EPS?", resolver=resolver)
         self.assertIn("What is Apple's EPS?", resolver.asked)
         self.assertNotEqual(res.get("route"), ga.GENERAL_ROUTE)
 
     def test_an_unlisted_concept_goes_to_the_model_after_routing(self):
-        with patch.object(query_ui, "_general_llm",
+        with patch.object(answering, "general_llm",
                           lambda q: ("**Leveraged buyout**: an acquisition funded with debt.", "m")):
-            res = query_ui.ask_rag(_StubGraph(), "What is a leveraged buyout?", resolver=InMemoryResolver([]))
+            res = answering.ask_rag(_StubGraph(), "What is a leveraged buyout?", resolver=InMemoryResolver([]))
         self.assertEqual(res["route"], ga.GENERAL_ROUTE)
         self.assertEqual(res["answered_by"], "model")
 
     def test_a_pick_list_is_not_overridden(self):
         """Several companies fit: the user picks, nothing is answered directly."""
         resolver = InMemoryResolver(_records(("Ford Motor Co", "F"), ("Ford Holdings Inc", "FHI")))
-        res = query_ui.ask_rag(_StubGraph(), "What is Ford doing about leveraged buyouts?", resolver=resolver)
+        res = answering.ask_rag(_StubGraph(), "What is Ford doing about leveraged buyouts?", resolver=resolver)
         self.assertEqual(res["status"], "ambiguous")
 
     def test_the_catalogue_reads_the_company_table(self):
-        res = query_ui.ask_rag(_StubGraph(), "Which companies are in the corpus?")
+        res = answering.ask_rag(_StubGraph(), "Which companies are in the corpus?")
         self.assertIn("MSFT", res["text"])
         self.assertEqual(res["answered_by"], "catalogue")
 
@@ -299,7 +301,7 @@ def _live_kg():
     if not db.exists():
         return None
     try:
-        return query_ui.KnowledgeGraph(db)
+        return graph_store.KnowledgeGraph(db)
     except Exception:
         return None
 
@@ -314,7 +316,7 @@ class LivePayloadTests(unittest.TestCase):
 
     def test_progress_details_say_what_each_stage_found(self):
         seen: list[tuple[str, list[str]]] = []
-        query_ui.ask_rag(self.kg, "What were Apple's net sales for fiscal year 2025?",
+        answering.ask_rag(self.kg, "What were Apple's net sales for fiscal year 2025?",
                          on_detail=lambda stage, info: seen.append((stage, info["lines"])))
         stages = [stage for stage, _ in seen]
         self.assertIn("routing", stages)
@@ -327,11 +329,11 @@ class LivePayloadTests(unittest.TestCase):
         def boom(stage, info):
             raise RuntimeError("client went away")
 
-        res = query_ui.ask_rag(self.kg, "What were Apple's net sales for fiscal year 2025?", on_detail=boom)
+        res = answering.ask_rag(self.kg, "What were Apple's net sales for fiscal year 2025?", on_detail=boom)
         self.assertEqual(res["verdict"], provenance.SUPPORTED)
 
     def test_a_resolved_answer_is_json_with_linked_sources(self):
-        res = query_ui.ask_rag(self.kg, "What were Apple's net sales for fiscal year 2025?")
+        res = answering.ask_rag(self.kg, "What were Apple's net sales for fiscal year 2025?")
         json.dumps(res)
         self.assertEqual(res["verdict"], provenance.SUPPORTED)
         self.assertEqual([s["tag"] for s in res["sources"]], res["used_tags"])
