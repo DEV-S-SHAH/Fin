@@ -61,15 +61,21 @@
   transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 
-.splitter:hover::before,
 .splitter:focus-visible::before,
 .splitter.is-dragging::before { opacity: 1; }
+@media (hover: hover) {
+  .splitter:hover::before { opacity: 1; }
+}
 
-.splitter:hover,
 .splitter.is-dragging { background: var(--accent); }
+@media (hover: hover) {
+  .splitter:hover { background: var(--accent); }
+}
 
-.splitter:hover::before,
 .splitter.is-dragging::before { background: var(--on-accent); }
+@media (hover: hover) {
+  .splitter:hover::before { background: var(--on-accent); }
+}
 
 .splitter:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-ring); }
 
@@ -146,7 +152,7 @@
   .workspace,
 .app.is-history-collapsed .workspace { grid-template-columns: var(--w-qa) 1px minmax(0, 1fr); position: relative; }
   /* dim what's behind the open drawer; a tap on it closes the drawer */
-  .app:not(.is-history-collapsed) .workspace::after {
+  .app:has(.history):not(.is-history-collapsed) .workspace::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -177,14 +183,18 @@
 /* the splitter is the gap itself; only its handle shows */
 
 .splitter,
-.splitter:hover,
 .splitter.is-dragging { background: transparent; }
+@media (hover: hover) {
+  .splitter:hover { background: transparent; }
+}
 
 .splitter::before { width: 4px; height: 40px; margin: -20px 0 0 -2px; opacity: 0; }
 
-.splitter:hover::before,
 .splitter:focus-visible::before,
 .splitter.is-dragging::before { opacity: 1; background: var(--accent); }
+@media (hover: hover) {
+  .splitter:hover::before { opacity: 1; background: var(--accent); }
+}
 
 .splitter:focus-visible { box-shadow: none; }
 

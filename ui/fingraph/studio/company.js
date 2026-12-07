@@ -57,8 +57,9 @@ const formatCurrency = (num, currency = "USD") => {
 };
 const formatDate = (timestamp) => {
   if (!timestamp) return "n/a";
-  const date = timestamp > 1e10 ? new Date(timestamp) : new Date(timestamp * 1e3);
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const isText = typeof timestamp === "string";
+  const date = new Date(isText || timestamp > 1e10 ? timestamp : timestamp * 1e3);
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...isText && { timeZone: "UTC" } });
 };
 const showToast = (message, type = "info") => {
   const container = $q("#toast-container") || $q("#toasts");
@@ -174,7 +175,7 @@ function renderCompanyIdentity(data) {
   if (!quote) return;
   $q("#company-ticker").textContent = quote.ticker;
   $q("#page-title").textContent = `${quote.ticker} - FinGraph`;
-  $q("#company-name").textContent = fundamentals.description?.split(".")[0] || `${quote.ticker} Inc.`;
+  $q("#company-name").textContent = fundamentals.description?.split(".")[0] || quote.ticker;
   $q("#company-exchange").textContent = quote.exchange || "N/A";
   $q("#company-sector").textContent = fundamentals.sector || "N/A";
   $q("#company-currency").textContent = quote.currency || "USD";
@@ -425,7 +426,7 @@ function renderFundamentals(data) {
       btn.classList.add("active");
       btn.setAttribute("aria-selected", "true");
       $qa(".fund-panel").forEach((p) => p.classList.remove("active"));
-      $q(`[data-tab="${btn.dataset.tab}"]`).classList.add("active");
+      $q(`.fund-panel[data-tab="${btn.dataset.tab}"]`).classList.add("active");
       appState.activeFundTab = btn.dataset.tab;
     });
   });
@@ -482,7 +483,7 @@ function renderFilings(data) {
     <tr>
       <td><span class="form-type">${f.form}</span></td>
       <td>${f.fiscal_year}</td>
-      <td>${f.period === "FY" ? "Full Year" : "Q" + f.period}</td>
+      <td>${f.period === "FY" ? "Full Year" : f.period === "EVENT" ? "Event" : f.period}</td>
       <td>${formatDate(f.period_end)}</td>
     </tr>
   `).join("");
@@ -490,6 +491,7 @@ function renderFilings(data) {
 function renderOverview(data) {
   const { fundamentals, quote } = data;
   const content = $q("#overview-content");
+  if (!content) return;
   if (!fundamentals) {
     content.innerHTML = '<p style="color:var(--color-text-muted);text-align:center;padding:48px;">No overview data available</p>';
     return;

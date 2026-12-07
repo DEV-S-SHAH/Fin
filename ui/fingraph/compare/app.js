@@ -257,7 +257,7 @@ class CompareApp {
     if (this.selectedTickers.length === 0) return;
     const question = `Compare ${this.selectedTickers.join(" vs ")} across revenue, profit margins, and key metrics`;
     try {
-      const result = await askJson({ question });
+      const result = await askJson(question);
       this.comparisonAnswer = result;
       await this.#updateGraphForComparison();
       this.#renderComparisonFromAnswer(result);
@@ -266,7 +266,7 @@ class CompareApp {
     }
   }
   #renderComparisonFromAnswer(result) {
-    const body = clear($("#metrics-body"));
+    const body = clear($("metrics-body"));
     const tickers = this.selectedTickers;
     const row = document.createElement("tr");
     const cells = [
@@ -275,26 +275,17 @@ class CompareApp {
     ];
     row.append(...cells);
     body.append(row);
-    if (result.verdict) {
-      const verdictRow = document.createElement("tr");
-      verdictRow.innerHTML = `<td class="compare-table__metric">Verdict</td><td class="compare-table__value" colspan="3">${result.verdict}</td>`;
-      body.append(verdictRow);
+    const addRow = (label, value) => body.append(el("tr", {}, [
+      el("td", { class: "compare-table__metric", text: label }),
+      el("td", { class: "compare-table__value", text: value, colspan: 3 })
+    ]));
+    if (result.verdict) addRow("Verdict", result.verdict);
+    if (Object.keys(result.provenance_mix || {}).length) {
+      addRow("Provenance Mix", Object.entries(result.provenance_mix).map(([k, v]) => `${k}: ${v}`).join(", "));
     }
-    if (result.provenance_mix) {
-      const mixRow = document.createElement("tr");
-      const mixText = Object.entries(result.provenance_mix).map(([k, v]) => `${k}: ${v}`).join(", ");
-      mixRow.innerHTML = `<td class="compare-table__metric">Provenance Mix</td><td class="compare-table__value" colspan="3">${mixText}</td>`;
-      body.append(mixRow);
-    }
-    if (result.used_tags && result.used_tags.length > 0) {
-      const citeRow = document.createElement("tr");
-      citeRow.innerHTML = `<td class="compare-table__metric">Citations</td><td class="compare-table__value" colspan="3">${result.used_tags.join(", ")}</td>`;
-      body.append(citeRow);
-    }
+    if (result.used_tags?.length) addRow("Citations", result.used_tags.join(", "));
     if (result.graph_metrics) {
-      const graphRow = document.createElement("tr");
-      graphRow.innerHTML = `<td class="compare-table__metric">Graph Retrieved</td><td class="compare-table__value" colspan="3">${result.graph_metrics.nodesRetrieved} nodes, ${result.graph_metrics.edgesTraversed} edges</td>`;
-      body.append(graphRow);
+      addRow("Graph Retrieved", `${result.graph_metrics.node_count} nodes, ${result.graph_metrics.edge_count} edges`);
     }
   }
   #renderMetricsTable() {
@@ -353,7 +344,8 @@ class CompareApp {
     }
   }
   #restorePreferences() {
-    $("hops").value = String(state.hops);
+    const hops = $("hops");
+    if (hops) hops.value = String(state.hops);
     this.graph.setLabels(state.showLabels);
   }
   #wireChrome() {
@@ -405,7 +397,7 @@ class CompareApp {
       savePref("graphLimit", value);
       this.showWholeGraph();
     });
-    $("hops").addEventListener("change", (event) => {
+    $("hops")?.addEventListener("change", (event) => {
       const value = Number(event.target.value);
       set({ hops: value });
       savePref("hops", value);

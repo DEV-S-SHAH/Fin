@@ -93,8 +93,8 @@ class ReportsPanel {
     requestAnimationFrame(() => {
       this.drawer.classList.add("is-open");
       this.scrim.classList.add("is-open");
+      this.select.focus();
     });
-    this.select.focus();
     if (!this.companies.length) await this.#loadCompanies();
     if (!this.companies.length) return;
     if (!this.data) {

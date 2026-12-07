@@ -68,7 +68,9 @@ svg { display: block; }
   border-radius: var(--r-full);
 }
 
-*::-webkit-scrollbar-thumb:hover { background-color: var(--text-faint); background-clip: content-box; }
+@media (hover: hover) {
+  *::-webkit-scrollbar-thumb:hover { background-color: var(--text-faint); background-clip: content-box; }
+}
 
 @keyframes hmenu-in { from { opacity: 0; transform: translateY(-4px); } }
 
@@ -213,3 +215,13 @@ svg { display: block; }
 
 @keyframes graph-spin { to { transform: rotate(360deg); } }
 @keyframes working-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+/* Icon strokes are rendered pixels that track the text beside them:
+   1.5px next to regular text, 2px next to medium and semibold labels. */
+svg[viewBox="0 0 24 24"][stroke="currentColor"] { stroke-width: 1.5px; }
+svg[viewBox="0 0 24 24"][stroke="currentColor"] * { vector-effect: non-scaling-stroke; }
+:is(.btn, .history__new, .composer__send, .side-panel-title, .mobile-nav button) svg[viewBox="0 0 24 24"][stroke="currentColor"] { stroke-width: 2px; }
+.verdict__icon svg[viewBox="0 0 24 24"][stroke="currentColor"] { stroke-width: 2.5px; }
+
+/* Buttons draw their own pressed state; skip the grey flash on top of it. */
+.btn { -webkit-tap-highlight-color: transparent; }

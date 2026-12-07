@@ -214,10 +214,12 @@ img, svg, canvas { display: block; }
 
 .auth__back svg { width: 15px; height: 15px; }
 
-.auth__back:hover {
-  color: var(--text);
-  border-color: var(--border-2);
-  background: rgba(20, 20, 22, 0.8);
+@media (hover: hover) {
+  .auth__back:hover {
+    color: var(--text);
+    border-color: var(--border-2);
+    background: rgba(20, 20, 22, 0.8);
+  }
 }
 
 /* ---------------------------------- card ----------------------------------- */
@@ -319,11 +321,13 @@ img, svg, canvas { display: block; }
               transform 160ms var(--ease-out);
 }
 
-.oauth:hover {
-  border-color: var(--border-2);
-  background: rgba(26, 26, 30, 0.8);
-  box-shadow: 0 0 26px -6px rgba(255, 60, 0, 0.3);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .oauth:hover {
+    border-color: var(--border-2);
+    background: rgba(26, 26, 30, 0.8);
+    box-shadow: 0 0 26px -6px rgba(255, 60, 0, 0.3);
+    transform: translateY(-1px);
+  }
 }
 
 .oauth:active { transform: translateY(0); }
@@ -361,9 +365,11 @@ img, svg, canvas { display: block; }
   color: var(--text-2);
 }
 
-.oauth--dev:hover {
-  color: var(--text);
-  border-style: solid;
+@media (hover: hover) {
+  .oauth--dev:hover {
+    color: var(--text);
+    border-style: solid;
+  }
 }
 
 /* ---------------------------------- legal ----------------------------------- */
@@ -382,9 +388,11 @@ img, svg, canvas { display: block; }
   transition: color 200ms var(--ease-out), text-decoration-color 200ms var(--ease-out);
 }
 
-.auth__legal a:hover {
-  color: var(--primary);
-  text-decoration-color: var(--primary);
+@media (hover: hover) {
+  .auth__legal a:hover {
+    color: var(--primary);
+    text-decoration-color: var(--primary);
+  }
 }
 
 /* --------------------------------- responsive ------------------------------- */
@@ -409,8 +417,22 @@ img, svg, canvas { display: block; }
 .auth__card { border-radius: 28px; padding: clamp(24px, 5vw, 40px); border-color: rgba(255, 255, 255, 0.07); }
 .auth__back, .auth__providers .btn, .auth__providers button, .auth__providers a { border-radius: 999px; }
 .auth__providers button, .auth__providers a { min-height: 48px; transition: transform 0.2s ease, border-color 0.2s, box-shadow 0.2s; }
-.auth__providers button:hover, .auth__providers a:hover { transform: translateY(-1px); }
+@media (hover: hover) {
+  .auth__providers button:hover,
+  .auth__providers a:hover { transform: translateY(-1px); }
+}
 a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--primary-2); outline-offset: 5px; }
-@media (prefers-reduced-motion: reduce) { .auth__providers button:hover, .auth__providers a:hover { transform: none; } }
+@media (prefers-reduced-motion: reduce) { @media (hover: hover) {
+  .auth__providers button:hover,
+  .auth__providers a:hover { transform: none; }
+} }
 
 .auth__dev[hidden] { display: none; }
+
+/* Icon strokes are rendered pixels that track the text beside them:
+   1.5px next to regular text, 2px next to medium and semibold labels. */
+svg[viewBox="0 0 24 24"][stroke="currentColor"] { stroke-width: 1.5px; }
+svg[viewBox="0 0 24 24"][stroke="currentColor"] * { vector-effect: non-scaling-stroke; }
+:is(.btn) svg[viewBox="0 0 24 24"][stroke="currentColor"] { stroke-width: 2px; }
+
+.oauth { -webkit-tap-highlight-color: transparent; }

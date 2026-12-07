@@ -220,10 +220,12 @@
   flex: 0 0 auto;
 }
 
-.execution-details-close:hover {
-  background: var(--surface-3);
-  color: var(--text);
-  border-color: var(--border);
+@media (hover: hover) {
+  .execution-details-close:hover {
+    background: var(--surface-3);
+    color: var(--text);
+    border-color: var(--border);
+  }
 }
 
 .execution-details-close:focus-visible {
@@ -239,7 +241,7 @@
 /* Body */
 .execution-details-body {
   flex: 1 1 auto;
-  overflow-y: auto;
+  overflow-y: auto; overscroll-behavior: contain;
   padding: var(--sp-8) var(--sp-8);
   display: flex;
   flex-direction: column;

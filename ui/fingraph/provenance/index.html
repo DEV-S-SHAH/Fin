@@ -79,7 +79,7 @@
   </header>
 
   <!-- ── workspace ─────────────────────────────────────────────────────── -->
-  <main class="workspace" id="workspace">
+  <main class="workspace workspace--split" id="workspace">
 
     <!-- centre: graph -->
     <section class="panel panel--graph graph-panel" id="graph-panel" aria-label="Knowledge graph">
@@ -96,7 +96,7 @@
       <div class="graph-inspector" id="graph-inspector" hidden></div>
 
       <!-- Right-Side Floating Filter & Control Panel with Integrated Search -->
-      <aside class="graph-side-panel" id="graph-side-panel" aria-label="Graph filters and controls">
+      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls">
         <div class="side-panel-head">
           <div class="side-panel-title">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
@@ -202,9 +202,8 @@
       </aside>
 
       <!-- Persistent Re-open Filters Button (shown when side panel is closed) -->
-      <button class="graph-filter-fab" id="graph-filter-fab" type="button" title="Open graph filters & controls" hidden>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
-        <span>Filters</span>
+      <button class="graph-filter-fab" id="graph-filter-fab" type="button" title="Open graph panel" aria-label="Open graph panel">
+        <img class="graph-filter-fab__logo" src="/static/fingraph-logo.png" alt="" width="22" height="22">
       </button>
     </section>
 
@@ -292,22 +291,21 @@
 
 <!-- ── reports drawer ───────────────────────────────────────────────────── -->
 <div class="scrim" id="scrim" hidden></div>
-<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+<aside class="drawer drawer--summary" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
   <div class="drawer__head">
-    <h2 id="drawer-title">Canned reports</h2>
-    <span class="chip">Zero-LLM · pure Cypher</span>
+    <h2 id="drawer-title">Financial summary</h2>
+    <label class="sr-only" for="summary-company">Company</label>
+    <select id="summary-company" class="fs-company" aria-label="Company"></select>
     <div class="topbar__spacer"></div>
-    <div class="search" style="width: min(34vw, 240px)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
-      <input id="report-filter" class="input" type="search" placeholder="Filter rows" autocomplete="off" aria-label="Filter report rows">
-    </div>
-    <button type="button" id="csv-btn" class="btn btn--sm" title="Download the current result as CSV">CSV</button>
+    <button type="button" id="csv-btn" class="btn btn--ghost btn--sm" title="Download this table as CSV">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="15" height="15"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>
+      CSV
+    </button>
     <button type="button" id="drawer-close" class="btn btn--ghost btn--icon" title="Close (Esc)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke-linecap="round"/></svg>
-      <span class="sr-only">Close the reports panel</span>
+      <span class="sr-only">Close the financial summary</span>
     </button>
   </div>
-  <div class="drawer__nav" id="report-tabs" role="tablist" aria-label="Reports"></div>
   <div class="drawer__body" id="report-body"></div>
 </aside>
 

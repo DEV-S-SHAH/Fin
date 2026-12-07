@@ -112,8 +112,10 @@ export class ReportsPanel {
     requestAnimationFrame(() => {
       this.drawer.classList.add("is-open");
       this.scrim.classList.add("is-open");
+      // The drawer is visibility:hidden until now, and hidden elements cannot
+      // take focus; without it Escape never reaches the drawer.
+      this.select.focus();
     });
-    this.select.focus();
 
     if (!this.companies.length) await this.#loadCompanies();
     if (!this.companies.length) return;

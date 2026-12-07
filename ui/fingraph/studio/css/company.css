@@ -10,13 +10,14 @@
   overflow-y: auto;
   background: transparent;
 }
+.company-panel > * { flex-shrink: 0; }
 .company-hero {
   position: relative;
   min-height: 340px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: calc(var(--topbar-h) + 24px) 24px 40px;
+  padding: 32px 24px 40px;
   overflow: clip;
 }
 .company-hero__bg {
@@ -129,11 +130,17 @@
   font-weight: 550;
   transition: all var(--dur-fast) var(--ease);
 }
-.timeframe-btn:hover,
 .timeframe-btn[aria-pressed="true"] {
   border-color: var(--primary);
   background: var(--primary-soft);
   color: var(--primary);
+}
+@media (hover: hover) {
+  .timeframe-btn:hover {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
 }
 .live-price-card__main {
   display: flex;
@@ -201,9 +208,10 @@
 /* Company Grid */
 .company-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  max-width: 1000px;
+  width: 100%;
+  max-width: 1160px;
   margin: 0 auto;
   padding: 0 24px 40px;
 }
@@ -225,9 +233,11 @@
   background: linear-gradient(90deg, transparent, var(--primary), var(--accent-2), transparent);
   opacity: 0.5;
 }
-.card--elevated:hover {
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-2);
+@media (hover: hover) {
+  .card--elevated:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-2);
+  }
 }
 .card__header {
   display: flex;
@@ -318,7 +328,9 @@
   font-weight: 550;
   transition: all var(--dur-fast) var(--ease);
 }
-.fund-tab:hover { color: var(--text); background: var(--surface-2); }
+@media (hover: hover) {
+  .fund-tab:hover { color: var(--text); background: var(--surface-2); }
+}
 .fund-tab[aria-selected="true"],
 .fund-tab.active {
   color: var(--primary);
@@ -384,8 +396,10 @@
   position: sticky;
   top: 0;
 }
-.filings-table tbody tr:hover td {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .filings-table tbody tr:hover td {
+    background: var(--surface-2);
+  }
 }
 .filings-empty {
   display: flex;
@@ -412,10 +426,12 @@
   background: var(--surface);
   transition: all var(--dur-fast) var(--ease);
 }
-.news-item:hover {
-  border-color: var(--border-2);
-  background: var(--surface-2);
-  transform: translateX(4px);
+@media (hover: hover) {
+  .news-item:hover {
+    border-color: var(--border-2);
+    background: var(--surface-2);
+    transform: translateX(4px);
+  }
 }
 .news-item__thumb {
   width: 80px;
@@ -496,7 +512,9 @@
   color: var(--text);
 }
 .meta-item__value a { color: var(--primary); }
-.meta-item__value a:hover { text-decoration: underline; }
+@media (hover: hover) {
+  .meta-item__value a:hover { text-decoration: underline; }
+}
 .compare-table {
   width: 100%;
   border-collapse: collapse;
@@ -518,8 +536,10 @@
   position: sticky;
   top: 0;
 }
-.compare-table tbody tr:hover td {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .compare-table tbody tr:hover td {
+    background: var(--surface-2);
+  }
 }
 .peer-card {
   padding: 20px;
@@ -529,10 +549,12 @@
   text-align: center;
   transition: all var(--dur-fast) var(--ease);
 }
-.peer-card:hover {
-  border-color: var(--border-2);
-  background: var(--surface-2);
-  transform: translateY(-4px);
+@media (hover: hover) {
+  .peer-card:hover {
+    border-color: var(--border-2);
+    background: var(--surface-2);
+    transform: translateY(-4px);
+  }
 }
 .peer-card__ticker {
   font-family: var(--font-mono);

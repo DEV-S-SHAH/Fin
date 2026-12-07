@@ -7,7 +7,7 @@
 .run-details-panel {
   padding: var(--sp-4);
   max-height: 100%;
-  overflow-y: auto;
+  overflow-y: auto; overscroll-behavior: contain;
 }
 
 .run-details-panel__header {
@@ -141,9 +141,11 @@
   z-index: 1;
 }
 
-.run-details-step__content:hover {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
+@media (hover: hover) {
+  .run-details-step__content:hover {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+  }
 }
 
 .run-details-step.is-active .run-details-step__content {
@@ -229,9 +231,11 @@
   flex: 0 0 auto;
 }
 
-.run-details-step__expand:hover {
-  background: var(--surface-2);
-  color: var(--text);
+@media (hover: hover) {
+  .run-details-step__expand:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
 }
 
 .run-details-step__expand svg {
