@@ -13,8 +13,8 @@
 # fingerprint in the report changes, so an unchanged codebase produces no new
 # notification.
 #
-# Model: defaults to a free model, which needs no secrets. To use a stronger
-# one, set the repository variable ARCH_REVIEW_MODEL (provider/model) and the
+# Model: defaults to NVIDIA NIM `nvidia/nemotron-3-ultra-550b-a55b` (OpenCode id
+# `nvidia/nvidia/...`), which needs the NVIDIA_API_KEY secret. To use another, set the repository variable ARCH_REVIEW_MODEL (provider/model) and the
 # matching provider secret (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY or
 # NVIDIA_API_KEY).
 #
@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      ARCH_REVIEW_MODEL: ${{ inputs.model || vars.ARCH_REVIEW_MODEL || 'opencode/nemotron-3.5-lightning-free' }}
+      ARCH_REVIEW_MODEL: ${{ inputs.model || vars.ARCH_REVIEW_MODEL || 'nvidia/nvidia/nemotron-3-ultra-550b-a55b' }}
       ARCH_REVIEW_SCOPE: ${{ inputs.scope }}
       # Empty when the secret is not configured; OpenCode ignores absent keys.
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -60,7 +60,7 @@ jobs:
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # Enough history for the skill's hot-spot pass over `git log`.
           fetch-depth: 60
