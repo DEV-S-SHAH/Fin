@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main, fix/backup-writer-lock-linux]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
