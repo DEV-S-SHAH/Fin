@@ -246,7 +246,6 @@ class ProbeReadTests(unittest.TestCase):
         # is free within the deadline, which is the condition a load balancer
         # actually needs reported: one held slot out of four is ordinary work.
         borrowed: list = []
-        ready = threading.Event()
 
         def hold() -> None:
             borrowed.extend(kg.pool.acquire(timeout=5) for _ in range(kg.pool.max_size))

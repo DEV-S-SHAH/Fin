@@ -23,7 +23,6 @@ __all__ = [
     "MAX_LINKS_PER_FACT",
     "explained_by_fact_rows",
     "explained_by_filing_rows",
-    "explained_by_rows",
     "link_facts_to_filings",
 ]
 
@@ -48,36 +47,6 @@ def _label(metric: dict[str, Any]) -> str:
     header* as printed, not the line item, so it is not used.)"""
     raw = _PERIOD_SUFFIX.sub("", str(metric.get("canonical_name", "")))
     return re.sub(r"\s+", " ", raw).strip().lower()
-
-
-def explained_by_rows(
-    metrics: dict[str, dict[str, Any]],
-    chunks: list[dict[str, Any]],
-    form_type: str,
-) -> list[dict[str, Any]]:
-    """``EXPLAINED_BY`` rows for one filing.
-
-    *chunks* are the filing's ``NarrativeChunk`` rows (with ``item_code`` and
-    ``text``), in document order. Ties on score break by document order, so the
-    output is the same on every run.
-    """
-    allowed = _MDNA_ITEMS.get(form_type.upper())
-    pool = [c for c in chunks if allowed is None or c["item_code"] in allowed]
-    rows: list[dict[str, Any]] = []
-    for metric_id, metric in metrics.items():
-        label = _label(metric)
-        if len(label) < 5 or label in _GENERIC:
-            continue  # "tax", "other": says nothing about a passage
-        pattern = re.compile(r"(?<![a-z0-9])" + re.escape(label) + r"(?![a-z0-9])")
-        scored = []
-        for chunk in pool:
-            hits = len(pattern.findall(str(chunk["text"]).lower()))
-            if hits:
-                scored.append((-hits, chunk["chunk_index"], chunk["id"], hits))
-        for _, _, chunk_id, hits in sorted(scored)[:MAX_LINKS_PER_FACT]:
-            rows.append({"from": metric_id, "to": chunk_id,
-                         "method": "label-match", "score": float(hits)})
-    return rows
 
 
 # ---------------------------------------------------------------------------

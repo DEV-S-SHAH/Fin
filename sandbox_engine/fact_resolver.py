@@ -44,7 +44,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from itertools import combinations
-from typing import Any, Iterable, Optional
+from typing import Any, Optional
 
 from .fact_ask import FILLER_WORDS, is_text_or_compound
 from .provenance import (

@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import errno
 import json
 import logging
 import os
@@ -34,8 +33,6 @@ import urllib.error
 import urllib.request
 import webbrowser
 from dataclasses import replace
-from datetime import date
-from functools import lru_cache
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable, Iterable, NamedTuple, Sequence
@@ -47,14 +44,11 @@ from .buffer import NODE_TABLES, REL_TABLES
 from .config import FINGRAPH_DATA_DIR
 from .provenance import (
     REFUSED,
-    citation_tags,  # re-exported: the UI counts citations with the grader's grammar
     issuer_forms,
     build_evidence,
     build_evidence_refs,
-    grade_answer,
     verify_answer,
     render_gap,
-    serialise_evidence,
     serialise_evidence_refs,
     EvidenceRef,
     SECGradingAdapter,
@@ -69,7 +63,6 @@ from .scope import ScopeDecision, decide_scope, normalise_scope
 from .company_resolver import Resolver
 from .http_limits import (
     BoundedThreadingHTTPServer,
-    ConnectionCounter,
     Limits,
 )
 from .tier1_fetch import FilingNotFoundError, SECRuntimeFetcher, is_transient
@@ -86,12 +79,10 @@ from .general_answer import (
     GENERAL_SYSTEM,
     Intent,
     build_direct_payload,
-    classify_direct,
     classify_fallback,
 )
 from . import sec_facts
 from .company_profile import build_profile_payload, is_profile_question
-from .provenance import issuer_forms
 from .answer_outcome import (
     PROSE_KINDS, answer_outcome, cited_tags, clip_words, figure_parts, graph_metrics,
     passage,
@@ -110,10 +101,9 @@ from .shutdown import (
     ShutdownStarted,
     install_signal_handlers,
     is_mutation,
-    restore_signal_handlers,
     serve_until_signalled,
 )
-from .ssrf import DEFAULT_CONFIG, SSRFConfig, validate_url
+from .ssrf import SSRFConfig, validate_url
 
 # SSRF config that allows localhost for Ollama probe (expected to fail in prod)
 OLLAMA_SSRF_CONFIG = SSRFConfig(
@@ -128,16 +118,7 @@ from .observability import (
     get_request_id,
     set_request_id,
     clear_request_id,
-    record_request,
-    record_rate_limit_rejection,
-    record_retry,
-    record_llm_failure,
-    record_external_api_failure,
-    record_sec_fetch,
     record_ollama_probe,
-    record_ingestion_job,
-    new_span_id,
-    configure_structured_logging,
 )
 
 background_queue = BackgroundIngestQueue()
@@ -4694,7 +4675,7 @@ def serve(host: str = "127.0.0.1", port: int | Sequence[int] = 9000,
     primary = f"http://{host}:{ports[0]}/"
     stats = kg.stats()
     print(f"\n{'='*70}")
-    print(f"  GraphRAG Viewer & Question Answering Engine")
+    print("  GraphRAG Viewer & Question Answering Engine")
     print(f"{'='*70}")
     for number in ports:
         suffix = "" if number == ports[0] else "   (same server, same graph)"
@@ -4713,14 +4694,14 @@ def serve(host: str = "127.0.0.1", port: int | Sequence[int] = 9000,
     print(f"  Req Timeout  : {ceilings.request_timeout:.0f}s")
     print(f"  Max Conns    : {ceilings.max_connections} "
           f"(streams: {ceilings.max_sse_connections}, backlog: {ceilings.listen_backlog})")
-    print(f"  Press Ctrl-C to stop")
+    print("  Press Ctrl-C to stop")
     print(f"{'='*70}\n")
 
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(primary)).start()
 
     print(f"  Shutdown     : {SHUTDOWN_TIMEOUT:.0f}s grace period on SIGINT/SIGTERM")
-    print(f"  Press Ctrl-C to stop")
+    print("  Press Ctrl-C to stop")
     print(f"{'='*70}\n")
 
     coordinator = ShutdownCoordinator(service="query-ui", timeout=SHUTDOWN_TIMEOUT)

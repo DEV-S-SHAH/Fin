@@ -98,8 +98,6 @@ if str(_REPO_ROOT) not in sys.path:
 
 from sandbox_engine.coldstart_schema import ExtractionPayload  # noqa: E402
 from sandbox_engine.config import Paths  # noqa: E402
-from sandbox_engine.entity_resolver import ConceptRegistry  # noqa: E402
-from sandbox_engine.parser import stable_id  # noqa: E402
 from sandbox_engine.stitch import InMemoryOverlayGraph, stitch_coldstart_payload  # noqa: E402
 
 log = logging.getLogger("drain_staging")

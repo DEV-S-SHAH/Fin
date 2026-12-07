@@ -2,7 +2,6 @@
 
 import time
 import unittest
-from unittest.mock import MagicMock
 
 from sandbox_engine.coldstart_schema import (
     ExtractedEntity,

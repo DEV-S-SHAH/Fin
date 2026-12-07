@@ -62,7 +62,7 @@ import signal
 import sys
 import threading
 import time
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Sequence
 
 #: Same logger as the servers, so a drain's lines interleave with the request
 #: lines they refer to instead of arriving under a second logger's heading.

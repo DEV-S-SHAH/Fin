@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sandbox_engine.hybrid_retrieval import (
     Bundle, Fact, Gap, IssuerResult, NarrativeItem, Quote, to_evidence,
 )
-from sandbox_engine.provenance import EXTERNAL, GAP, STATED, grade_answer, SUPPORTED, PARTIAL
+from sandbox_engine.provenance import EXTERNAL, GAP, STATED, grade_answer, PARTIAL
 from sandbox_engine.query_plan import Issuer, plan_query
 
 AAPL = "0000320193"

@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 
 from .registry import Company, CompanyRegistry, get_registry
 
@@ -327,8 +327,6 @@ class SECAcquisition:
                 continue
             
             target.write_bytes(payload)
-            # Compute and store content hash for deduplication
-            content_hash = filing.compute_content_hash(payload)
             stats.downloaded += 1
             
             # Update the filing with content hash (create new immutable)

@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable, Optional
 
-from .provenance import EXTERNAL, STATED, Evidence, Source
+from .provenance import STATED, Evidence, Source
 
 __all__ = [
     "AnnualFact",

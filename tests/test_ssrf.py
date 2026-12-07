@@ -6,8 +6,6 @@ from unittest.mock import patch
 
 from sandbox_engine.ssrf import (
     DEFAULT_CONFIG,
-    CLOUD_METADATA_HOSTS,
-    PRIVATE_NETWORKS,
     SSRFConfig,
     _is_cloud_metadata,
     _is_private_ip,
@@ -111,13 +109,8 @@ class ValidateURLTests(unittest.TestCase):
         valid, error = validate_url("https://integrate.api.nvidia.com/v1/models", DEFAULT_CONFIG)
         self.assertTrue(valid, error)
 
-    def test_valid_efts_sec_url(self):
-        valid, error = validate_url("https://efts.sec.gov/LLD/searchtext?q=anthropic", DEFAULT_CONFIG)
-        self.assertTrue(valid, error)
-        self.assertIsNone(error)
-
-    def test_efts_sec_gov_in_allowed_hosts(self):
-        self.assertIn("efts.sec.gov", DEFAULT_CONFIG.allowed_hosts)
+    def test_full_text_search_host_is_not_allowed(self):
+        self.assertNotIn("efts.sec.gov", DEFAULT_CONFIG.allowed_hosts)
 
     def test_invalid_scheme(self):
         valid, error = validate_url("ftp://example.com/file", DEFAULT_CONFIG)

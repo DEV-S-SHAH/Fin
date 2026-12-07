@@ -33,7 +33,7 @@ not cover, and its prose is labelled the same way.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Optional
 
 from .answer_outcome import answer_outcome

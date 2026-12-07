@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest import TestCase, mock
 
 from ingestion.registry import (
-    Company,
     CompanyRegistry,
     FiscalCalendar,
     DEFAULT_COMPANIES,
@@ -18,7 +17,6 @@ from ingestion.registry import (
 from ingestion.sec_acquisition import (
     SECAcquisition,
     Filing,
-    FilingManifest,
     DEFAULT_FORMS,
     ALL_SEC_FORMS,
 )

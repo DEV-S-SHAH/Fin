@@ -20,7 +20,6 @@ tracks the code instead of drifting from it.
 from __future__ import annotations
 
 import ast
-import re
 import sys
 import unittest
 from pathlib import Path

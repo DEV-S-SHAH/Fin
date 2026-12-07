@@ -16,7 +16,6 @@ import json
 import socket
 import threading
 import time
-import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 

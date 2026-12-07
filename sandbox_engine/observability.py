@@ -14,7 +14,6 @@ import contextvars
 import json
 import logging
 import os
-import random
 import threading
 import time
 import uuid
@@ -22,7 +21,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Request ID context propagation

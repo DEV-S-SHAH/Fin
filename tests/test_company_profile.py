@@ -5,7 +5,6 @@ filing. Fetchers are injected: no test touches the network.
 
 import json
 import unittest
-from pathlib import Path
 
 from sandbox_engine.company_profile import (
     PROFILE_ROUTE,
@@ -16,12 +15,9 @@ from sandbox_engine.company_resolver import (
     KIND_LISTED,
     KIND_PRIVATE_UNLISTED,
     KIND_UNLISTED_FILER,
-    CompanyIndex,
     CompanyRecord,
-    CompanyResolver,
-    set_default_resolver,
 )
-from sandbox_engine.provenance import EXTERNAL, GAP
+from sandbox_engine.provenance import EXTERNAL
 
 SNOW = CompanyRecord(cik="0001640147", name="Snowflake Inc.", tickers=("SNOW",), kind=KIND_LISTED)
 SEC_SNOW = {

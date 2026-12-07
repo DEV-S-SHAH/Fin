@@ -11,10 +11,7 @@ from typing import Any, Generator, Optional
 from .traversal import format_provenance_ledger
 from .provenance import (
     EvidenceRef,
-    SECGradingAdapter,
     serialise_evidence_refs,
-    grade_answer_with_refs,
-    GradedAnswer,
 )
 
 SYNTHESIS_SYSTEM_PROMPT = """You are a senior financial analyst and investigative research director.
@@ -90,11 +87,9 @@ class ColdStartSynthesizer:
     def __init__(
         self,
         system_prompt: str = SYNTHESIS_SYSTEM_PROMPT,
-        grader: Optional[SECGradingAdapter] = None,
         report: bool = True,
     ) -> None:
         self.system_prompt = system_prompt
-        self._grader = grader or SECGradingAdapter()
         #: ``True``: the five-section report. ``False``: answer the question.
         self.report = report
 
@@ -241,16 +236,3 @@ class ColdStartSynthesizer:
         words = body.split(" ")
         for i, word in enumerate(words):
             yield word + (" " if i < len(words) - 1 else "")
-
-    def grade_synthesis(
-        self,
-        answer: str,
-        evidence_refs: list[EvidenceRef],
-        question: str = "",
-    ) -> GradedAnswer:
-        """Grade a synthesized answer against evidence refs using SEC provenance rules.
-
-        This enforces the provenance contract: provenance assigned by retrieval,
-        never by model. Returns a GradedAnswer with per-sentence verdicts.
-        """
-        return self._grader.grade(answer, evidence_refs, question)

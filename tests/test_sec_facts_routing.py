@@ -2,10 +2,7 @@
 in both transports, and the answer carries real graph nodes for the UI."""
 
 import json
-import threading
 import unittest
-import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 

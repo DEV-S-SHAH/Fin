@@ -106,7 +106,6 @@ __all__ = [
     "CanonicalEntity",
     "Concept",
     "ConceptRegistry",
-    "EmbeddingSimilarity",
     "EntityRegistry",
     "LexicalSimilarity",
     "Resolution",
@@ -428,52 +427,6 @@ class LexicalSimilarity:
         # and made the number stop meaning "how similar are these two" -- the
         # reason a threshold tuned against it was not portable.
         return self.token_weight * token_score + self.fuzzy_weight * SequenceMatcher(None, a, b).ratio()
-
-
-class EmbeddingSimilarity:
-    """Lexical overlap blended with a caller-supplied embedding.
-
-    ``score_blended`` compares two *descriptions* as well as two names, for
-    providers that can. It is the only place the optional description is read,
-    so a registry that has none behaves exactly as it does lexically.
-    """
-
-    def __init__(
-        self,
-        embed_fn: Callable[[str], list[float]],
-        lexical_weight: float = 0.6,
-        embedding_weight: float = 0.4,
-        cache: dict[str, list[float]] | None = None,
-    ) -> None:
-        self.embed_fn = embed_fn
-        self.lexical = LexicalSimilarity()
-        self.lexical_weight = lexical_weight
-        self.embedding_weight = embedding_weight
-        self._cache = cache if cache is not None else {}
-
-    def _embed(self, text: str) -> list[float]:
-        if text not in self._cache:
-            self._cache[text] = self.embed_fn(text)
-        return self._cache[text]
-
-    @staticmethod
-    def cosine(left: Sequence[float], right: Sequence[float]) -> float:
-        return sum(x * y for x, y in zip(left, right))
-
-    def score(self, a: str, b: str) -> float:
-        lexical = self.lexical.score(a, b)
-        if lexical >= 0.95:
-            return lexical
-        try:
-            vector = max(0.0, min(1.0, self.cosine(self._embed(a), self._embed(b))))
-        except Exception:  # noqa: BLE001 - a provider failure must not fail the run
-            vector = 0.0
-        return self.lexical_weight * lexical + self.embedding_weight * vector
-
-    def score_blended(
-        self, name_a: str, desc_a: str, name_b: str, desc_b: str
-    ) -> float:
-        return 0.5 * self.score(name_a, name_b) + 0.5 * self.score(desc_a, desc_b)
 
 
 class _CallableSimilarity:

@@ -18,10 +18,8 @@ beautifulsoup4==4.15.0
 # Staging: Arrow/Parquet spill between the parse and load stages.
 pyarrow==25.0.1
 
-# Query server: the OpenAI-compatible client used for answer synthesis, and
-# typer for the CLI entry point in sandbox_engine/cli.py.
+# Query server: the OpenAI-compatible client used for answer synthesis.
 openai==3.19.2
-typer==0.27.2
 
 # Cold-start JIT Graph RAG: Pydantic schema validation and in-memory overlay graph.
 pydantic>=2.0.0

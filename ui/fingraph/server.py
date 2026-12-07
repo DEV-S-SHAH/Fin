@@ -71,12 +71,11 @@ from sandbox_engine.query_ui import (
     resolve_db_path,
 )
 from sandbox_engine.company_resolver import get_default_resolver
-from sandbox_engine.subject_scope import normalise_scope
+from sandbox_engine.scope import normalise_scope
 from sandbox_engine.tier1_fetch import user_agent_advice
 from sandbox_engine.shutdown import (
     ShutdownCoordinator,
     install_signal_handlers,
-    restore_signal_handlers,
     serve_until_signalled,
 )
 from sandbox_engine import catalogue, yahoo
@@ -1267,7 +1266,7 @@ class _NextHandler(_legacy._Handler):
 
     def _list_reports(self, ticker: str | None) -> list[dict]:
         """List available reports, optionally filtered by company."""
-        from sandbox_engine.query_ui import CANNED_REPORTS, run_report
+        from sandbox_engine.query_ui import CANNED_REPORTS
         reports = []
         for r in CANNED_REPORTS:
             meta = {"id": r["id"], "title": r["title"], "description": r["description"]}
@@ -1278,7 +1277,7 @@ class _NextHandler(_legacy._Handler):
 
     def _run_report(self, report_id: str, ticker: str | None) -> dict:
         """Execute a report, optionally filtered by company."""
-        from sandbox_engine.query_ui import CANNED_REPORTS, run_report
+        from sandbox_engine.query_ui import CANNED_REPORTS
         rpt = next((r for r in CANNED_REPORTS if r["id"] == report_id), None)
         if rpt is None:
             return {"error": f"Unknown report: {report_id}"}
@@ -1469,14 +1468,14 @@ def serve(host: str = "127.0.0.1",
         warm = _legacy.sample_coldstart_tickers({c["ticker"] for c in companies(kg)})
         if _legacy.prewarm_filing_cache(warm):
             print(f"  Filing cache : warming {', '.join(warm)} in the background")
-    print(f"  Press Ctrl-C to stop")
+    print("  Press Ctrl-C to stop")
     print(f"{bar}\n")
 
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(primary)).start()
 
     print(f"  Shutdown     : {_legacy.SHUTDOWN_TIMEOUT:.0f}s grace period on SIGINT/SIGTERM")
-    print(f"  Press Ctrl-C to stop")
+    print("  Press Ctrl-C to stop")
     print(f"{bar}\n")
 
     coordinator = ShutdownCoordinator(

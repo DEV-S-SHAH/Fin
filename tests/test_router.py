@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 from sandbox_engine.company_resolver import (
     CompanyIndex,
     CompanyResolver,
-    get_default_resolver,
     set_default_resolver,
 )
 from sandbox_engine.router import (

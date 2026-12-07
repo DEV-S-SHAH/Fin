@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from .bank import Bank, Question
-from .graders import (Grade, grade_display, grade_extraction, grade_fulfilment, is_gap, mark_duplicates)
+from .graders import (Grade, grade_display, grade_extraction, grade_fulfilment, mark_duplicates)
 from . import graders as g
 from .kinds import Kind, classify
 from .runner import Capture

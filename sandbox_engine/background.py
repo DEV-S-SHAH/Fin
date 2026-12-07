@@ -21,7 +21,6 @@ from typing import Any, Optional
 from .config import FINGRAPH_DATA_DIR
 from .observability import (
     StageTimer,
-    get_request_id,
     set_request_id,
     clear_request_id,
     generate_request_id,

@@ -25,7 +25,6 @@ from unittest.mock import patch
 from sandbox_engine import general_answer as ga
 from sandbox_engine import answer_outcome, provenance, query_ui
 from sandbox_engine.company_resolver import CompanyRecord, InMemoryResolver
-from sandbox_engine.router import EntityRoute, RoutingResult
 
 #: Definition, conversation and catalogue questions: answered directly.
 DIRECT = {

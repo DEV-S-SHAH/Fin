@@ -27,7 +27,6 @@ same entry point the signal handler calls.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import signal
 import socket
@@ -54,7 +53,6 @@ from sandbox_engine.shutdown import (
     ShutdownCoordinator,
     ShutdownStarted,
     is_mutation,
-    serve_until_signalled,
 )
 
 REPO = Path(__file__).resolve().parent.parent

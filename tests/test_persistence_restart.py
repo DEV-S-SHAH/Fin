@@ -15,14 +15,13 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from sandbox_engine.background import BackgroundIngestQueue
-from sandbox_engine.config import FINGRAPH_DATA_DIR, Paths, default_paths, resolve_scope
+from sandbox_engine.config import FINGRAPH_DATA_DIR
 from sandbox_engine.parser import stable_id
-from sandbox_engine.query_ui import KnowledgeGraph, resolve_db_path
+from sandbox_engine.query_ui import KnowledgeGraph
 
 
 class TestPersistentDataDirectory:

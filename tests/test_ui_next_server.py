@@ -18,12 +18,10 @@ so a future "just serve it if it exists" cannot come back unnoticed.
 """
 
 import http.client
-import json
 import threading
 import unittest
 from pathlib import Path
 
-from sandbox_engine import query_ui
 from ui.fingraph import server as ui_server
 
 
@@ -174,7 +172,6 @@ class StaticRouteContainmentTests(unittest.TestCase):
         that happens to contain none of the file it named, which is the property
         that actually matters.
         """
-        shell = self._get("/app")[1]
         status, body = self._get("/company/..%2f..%2fserver.py")
         self.assertEqual(status, 200)
         # The company page has its own shell (landing/company/index.html), not the studio shell.

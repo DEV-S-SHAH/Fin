@@ -31,7 +31,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-import pyarrow as pa
 
 from .buffer import StageBuffer, BufferReport
 from .config import resolve_scope as config_resolve_scope
@@ -421,7 +420,6 @@ def run_pipeline(
     Returns:
         ``PipelineReport`` with all stage reports and timing.
     """
-    import ladybug as lb
 
     t0 = time.perf_counter()
     report = PipelineReport(db_path=db_path, staging_dir=staging_dir)

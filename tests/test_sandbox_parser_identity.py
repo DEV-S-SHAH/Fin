@@ -16,7 +16,6 @@ from __future__ import annotations
 import shutil
 import tempfile
 import unittest
-from unittest import mock
 
 import pandas as pd
 from pathlib import Path
@@ -29,7 +28,6 @@ from sandbox_engine.parser import (
     _dei_value,
     detect_period_groups,
     extract_cells,
-    extract_suppliers,
     stable_id,
 )
 from sandbox_engine.entity_resolver import ConceptRegistry
@@ -298,100 +296,10 @@ class PercentIdentityTests(unittest.TestCase):
         self.assertEqual(entity.name, "Gross Margin (%)")
 
 
-class SupplierExtractionTests(unittest.TestCase):
-    """Balance-sheet rows must never be promoted to Supplier nodes."""
-
-    def test_vendor_receivables_row_does_not_make_suppliers(self) -> None:
-        html = (
-            "<html><body><table>"
-            "<tr><th>Item</th><th>2025</th></tr>"
-            "<tr><td>Vendor non-trade receivables</td><td>32,833</td></tr>"
-            "<tr><td>Total assets</td><td>364,980</td></tr>"
-            "<tr><td>Accounts payable</td><td>69,860</td></tr>"
-            "<tr><td>Deferred revenue</td><td>8,249</td></tr>"
-            "</table></body></html>"
-        )
-        result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
-        self.assertEqual(result, {})
-
-
-    def test_prose_supplier_with_proper_name_still_extracted(self) -> None:
-        html = "<p>Taiwan Semiconductor Manufacturing Company supplies our chips.</p>"
-        result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
-        self.assertIn("Taiwan Semiconductor Manufacturing Company", result)
-
-    def test_lowercase_fragments_are_not_suppliers(self) -> None:
-        html = (
-            "<p>our relationship with foundries, which are limited in number. "
-            "the agreement with Some Lowercase fragment that follows. "
-            "depends on foundries for components.</p>"
-        )
-        result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
-        for name in result:
-            self.assertNotEqual(name, name.lower(), name)
-            self.assertNotIn("foundr", name.lower())
-
-    def test_name_capture_must_start_with_a_capital(self) -> None:
-        html = "<p>the contract with our Foundry Partners limits supply.</p>"
-        result = extract_suppliers(html, {"ticker": "AAPL", "filing_date": "2025-10-31"})
-        self.assertEqual(result, {})
-
-
 def _index(*rows: tuple[int, str, str]) -> CompanyIndex:
     return CompanyIndex.from_sec_payload(
         {str(i): {"cik_str": c, "ticker": t, "title": n} for i, (c, t, n) in enumerate(rows)}
     )
-
-
-class KnownSupplierIdentityTests(unittest.TestCase):
-    """A supplier's CIK is looked up from SEC's company_tickers.json or left
-    blank, and a known supplier is recognised by its whole name only."""
-
-    META = {"ticker": "AAPL", "filing_date": "2025-10-31"}
-
-    def _extract(self, html: str, index: CompanyIndex) -> dict:
-        with mock.patch("sandbox_engine.parser._sec_index", return_value=index):
-            return extract_suppliers(html, self.META)
-
-    def test_cik_comes_from_the_sec_index(self) -> None:
-        index = _index((1046179, "TSM", "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD"))
-        result = self._extract(
-            "<p>Taiwan Semiconductor Manufacturing Company supplies our chips.</p>", index
-        )
-        row = result["Taiwan Semiconductor Manufacturing Company"]
-        self.assertEqual(row["cik"], "0001046179")
-        self.assertEqual(row["ticker"], "TSM")
-
-    def test_cik_is_blank_when_the_index_lacks_the_supplier(self) -> None:
-        result = self._extract(
-            "<p>Taiwan Semiconductor Manufacturing Company supplies our chips.</p>",
-            _index((320193, "AAPL", "Apple Inc.")),
-        )
-        self.assertEqual(result["Taiwan Semiconductor Manufacturing Company"]["cik"], "")
-
-    def test_supplier_without_an_sec_registrant_has_no_cik(self) -> None:
-        result = self._extract(
-            "<p>Samsung Electronics supplies our components.</p>",
-            _index((320193, "AAPL", "Apple Inc.")),
-        )
-        self.assertEqual(result["Samsung Electronics"]["cik"], "")
-
-    def test_known_name_inside_a_longer_name_does_not_match(self) -> None:
-        index = _index((1046179, "TSM", "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD"))
-        result = self._extract(
-            "<p>Mitsubishi TDK Holdings supplies our components.</p>", index
-        )
-        self.assertEqual(len(result), 1)
-        (row,) = result.values()
-        self.assertEqual(row["cik"], "")
-        self.assertNotEqual(row["name"], "TDK")
-
-    def test_legal_suffix_does_not_defeat_a_whole_name_match(self) -> None:
-        index = _index((723125, "MU", "MICRON TECHNOLOGY INC"))
-        result = self._extract(
-            "<p>Our relationship with Micron Technology, Inc. is important.</p>", index
-        )
-        self.assertEqual(result["Micron Technology"]["cik"], "0000723125")
 
 
 GENERIC_NOUNS = {

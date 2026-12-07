@@ -14,12 +14,12 @@ import ladybug as lb
 
 from sandbox_engine.coldstart_overlay import ColdFactsLoader, FactsOverlay
 from sandbox_engine.hybrid_retrieval import (
-    CrossCompanyLeakError, Fact, HybridEngine, enforce_isolation, to_evidence,
+    CrossCompanyLeakError, HybridEngine, enforce_isolation, to_evidence,
 )
 from sandbox_engine.indexes import ensure_indexes, rrf_fuse, search_narrative
 from sandbox_engine.ingestion import buffer_all
 from sandbox_engine.provenance import EXTERNAL
-from sandbox_engine.query_plan import Issuer, Period, QueryPlan, plan_query
+from sandbox_engine.query_plan import Issuer, plan_query
 from sandbox_engine.tier1_fetch import FetchTimeoutError
 from tests.support.graph_fixture import load, make_result
 from tests.support.xbrl_fixture import apple, microsoft, payload, entry, REV

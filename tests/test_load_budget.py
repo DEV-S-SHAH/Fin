@@ -7,8 +7,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import ladybug as lb
-import pyarrow as pa
 
 from sandbox_engine import loader as loader_mod
 from sandbox_engine.buffer import StageBuffer

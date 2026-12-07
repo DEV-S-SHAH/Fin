@@ -28,7 +28,6 @@ import json
 import threading
 import unittest
 
-from sandbox_engine import query_ui
 from ui.fingraph import server as ui_server
 
 

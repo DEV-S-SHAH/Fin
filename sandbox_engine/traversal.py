@@ -8,7 +8,7 @@ cycles and outputting structured provenance ledgers.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 from .parser import stable_id
 from .stitch import InMemoryOverlayGraph
 

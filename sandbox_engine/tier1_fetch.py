@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from .observability import (
-    StageTimer,
     get_request_id,
     record_sec_fetch,
     record_retry,

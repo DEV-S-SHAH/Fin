@@ -10,7 +10,6 @@ Tests cover:
 
 from __future__ import annotations
 
-import json
 import tempfile
 from pathlib import Path
 
@@ -19,7 +18,6 @@ import pytest
 from sandbox_engine.entity_resolver import (
     CONCEPT_ALIASES,
     ConceptRegistry,
-    Resolution,
     canonical_concept,
     fuzzy_similarity,
     normalise,

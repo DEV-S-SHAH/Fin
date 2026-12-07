@@ -207,7 +207,7 @@ class CorpusScopeTests(unittest.TestCase):
 
     def test_route_scope_sends_a_corpus_question_to_the_corpus_scope(self):
         decision = q.route_scope("How many 8-K filings are in the corpus for each company?", self.kg)
-        intent, routing = decision.intent, decision.routing
+        intent = decision.intent
         self.assertIsNotNone(intent)
         self.assertEqual(intent.kind, "corpus_scope")
 
@@ -246,11 +246,11 @@ class PluralFormNameTests(unittest.TestCase):
     def test_the_router_finds_no_company_name_in_a_form_plural(self):
         from sandbox_engine.router import name_spans
 
-        for q in ("How many 8-Ks in the corpus disclose Item 2.02?",
-                  "How many 10-Qs are in the corpus?",
-                  "How many of Microsoft's 8-Ks disclose Item 2.02?"):
-            self.assertNotIn("Ks", name_spans(q), q)
-            self.assertNotIn("Qs", name_spans(q), q)
+        for question in ("How many 8-Ks in the corpus disclose Item 2.02?",
+                         "How many 10-Qs are in the corpus?",
+                         "How many of Microsoft's 8-Ks disclose Item 2.02?"):
+            self.assertNotIn("Ks", name_spans(question), question)
+            self.assertNotIn("Qs", name_spans(question), question)
 
 
 class ZeroCountTests(_Base):

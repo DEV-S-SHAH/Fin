@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import time
-from contextlib import redirect_stdout
-from unittest import TestCase, mock
+from unittest import TestCase
 
 from sandbox_engine.observability import (
     StageTimer,
@@ -31,7 +29,6 @@ from sandbox_engine.observability import (
     _COUNTERS,
     request_context,
     StructuredFormatter,
-    _LOG_LIMITER,
 )
 
 

@@ -1845,7 +1845,7 @@ def render_gap(question: str, evidence: list[Evidence], where_to_look: list[str]
             forms.append(f)
     forms.sort()
     lines = [
-        f"**GAP — the corpus does not cover this.**\n",
+        "**GAP — the corpus does not cover this.**\n",
         f"Question: *{question}*\n",
     ]
     if evidence:

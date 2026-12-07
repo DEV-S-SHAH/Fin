@@ -10,10 +10,9 @@ from __future__ import annotations
 import concurrent.futures
 import html
 import json
-import os
 import re
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from .coldstart_rules import rule_based_json
 from .coldstart_schema import ExtractedEntity, ExtractedRelation, ExtractionPayload
@@ -235,7 +234,7 @@ class ColdStartExtractor:
 
         try:
             raw_response = future.result(timeout=eff_timeout)
-        except (concurrent.futures.TimeoutError, TimeoutError) as exc:
+        except (concurrent.futures.TimeoutError, TimeoutError):
             elapsed = time.monotonic() - start_time
             return ExtractionPayload(
                 entities=[],

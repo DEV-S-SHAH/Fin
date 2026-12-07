@@ -478,7 +478,6 @@ class RealGraphGuardTests(unittest.TestCase):
 
     def _periodised(self, metric, filers):
         """The periodised evidence line for *metric*, one per filer in *filers*."""
-        import re
 
         found = {}
         for line in self.evidence:
