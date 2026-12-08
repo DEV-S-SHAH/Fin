@@ -398,16 +398,6 @@ class TestCompanyNameRouting(unittest.TestCase):
         self.assertFalse(response["grounded"])
         self.assertEqual(response["used_tags"], [])
 
-    @unittest.skip("graphrag_synthesis module removed — parse_question no longer exists")
-    def test_parse_question_has_no_default_ticker_fallback(self):
-        """parse_question no longer advertises a default AAPL/MSFT seed pair."""
-        import inspect
-
-        from graphrag_synthesis import parse_question
-
-        self.assertNotIn("default_tickers", inspect.signature(parse_question).parameters)
-        self.assertEqual(parse_question("what are the latest risk factors?").tickers, ())
-
     def test_company_name_reaches_cold_start_pipeline_via_ask_rag(self):
         """A company-name query runs the JIT pipeline for the resolved ticker."""
         from unittest.mock import patch

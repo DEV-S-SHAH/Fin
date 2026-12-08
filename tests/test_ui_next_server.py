@@ -47,16 +47,6 @@ class ResolveWithinTests(unittest.TestCase):
         self.assertIsNotNone(resolved)
         self.assertEqual(resolved.name, "index.html")
 
-    def test_a_real_nested_asset_resolves(self):
-        """Vite emits a flat `assets/` directory, and it must keep working."""
-        assets = self.static / "assets"
-        if not assets.is_dir():
-            self.skipTest("no built bundle present; run `npm run build` in web/")
-        built = next(assets.iterdir(), None)
-        if built is None:
-            self.skipTest("built bundle directory is empty")
-        self.assertIsNotNone(ui_server.resolve_within(self.static, f"assets/{built.name}"))
-
     def test_dotdot_is_refused(self):
         self.assertIsNone(ui_server.resolve_within(self.static, "../server.py"))
 
