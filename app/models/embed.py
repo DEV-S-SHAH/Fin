@@ -9,6 +9,8 @@ MODEL = "BAAI/bge-small-en-v1.5"
 
 
 class Embedder(Protocol):
+    """What ingestion and search need from an embedding model."""
+
     name: str
     dim: int
 
@@ -18,6 +20,8 @@ class Embedder(Protocol):
 
 
 class LocalEmbedder:
+    """The model above, loaded on first use."""
+
     name = MODEL
     dim = 384
 

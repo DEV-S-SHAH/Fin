@@ -15,12 +15,14 @@ from ..store.db import vector_literal
 from .chunk import chunk_filing
 
 #: Bump when chunking changes, so stored filings are rebuilt.
-PIPELINE_VERSION = "1"
+PIPELINE_VERSION = "3"
 _NAME = re.compile(r"^(?P<form>[^_]+)_(?P<filed>\d{4}-\d{2}-\d{2})_")
 
 
 @dataclass(frozen=True)
 class Filing:
+    """A filing ready to load: whose it is, what it is and its HTML."""
+
     cik: str
     ticker: str
     company: str
@@ -59,12 +61,16 @@ def read_filing(path: Path) -> Filing:
 def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder) -> int:
     """Chunks written; 0 when the stored copy is already up to date."""
     digest = hashlib.sha256(filing.html.encode()).hexdigest()
-    version = f"{PIPELINE_VERSION}:{embedder.name}:{digest}"
-    held = conn.execute("SELECT version FROM filing WHERE path = %s", (filing.path,)).fetchone()
-    if held and held[0] == version:
+    fingerprint = f"{PIPELINE_VERSION}:{embedder.name}:{digest}"
+    document = Path(filing.path).name
+    held = conn.execute("SELECT fingerprint FROM filing WHERE cik = %s AND document = %s",
+                        (filing.cik, document)).fetchone()
+    if held and held[0] == fingerprint:
         return 0
 
     chunks = chunk_filing(filing.html, count_tokens=embedder.count_tokens)
+    if not chunks:
+        raise ValueError(f"no text found in {document}")
     # The prefix says whose passage this is; it is embedded but not stored as filing text.
     vectors = embedder.embed_documents(
         [f"{filing.company} ({filing.ticker}) {filing.form} {filing.filed} {c.section}\n{c.text}" for c in chunks]
@@ -75,10 +81,10 @@ def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder) 
             "ON CONFLICT (cik) DO UPDATE SET ticker = EXCLUDED.ticker, name = EXCLUDED.name",
             (filing.cik, filing.ticker, filing.company),
         )
-        conn.execute("DELETE FROM filing WHERE path = %s", (filing.path,))
+        conn.execute("DELETE FROM filing WHERE cik = %s AND document = %s", (filing.cik, document))
         filing_id = conn.execute(
-            "INSERT INTO filing (cik, form, filed, path, version) VALUES (%s, %s, %s, %s, %s) RETURNING id",
-            (filing.cik, filing.form, filing.filed, filing.path, version),
+            "INSERT INTO filing (cik, form, filed, document, fingerprint) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (filing.cik, filing.form, filing.filed, document, fingerprint),
         ).fetchone()[0]
         with conn.cursor() as cursor:
             cursor.executemany(

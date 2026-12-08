@@ -21,5 +21,6 @@ python -m pytest tests/test_app_chunking.py tests/test_app_search.py -q
 
 ## Not yet
 
-Figures from XBRL, live SEC fetch, accession numbers and links in citations, reranker, router,
-graph retrieval, written and verified answers, web UI.
+Figures from XBRL, live SEC fetch, accession numbers and links in citations, fiscal periods and
+year ends, parent-section links, reranker, router, graph retrieval, written and verified answers,
+web UI. CI has no PostgreSQL, so the search tests run only on a developer machine.

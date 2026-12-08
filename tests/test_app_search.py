@@ -98,7 +98,7 @@ def test_a_search_must_name_a_company(loaded):
 def test_every_hit_carries_its_source(loaded):
     conn, embedder = loaded
     hit = search(conn, MSFT, "cloud", embedder=embedder)[0]
-    assert (hit.ticker, hit.form, hit.filed, hit.path) == ("MSFT", "10-K", date(2026, 1, 30), "m.htm")
+    assert (hit.ticker, hit.form, hit.filed, hit.document) == ("MSFT", "10-K", date(2026, 1, 30), "m.htm")
 
 
 def test_ingesting_twice_adds_nothing_and_a_changed_file_replaces(loaded):
@@ -108,3 +108,23 @@ def test_ingesting_twice_adds_nothing_and_a_changed_file_replaces(loaded):
     changed = filing(MSFT, "MSFT", "Microsoft Corp", "<p>Staff numbers fell.</p>", "m.htm")
     assert ingest_filing(conn, changed, embedder) == 1
     assert [h.text for h in search(conn, MSFT, "cloud staff", embedder=embedder, k=10)] == ["Staff numbers fell."]
+
+
+def test_the_same_document_from_another_folder_is_not_stored_twice(loaded):
+    conn, embedder = loaded
+    moved = filing(MSFT, "MSFT", "Microsoft Corp", "<div>Item 7. MD&A</div><p>Azure cloud revenue grew.</p>",
+                   "/elsewhere/m.htm")
+    assert ingest_filing(conn, moved, embedder) == 0
+    assert len(search(conn, MSFT, "cloud", embedder=embedder, k=10)) == 1
+
+
+def test_a_filing_with_no_text_is_an_error_not_an_empty_load(conn):
+    with pytest.raises(ValueError):
+        ingest_filing(conn, filing(MSFT, "MSFT", "Microsoft Corp", "<html></html>", "e.htm"), ConceptEmbedder())
+
+
+def test_retrieval_assigns_each_hit_a_tag_and_provenance(loaded):
+    conn, embedder = loaded
+    hits = search(conn, AAPL, "sales", embedder=embedder)
+    assert [h.tag for h in hits] == ["E1", "E2"]
+    assert {h.provenance for h in hits} == {"STATED"}

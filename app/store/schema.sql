@@ -9,9 +9,12 @@ CREATE TABLE IF NOT EXISTS filing (
     cik       text NOT NULL REFERENCES company,
     form      text NOT NULL,
     filed     date NOT NULL,
-    path      text NOT NULL UNIQUE,
+    -- The document's file name, not where it happens to be saved. Accession numbers replace it
+    -- as identity once filings are fetched from SEC.
+    document  text NOT NULL,
     -- Content hash plus pipeline and model version: unchanged means nothing to redo.
-    version   text NOT NULL
+    fingerprint text NOT NULL,
+    UNIQUE (cik, document)
 );
 
 CREATE TABLE IF NOT EXISTS chunk (

@@ -18,8 +18,12 @@ _BLOCK = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "br", "body"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"}
 _SKIP = {"script", "style", "ix:header", "head"}
 _HIDDEN = re.compile(r"display\s*:\s*none", re.I)
-_ITEM = re.compile(r"^(?:part\s+[ivx]+\W+)?item\s+(\d{1,2}(?:\.\d{2})?[a-c]?)\b", re.I)
-_PART = re.compile(r"^part\s+([ivx]+)\b", re.I)
+# After its number a heading ends, is punctuated or goes on with a title ("Item 2.02 Results");
+# "Item 7 of this report ..." is a sentence.
+_ENDS = r"(?=\s*(?:$|[:|\-–—]|\.(?!\d))|\s+(?-i:[A-Z]))"
+_ITEM = re.compile(r"^(?:part\s+([ivx]+)\W+)?item\s+(\d{1,2}(?:\.\d{2})?[a-c]?)" + _ENDS, re.I)
+_PART = re.compile(r"^part\s+([ivx]+)" + _ENDS, re.I)
+_PERIOD = re.compile(r"^(?:[A-Z][a-z]+\.? \d{1,2}, )?(?:19|20)\d\d$")
 _UNITS = re.compile(r"\bin (?:millions|thousands|billions)\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"“(•])")
 _HEADING_CHARS = 160
@@ -29,6 +33,8 @@ CountTokens = Callable[[str], int]
 
 @dataclass(frozen=True)
 class Chunk:
+    """One retrievable piece of a filing and the SEC item it came from."""
+
     section: str
     kind: str  # "text" | "table"
     text: str
@@ -38,23 +44,59 @@ def _clean(parts: list[str]) -> str:
     return " ".join("".join(parts).split())
 
 
-def _row(cells: list[str]) -> str:
+Cell = tuple[int, int, str]  # first grid column, column after the last, text
+
+
+@dataclass(frozen=True)
+class _Row:
+    """A table row's non-empty cells, placed on the table's column grid."""
+
+    cells: tuple[Cell, ...]
+
+    @property
+    def line(self) -> str:
+        return " | ".join(text for _, _, text in self.cells)
+
+    @property
+    def values(self) -> list[Cell]:
+        return [c for c in self.cells if c[0] > 0]
+
+
+def _row(raw: list[tuple[str, int]]) -> _Row:
     """Filings put "$" and "%" in cells of their own: glue them back to their figure."""
-    out: list[str] = []
-    prefix = ""
-    for cell in filter(None, cells):
-        if cell in ("$", "("):
-            prefix += cell
-        elif cell in ("%", ")", ")%") and out:
-            out[-1] += cell
+    out: list[Cell] = []
+    prefix, prefix_at, column = "", None, 0
+    for text, span in raw:
+        start, column = column, column + span
+        if not text:
+            continue
+        if text in ("$", "("):
+            prefix, prefix_at = prefix + text, start if prefix_at is None else prefix_at
+        elif text in ("%", ")", ")%") and out:
+            out[-1] = (out[-1][0], column, out[-1][2] + text)
         else:
-            out.append(prefix + cell)
-            prefix = ""
-    return " | ".join(out)
+            out.append((start if prefix_at is None else prefix_at, column, prefix + text))
+            prefix, prefix_at = "", None
+    return _Row(tuple(out))
+
+
+def _aligned(row: _Row, columns: list[Cell]) -> str:
+    """The row as text, with "—" for a column it leaves empty, so no figure changes column."""
+    values = row.values
+    if not 0 < len(values) < len(columns):
+        return row.line
+    placed: dict[int, str] = {}
+    for start, end, text in values:
+        under = [i for i, (left, right, _) in enumerate(columns) if start < right and end > left]
+        if len(under) != 1 or under[0] in placed:
+            return row.line
+        placed[under[0]] = text
+    label = [text for start, _, text in row.cells if start == 0]
+    return " | ".join(label + [placed.get(i, "—") for i in range(len(columns))])
 
 
 class _Blocks(HTMLParser):
-    """Document order list of ``("text", str)`` and ``("table", [(first_cell_empty, row)])``."""
+    """Document order list of ``("text", str)`` and ``("table", [_Row])``."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -63,8 +105,9 @@ class _Blocks(HTMLParser):
         self._hidden = 0
         self._text: list[str] = []
         self._tables = 0
-        self._rows: list[tuple[bool, str]] = []
-        self._cells: list[str] = []
+        self._rows: list[_Row] = []
+        self._cells: list[tuple[str, int]] = []
+        self._span = 1
         self._cell: list[str] = []
 
     def _flush(self) -> None:
@@ -78,6 +121,9 @@ class _Blocks(HTMLParser):
             hides = tag in _SKIP or bool(_HIDDEN.search(dict(attrs).get("style") or ""))
             self._open.append((tag, hides))
             self._hidden += hides
+        if self._tables == 1 and tag in ("td", "th"):
+            span = dict(attrs).get("colspan") or "1"
+            self._span = int(span) if span.isdigit() else 1
         if tag == "table":
             if not self._tables:
                 self._flush()
@@ -95,12 +141,12 @@ class _Blocks(HTMLParser):
                 if closed == tag:
                     break
         if self._tables == 1 and tag in ("td", "th"):
-            self._cells.append(_clean(self._cell))
+            self._cells.append((_clean(self._cell), self._span))
             self._cell = []
         elif self._tables == 1 and tag == "tr":
-            line = _row(self._cells)
-            if line:
-                self._rows.append((not self._cells[0], line))
+            row = _row(self._cells)
+            if row.cells:
+                self._rows.append(row)
             self._cells = []
         elif tag == "table" and self._tables:
             self._tables -= 1
@@ -155,14 +201,21 @@ def _pack(units: list[str], budget: int, count: CountTokens, joiner: str) -> lis
     return pieces
 
 
-def _table_chunks(rows: list[tuple[bool, str]], caption: str, budget: int, count: CountTokens) -> list[str]:
+def _is_header(row: _Row) -> bool:
+    """Column titles: nothing in the label column, or a row of years or period-end dates."""
+    return row.cells[0][0] > 0 or bool(row.values) and all(_PERIOD.match(t) for _, _, t in row.values)
+
+
+def _table_chunks(rows: list[_Row], caption: str, budget: int, count: CountTokens) -> list[str]:
     head = 1
-    while head < len(rows) - 1 and rows[head][0]:
+    while head < len(rows) - 1 and _is_header(rows[head]):
         head += 1
-    header = "\n".join(([caption] if caption else []) + [line for _, line in rows[:head]])
+    columns = next((r.values for r in reversed(rows[:head]) if len(r.values) > 1), [])
+    header = "\n".join(([caption] if caption else []) + [r.line for r in rows[:head]])
+    lines = [_aligned(r, columns) for r in rows[head:]]
     if count(header) > budget // 2:  # not a real header: too big to repeat
-        return _pack([header] + [line for _, line in rows[head:]], budget, count, "\n")
-    body = _pack([line for _, line in rows[head:]], budget - count(header), count, "\n")
+        return _pack([header] + lines, budget, count, "\n")
+    body = _pack(lines, budget - count(header), count, "\n")
     return [f"{header}\n{part}" for part in body] or [header]
 
 
@@ -182,16 +235,16 @@ def chunk_filing(html: str, *, count_tokens: CountTokens, max_tokens: int = MAX_
 
     for kind, value in parser.blocks:
         # Some filers set an item heading as a one-row table. A table of contents has many rows.
-        if kind == "table" and len(value) == 1 and _ITEM.match(value[0][1]):  # type: ignore[arg-type,index]
-            kind, value = "text", value[0][1].replace(" | ", " ")  # type: ignore[index]
+        if kind == "table" and len(value) == 1 and _ITEM.match(value[0].line):  # type: ignore[arg-type,index]
+            kind, value = "text", value[0].line.replace(" | ", " ")  # type: ignore[index]
         if kind == "table":
-            rows: list[tuple[bool, str]] = value  # type: ignore[assignment]
+            rows: list[_Row] = value  # type: ignore[assignment]
             flush()
-            if any(ch.isdigit() for _, line in rows for ch in line):
+            if any(ch.isdigit() for row in rows for ch in row.line):
                 chunks.extend(Chunk(section, "table", t)
                               for t in _table_chunks(rows, caption, max_tokens, count_tokens))
             else:  # a layout table (bullets, signatures): prose
-                pending.extend(line.replace(" | ", " ") for _, line in rows)
+                pending.extend(row.line.replace(" | ", " ") for row in rows)
             caption = ""
             continue
         text: str = value  # type: ignore[assignment]
@@ -203,7 +256,8 @@ def chunk_filing(html: str, *, count_tokens: CountTokens, max_tokens: int = MAX_
             part = f"Part {part_heading[1].upper()} "
         if item:
             flush()
-            section = f"{part}Item {item[1].upper()}"
+            part = f"Part {item[1].upper()} " if item[1] else part
+            section = f"{part}Item {item[2].upper()}"
         if item or part_heading:
             continue
         caption = text if short and _UNITS.search(text) else ""

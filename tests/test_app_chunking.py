@@ -61,3 +61,39 @@ def test_a_one_row_table_can_be_an_item_heading():
     html = ("<table><tr><td>Item 2.02.</td><td>Results of Operations</td></tr></table>"
             "<p>The company issued a press release.</p>")
     assert [c.section for c in chunk_filing(html, count_tokens=words)] == ["Item 2.02"]
+
+
+def test_year_row_under_a_units_row_is_repeated_on_every_piece():
+    rows = "".join(f"<tr><td>Row{i}</td><td>{i},000</td><td>{i},500</td></tr>" for i in range(1, 40))
+    html = ("<table><tr><td>(In millions)</td></tr>"
+            f"<tr><td>Year Ended June 30,</td><td>2026</td><td>2025</td></tr>{rows}</table>")
+    chunks = chunk_filing(html, count_tokens=words, max_tokens=60)
+    assert len(chunks) > 1
+    assert all("Year Ended June 30, | 2026 | 2025" in c.text for c in chunks)
+
+
+def test_an_empty_cell_does_not_move_a_figure_into_another_year():
+    html = ('<table><tr><td></td><td colspan="2">2026</td><td colspan="2">2025</td></tr>'
+            "<tr><td>Revenue</td><td>$</td><td>900</td><td>$</td><td>800</td></tr>"
+            "<tr><td>Impairment</td><td></td><td></td><td></td><td>120</td></tr></table>")
+    text = chunk_filing(html, count_tokens=words)[0].text
+    assert "Revenue | $900 | $800" in text
+    assert "Impairment | — | 120" in text
+
+
+def test_a_sentence_that_begins_with_item_is_not_a_heading():
+    html = ("<div>Item 1A. Risk Factors</div><p>Item 7 of this report describes our liquidity.</p>"
+            "<p>Part II of this report lists more.</p>")
+    chunks = chunk_filing(html, count_tokens=words)
+    assert {c.section for c in chunks} == {"Item 1A"}
+    assert "describes our liquidity" in chunks[0].text and "lists more" in chunks[0].text
+
+
+def test_a_heading_that_names_its_part_sets_both():
+    html = "<div>Part II, Item 1A. Risk Factors</div><p>Costs may rise.</p>"
+    assert chunk_filing(html, count_tokens=words)[0].section == "Part II Item 1A"
+
+
+def test_an_8k_heading_without_punctuation_is_still_a_heading():
+    html = "<div>Item 2.02 Results of Operations and Financial Condition.</div><p>A press release was issued.</p>"
+    assert [c.section for c in chunk_filing(html, count_tokens=words)] == ["Item 2.02"]

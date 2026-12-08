@@ -25,7 +25,7 @@ SELECT id FROM chunk WHERE cik = %(cik)s
 ORDER BY embedding <=> %(vector)s::public.vector, id LIMIT %(pool)s
 """
 _ROWS = """
-SELECT c.id, c.cik, co.ticker, f.form, f.filed, f.path, c.section, c.kind, c.text
+SELECT c.id, c.cik, co.ticker, f.form, f.filed, f.document, c.section, c.kind, c.text
 FROM chunk c JOIN filing f ON f.id = c.filing_id JOIN company co ON co.cik = c.cik
 WHERE c.cik = %(cik)s AND c.id = ANY(%(ids)s)
 """
@@ -33,17 +33,21 @@ WHERE c.cik = %(cik)s AND c.id = ANY(%(ids)s)
 
 @dataclass(frozen=True)
 class Hit:
+    """A retrieved chunk as evidence. Its tag and provenance are set here, never by a model."""
+
     chunk_id: int
     cik: str
     ticker: str
     form: str
     filed: date
-    path: str
+    document: str
     section: str
     kind: str
     text: str
     score: float
     matched_by: tuple[str, ...]
+    tag: str
+    provenance: str = "STATED"  # quoted from the company's own filing
 
 
 def search(conn: psycopg.Connection, cik: str, query: str, *, embedder: Embedder, k: int = 5) -> list[Hit]:
@@ -64,6 +68,7 @@ def search(conn: psycopg.Connection, cik: str, query: str, *, embedder: Embedder
     best = sorted(scores, key=lambda i: (-scores[i], i))[:k]
     rows = {r[0]: r for r in conn.execute(_ROWS, {"cik": cik, "ids": best})}
     return [
-        Hit(*rows[i], score=scores[i], matched_by=tuple(name for name, ids in rankings.items() if i in ids))
-        for i in best
+        Hit(*rows[i], score=scores[i], matched_by=tuple(name for name, ids in rankings.items() if i in ids),
+            tag=f"E{n}")
+        for n, i in enumerate(best, start=1)
     ]
