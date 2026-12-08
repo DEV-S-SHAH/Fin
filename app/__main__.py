@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from . import collect, sync
 from .graph import build as graph
-from .ingest.pipeline import ingest_filing, read_filing
+from .ingest.pipeline import embed_pending, ingest_filing, read_filing
 from .ingest.private import add_document
 from .models.embed import LocalEmbedder
 from .retrieve.hybrid import search
@@ -30,6 +31,15 @@ def _say(message: str) -> None:
     print(f"  {message}", file=sys.stderr, flush=True)
 
 
+def _download_ocr_model() -> None:
+    from liteparse import models
+
+    try:
+        models.pull("ocria-nano")  # prints the model's licence
+    except Exception as exc:  # scanned pages fall back to LiteParse's default OCR
+        _say(f"could not download OCRia-nano-1: {exc}")
+
+
 def _ask(conn, embedder, ticker: str, question: str, find_pdfs: bool) -> int:
     try:
         company = sync.find_company(conn, ticker)
@@ -42,6 +52,7 @@ def _ask(conn, embedder, ticker: str, question: str, find_pdfs: bool) -> int:
         _say(f"could not check SEC, using stored data only: {exc}")
     if find_pdfs:
         collect.find_and_add(conn, company, question, embedder, _say)
+    embed_pending(conn, embedder, company.cik)  # also finishes an interrupted earlier run
 
     hits = search(conn, company.cik, question, embedder=embedder)
     if not hits:
@@ -91,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
         embedder = LocalEmbedder()
         if args.command == "setup":
             embedder.embed_query("ready")
-            print("The database and the embedding model are ready.")
+            _download_ocr_model()
+            print("The database and the models are ready.")
             return 0
         if args.command == "ask":
             return _ask(conn, embedder, args.ticker, args.question, args.find)
@@ -104,8 +116,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(exc, file=sys.stderr)
                 return 1
         if args.command == "find":
+            started = time.monotonic()
             added = collect.find_and_add(conn, company, args.topic, embedder, _say)
-            print(f"{added} new PDFs stored for {company.name}.")
+            print(f"{added} new PDFs stored for {company.name}, keyword-searchable after "
+                  f"{time.monotonic() - started:.0f}s.", flush=True)
+            embedded = embed_pending(conn, embedder, company.cik)
+            print(f"{embedded} chunks indexed by meaning; total {time.monotonic() - started:.0f}s.")
             return 0
         if args.command == "add":
             paths = args.files
@@ -128,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"skipped {path}: {exc}", file=sys.stderr)
                 continue
             print(f"{written:5d} new chunks  {path}", flush=True)
+        if args.command == "add":
+            embed_pending(conn, embedder, company.cik)  # PDF links are stored text-first
         return 1 if failed else 0
 
 

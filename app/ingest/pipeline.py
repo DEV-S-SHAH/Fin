@@ -61,8 +61,20 @@ def read_filing(path: Path) -> Filing:
     )
 
 
-def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder) -> int:
-    """Chunks written; 0 when the stored copy is already up to date."""
+_BATCH = 64
+
+
+def _embed_input(company: str, ticker: str, form: str, filed: date, section: str, text: str) -> str:
+    """The prefix says whose passage this is; it is embedded but not stored as filing text."""
+    return f"{company} ({ticker}) {form} {filed} {section}\n{text}"
+
+
+def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder, *, embed: bool = True) -> int:
+    """Chunks written; 0 when the stored copy is already up to date.
+
+    With ``embed=False`` the text is searchable by keyword at once and
+    :func:`embed_pending` adds meaning search afterwards.
+    """
     digest = hashlib.sha256(filing.html.encode()).hexdigest()
     fingerprint = f"{PIPELINE_VERSION}:{embedder.name}:{digest}"
     document = Path(filing.path).name
@@ -79,10 +91,11 @@ def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder) 
         chunks = chunk_filing(filing.html, count_tokens=embedder.count_tokens)
     if not chunks:
         raise ValueError(f"no text found in {document}")
-    # The prefix says whose passage this is; it is embedded but not stored as filing text.
-    vectors = embedder.embed_documents(
-        [f"{filing.company} ({filing.ticker}) {filing.form} {filing.filed} {c.section}\n{c.text}" for c in chunks]
-    )
+    vectors: list[str | None] = [None] * len(chunks)
+    if embed:
+        vectors = [vector_literal(v) for v in embedder.embed_documents(
+            [_embed_input(filing.company, filing.ticker, filing.form, filing.filed, c.section, c.text)
+             for c in chunks])]
     with conn.transaction():
         conn.execute(
             "INSERT INTO company (cik, ticker, name) VALUES (%s, %s, %s) "
@@ -99,7 +112,7 @@ def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder) 
             cursor.executemany(
                 "INSERT INTO chunk (filing_id, cik, seq, section, kind, text, embedding) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                [(filing_id, filing.cik, seq, c.section, c.kind, c.text, vector_literal(v))
+                [(filing_id, filing.cik, seq, c.section, c.kind, c.text, v)
                  for seq, (c, v) in enumerate(zip(chunks, vectors, strict=True))],
             )
     return len(chunks)
@@ -111,3 +124,18 @@ def is_stored(conn: psycopg.Connection, cik: str, document: str, embedder: Embed
         "SELECT 1 FROM filing WHERE cik = %s AND document = %s AND starts_with(fingerprint, %s)",
         (cik, document, f"{PIPELINE_VERSION}:{embedder.name}:"),
     ).fetchone() is not None
+
+
+def embed_pending(conn: psycopg.Connection, embedder: Embedder, cik: str) -> int:
+    """Embed this company's chunks that have none yet, a batch at a time. Safe to interrupt and rerun."""
+    rows = conn.execute(
+        "SELECT c.id, co.name, co.ticker, f.form, f.filed, c.section, c.text FROM chunk c "
+        "JOIN filing f ON f.id = c.filing_id JOIN company co ON co.cik = c.cik "
+        "WHERE c.cik = %s AND c.embedding IS NULL ORDER BY c.id", (cik,)).fetchall()
+    for start in range(0, len(rows), _BATCH):
+        batch = rows[start:start + _BATCH]
+        vectors = embedder.embed_documents([_embed_input(*row[1:]) for row in batch])
+        with conn.cursor() as cursor:
+            cursor.executemany("UPDATE chunk SET embedding = %s WHERE id = %s",
+                               [(vector_literal(v), row[0]) for row, v in zip(batch, vectors, strict=True)])
+    return len(rows)

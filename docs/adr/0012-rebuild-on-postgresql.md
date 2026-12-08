@@ -40,3 +40,9 @@ Asked for by the owner:
 
 First-time fetching of a company is ingestion and takes longer than the 2.5 s live-answer budget.
 That budget is not yet enforced anywhere in `app/` and must be before it serves the web app.
+
+## Amendment (2026-12-08): PDF parsing
+
+The owner asked for LiteParse and OCRia-nano-1. LiteParse (Apache-2.0) replaces `pypdf`. The OCR
+weights carry a modified Open RAIL-M licence with revenue and competing-product limits, which must
+be reviewed before commercial use. SEC HTML filings keep the project's own parser.

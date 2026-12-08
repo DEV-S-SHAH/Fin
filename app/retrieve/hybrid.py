@@ -21,7 +21,7 @@ WHERE c.cik = %(cik)s AND c.words @@ q.terms
 ORDER BY ts_rank_cd(c.words, q.terms, 1) DESC, c.id LIMIT %(pool)s
 """
 _MEANING = """
-SELECT id FROM chunk WHERE cik = %(cik)s
+SELECT id FROM chunk WHERE cik = %(cik)s AND embedding IS NOT NULL
 ORDER BY embedding <=> %(vector)s::public.vector, id LIMIT %(pool)s
 """
 _ROWS = """

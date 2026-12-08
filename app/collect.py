@@ -1,4 +1,8 @@
-"""Find PDFs for a company, download several at once, and store each as soon as it arrives."""
+"""Find PDFs for a company, download and parse several at once, and store each as it arrives.
+
+Text is stored without embeddings so it is searchable at once; the caller runs
+``embed_pending`` afterwards.
+"""
 
 from __future__ import annotations
 
@@ -36,29 +40,32 @@ def names_company(company_name: str, pages: list[str]) -> bool:
     return bool(core) and f" {' '.join(core)} " in _words(" ".join(pages[:5]))
 
 
-def _download(candidate: discover.Candidate) -> bytes:
+def _fetch_and_parse(candidate: discover.Candidate) -> tuple[list[str], date | None]:
+    """Everything that needs no database, so it can run on a worker thread."""
     if candidate.origin == "sec":
-        return sec.fetch(candidate.url)
-    return web.get_allowed(candidate.url, max_bytes=_PDF_BYTES).body
-
-
-def _store(conn: psycopg.Connection, company: sec.Company, candidate: discover.Candidate, data: bytes,
-           embedder: Embedder, trusted: bool) -> int:
+        data = sec.fetch(candidate.url)
+    else:
+        data = web.get_allowed(candidate.url, max_bytes=_PDF_BYTES).body
     if not data.startswith(b"%PDF"):
         raise ValueError("not a PDF")
-    pages, made = read_pdf(data)
+    return read_pdf(data)
+
+
+def _store(conn: psycopg.Connection, company: sec.Company, candidate: discover.Candidate,
+           parsed: tuple[list[str], date | None], embedder: Embedder, trusted: bool) -> int:
+    pages, made = parsed
     if not trusted and not names_company(company.name, pages):
         raise ValueError(f"does not name {company.name}, so it is not stored under it")
     return ingest_filing(conn, Filing(
         company.cik, company.ticker, company.name, "PDF", candidate.filed or made or date.today(),
         _document_name(candidate), "".join(pages), pages=tuple(pages), url=candidate.url,
-        source="sec" if candidate.origin == "sec" else "web"), embedder)
+        source="sec" if candidate.origin == "sec" else "web"), embedder, embed=False)
 
 
 def add_url(conn: psycopg.Connection, company: sec.Company, url: str, embedder: Embedder) -> int:
     """A PDF link the user chose: stored without the company-name check."""
     candidate = discover.Candidate(url, "", "search")
-    return _store(conn, company, candidate, _download(candidate), embedder, trusted=True)
+    return _store(conn, company, candidate, _fetch_and_parse(candidate), embedder, trusted=True)
 
 
 def find_and_add(conn: psycopg.Connection, company: sec.Company, topic: str, embedder: Embedder,
@@ -88,7 +95,7 @@ def find_and_add(conn: psycopg.Connection, company: sec.Company, topic: str, emb
     report(f"found {len(found)} PDF links, reading {len(wanted)} new ones")
     added = 0
     with ThreadPoolExecutor(4) as pool:
-        downloads = {pool.submit(_download, c): c for c in wanted}
+        downloads = {pool.submit(_fetch_and_parse, c): c for c in wanted}
         for done in as_completed(downloads):  # the database is written from this thread only
             candidate = downloads[done]
             try:

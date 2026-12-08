@@ -22,8 +22,15 @@ CREATE TABLE IF NOT EXISTS filing (
 );
 ALTER TABLE filing ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'sec';
 ALTER TABLE filing ADD COLUMN IF NOT EXISTS url text NOT NULL DEFAULT '';
-ALTER TABLE filing DROP CONSTRAINT IF EXISTS filing_source_check;
-ALTER TABLE filing ADD CONSTRAINT filing_source_check CHECK (source IN ('sec', 'private', 'web'));
+-- Widen the check only on databases that predate "web": altering locks the table.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'filing'::regclass
+                   AND conname = 'filing_source_check' AND pg_get_constraintdef(oid) LIKE '%web%') THEN
+        ALTER TABLE filing DROP CONSTRAINT IF EXISTS filing_source_check;
+        ALTER TABLE filing ADD CONSTRAINT filing_source_check CHECK (source IN ('sec', 'private', 'web'));
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS chunk (
     id        bigserial PRIMARY KEY,
@@ -33,10 +40,12 @@ CREATE TABLE IF NOT EXISTS chunk (
     section   text NOT NULL,
     kind      text NOT NULL,
     text      text NOT NULL,
-    embedding public.vector(384) NOT NULL,
+    embedding public.vector(384),  -- NULL until computed; keyword search works meanwhile
     words     tsvector GENERATED ALWAYS AS (to_tsvector('english', section || ' ' || text)) STORED,
     UNIQUE (filing_id, seq)
 );
+
+ALTER TABLE chunk ALTER COLUMN embedding DROP NOT NULL;
 
 -- No approximate vector index yet: a search reads one company's chunks and ranks them exactly,
 -- which an index filtered after the fact cannot guarantee.

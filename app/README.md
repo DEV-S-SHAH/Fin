@@ -8,7 +8,7 @@ The current web app (`ui/`, `sandbox_engine/`) does not use this code yet.
 ```bash
 pip install -r app/requirements.txt
 echo "SEC_USER_AGENT=YourAppName you@example.com" >> .env   # SEC requires a contact
-python -m app setup                      # creates the database in ~/.finrag, downloads the model
+python -m app setup                      # creates the database in ~/.finrag, downloads the models
 python -m app ask TSLA "How many board meetings were held?"
 python -m app find TSLA "impact report"                     # find openly published PDFs and store them
 python -m app ask TSLA "What are the emissions goals?" --find
@@ -42,7 +42,13 @@ Three places are searched at once, then up to six new PDFs are downloaded in par
 
 A PDF from search or another host must name the company in its first pages. Web PDFs are labelled
 `EXTERNAL` and cited by page. They remain their publishers' copyright: keep them for your own
-research. Scanned PDFs (images only) are skipped.
+research.
+
+PDFs are parsed by [LiteParse](https://github.com/run-llama/liteparse) (Apache-2.0), with
+[OCRia-nano-1](https://huggingface.co/llamaindex/OCRia-nano-1) for scanned pages. **The OCR model
+has its own licence:** reported as free for personal and research use and for organisations under
+$2M revenue and funding, with a paid licence needed above that or for a product competing with
+LlamaIndex's parsing service. Read it before any commercial launch.
 
 ## What it cannot do
 
