@@ -1,4 +1,7 @@
-"""Read access to the LadybugDB graph: schema translation, connection pool, queries.
+"""Read access to the graph: schema translation, connection pool, queries.
+
+The graph is a LadybugDB file, or PostgreSQL when ``FINGRAPH_GRAPH=postgres``
+(:mod:`sandbox_engine.pg_graph`). Queries are Cypher either way.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from .shutdown import (
 )
 from . import env_settings
 from . import llm_client
+from . import pg_graph
 
 log = logging.getLogger("graphrag_ui")
 # The graph this UI serves, built by ``python -m sandbox_engine --reset``.
@@ -183,8 +187,8 @@ def detect_schema(kg_execute) -> str:
     return "blueprint"
 
 
-def resolve_db_path() -> Path | None:
-    """First candidate database that exists on disk.
+def resolve_db_path() -> Path | pg_graph.PostgresTarget | None:
+    """The graph to serve: PostgreSQL if selected, else the first database file on disk.
 
     Priority order:
     1. Persistent data directory (FINGRAPH_DATA_DIR/sandbox.lbug) -- the
@@ -197,6 +201,9 @@ def resolve_db_path() -> Path | None:
     the pipeline starts, and one that has not gets told exactly which command
     to run.
     """
+    postgres = pg_graph.selected()
+    if postgres is not None:
+        return postgres
     for candidate in DB_CANDIDATES:
         if candidate.is_file():
             return candidate
@@ -380,8 +387,10 @@ class ConnectionPool:
     readiness answer "busy" instead of queueing.
     """
 
-    def __init__(self, database: Any, max_size: int, max_threads: int = 4) -> None:
+    def __init__(self, database: Any, max_size: int, max_threads: int = 4,
+                 connect: Any = None) -> None:
         self._database = database
+        self._connect = connect
         self._max_size = max(1, int(max_size))
         self._max_threads = max(1, int(max_threads))
         self._condition = threading.Condition()
@@ -422,6 +431,8 @@ class ConnectionPool:
         # the condition. A failure has to give the slot back, or a transient
         # error would permanently shrink the pool.
         try:
+            if self._connect is not None:
+                return self._connect()
             return lb.Connection(self._database, num_threads=self._max_threads)
         except Exception:
             with self._condition:
@@ -478,7 +489,7 @@ class ConnectionPool:
 class KnowledgeGraph:
     def __init__(
         self,
-        db_path: Path,
+        db_path: Path | pg_graph.PostgresTarget,
         read_only: bool = True,
         buffer_pool_size: int | None = None,
         max_num_threads: int | None = None,
@@ -486,6 +497,15 @@ class KnowledgeGraph:
         # Read-only by default: this UI never writes, and LadybugDB takes an
         # exclusive lock on a read-write handle, so a read-write open makes a
         # second server on another port fail to start at all.
+        #: Set by begin_shutdown(); see that method for why a read-only server
+        #: needs a write guard at all.
+        self.sealed = False
+        if isinstance(db_path, pg_graph.PostgresTarget):
+            # Always read-only: PostgreSQL is written by the build, not by a server.
+            self.path, self.read_only, self.schema = db_path, True, "engine"
+            self.db = pg_graph.Database(db_path)
+            self.pool = ConnectionPool(self.db, GRAPH_QUERY_SLOTS, connect=self.db.connect)
+            return
         self.path = Path(db_path)
         if buffer_pool_size is None:
             raw_pool = os.environ.get("LADYBUG_BUFFER_POOL_BYTES")
@@ -524,9 +544,6 @@ class KnowledgeGraph:
             GRAPH_QUERY_SLOTS if read_only else 1,
             max_threads=max_num_threads,
         )
-        #: Set by begin_shutdown(); see that method for why a read-only server
-        #: needs a write guard at all.
-        self.sealed = False
         # LadybugDB holds the inode it opened. If the file is rebuilt while a
         # server is running, that handle keeps reading the old inode: every
         # query still succeeds and every answer is from a database that no
@@ -564,6 +581,8 @@ class KnowledgeGraph:
         which is the only version of the question that catches a rebuild landing
         under a running server. One ``stat``, no query, no lock.
         """
+        if isinstance(self.path, pg_graph.PostgresTarget):
+            return True, "current"  # a rebuild is a transaction; there is no stale file handle
         if self._inode is None:
             return False, "path_unstatable"
         try:

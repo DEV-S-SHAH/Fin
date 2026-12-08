@@ -46,3 +46,31 @@ That budget is not yet enforced anywhere in `app/` and must be before it serves 
 The owner asked for LiteParse and OCRia-nano-1. LiteParse (Apache-2.0) replaces `pypdf`. The OCR
 weights carry a modified Open RAIL-M licence with revenue and competing-product limits, which must
 be reviewed before commercial use. SEC HTML filings keep the project's own parser.
+
+## Amendment (2026-12-08): the current engine can run on PostgreSQL
+
+Asked for by the owner, as a trial before deciding whether to remove LadybugDB.
+
+- `FINGRAPH_GRAPH=postgres` makes `sandbox_engine` build and serve its graph from PostgreSQL.
+  Without it nothing changes.
+- The schema (`buffer.py`), the Parquet spill and the Cypher queries are shared. One table per node
+  and relationship table; `cypher_sql.py` translates the Cypher subset the engine uses and raises on
+  anything else.
+- `pip install -r app/requirements.txt` supplies PostgreSQL. It is created under
+  `$FINGRAPH_DATA_DIR/pgdata`; `FINGRAPH_PG_DSN` selects another server (version 15 or later).
+  Delete that folder, or drop the `engine` schema, to rebuild from nothing: as with the `.lbug`
+  file, `--reset` does not.
+- `sandbox_engine` does not import `app/`, and each keeps its own tables.
+
+```bash
+FINGRAPH_GRAPH=postgres python -m sandbox_engine --reset
+FINGRAPH_GRAPH=postgres python -m ui.fingraph --port 9100 --no-browser
+```
+
+Still LadybugDB-only, to be ported or dropped before it is removed:
+
+- keyword and vector search (`indexes.py`, used by `hybrid_retrieval.py`; not in the answer path);
+- `inspect`, `--backup`, `tools/drain_staging.py`, `tools/repair_event_codes.py`;
+- the in-process benchmarks that name `data/sandbox.lbug`;
+- the tests that build a `.lbug` graph, including `tests/test_pg_graph.py`, which uses it as the
+  reference.

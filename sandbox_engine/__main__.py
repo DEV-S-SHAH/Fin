@@ -6,6 +6,9 @@
     python -m sandbox_engine --verify-only           # re-run benchmarks, no ingest
     python -m sandbox_engine --files a.htm b.htm     # override the document-tree scope
 
+With ``FINGRAPH_GRAPH=postgres`` the graph is built in PostgreSQL instead
+(:mod:`sandbox_engine.pg_graph`). ``--db`` always means a LadybugDB file.
+
 The stage split is real, not cosmetic: ``--parse-only`` and ``--load-only`` run
 in separate processes against the same staging directory, which is how you
 isolate a bug to the parse side or the load side instead of bisecting a
@@ -15,6 +18,7 @@ five-second run.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import sys
@@ -37,6 +41,7 @@ from .config import COPY_THRESHOLD, VERSION, default_paths, resolve_scope
 from .entity_resolver import ConceptRegistry
 from .ingestion import apply_ufgs, stage_xbrl_facts
 from .loader import BulkLoader, WalRecoveryError
+from . import pg_graph
 from .parser import FilingParser, stable_id
 
 log = logging.getLogger("sandbox_engine")
@@ -331,6 +336,20 @@ def _run_backup_action(args: argparse.Namespace, db_path: Path) -> int:
     return 0
 
 
+@contextlib.contextmanager
+def _reading(postgres: pg_graph.PostgresTarget | None, db_path: Path):
+    """A connection to the graph just built, for the benchmarks."""
+    if not postgres:
+        with BulkLoader(db_path) as loader:
+            yield loader.connection
+        return
+    connection = pg_graph.Database(postgres).connect()
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     if raw and raw[0] == "inspect":
@@ -355,7 +374,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.reset:
         paths.reset()
 
-    report: dict[str, Any] = {"version": VERSION, "db": str(paths.db)}
+    postgres = None if args.db else pg_graph.selected()
+    report: dict[str, Any] = {"version": VERSION, "db": str(postgres or paths.db)}
     timing: dict[str, float] = {"scope": 0.0, "parse": 0.0, "load": 0.0,
                                 "benchmarks": 0.0, "total": 0.0}
     report["timing"] = timing
@@ -389,21 +409,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.parse_only:
         t_step = time.perf_counter()
         try:
-            with BulkLoader(paths.db, copy_threshold=args.copy_threshold) as loader:
-                report["load"] = loader.load(
-                    StageBuffer(paths.staging, batch_rows=args.batch_rows)
-                ).as_dict()
-                report["counts"] = loader.counts()
-        except WalRecoveryError as exc:
+            if postgres:
+                report["load"] = pg_graph.load(
+                    StageBuffer(paths.staging, batch_rows=args.batch_rows), postgres
+                )
+            else:
+                with BulkLoader(paths.db, copy_threshold=args.copy_threshold) as loader:
+                    report["load"] = loader.load(
+                        StageBuffer(paths.staging, batch_rows=args.batch_rows)
+                    ).as_dict()
+                    report["counts"] = loader.counts()
+        except (WalRecoveryError, pg_graph.Unavailable) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         timing["load"] = report["load"].get("seconds", time.perf_counter() - t_step)
 
     if not args.parse_only:
         t_step = time.perf_counter()
-        with BulkLoader(paths.db) as loader:
+        with _reading(postgres, paths.db) as connection:
+            if postgres:
+                report["counts"] = pg_graph.counts(connection)
             results = run_all(
-                loader.connection,
+                connection,
                 distinct=report.get("distinct", {}),
                 form_type=args.form_type,
                 fiscal_year=args.fiscal_year,
