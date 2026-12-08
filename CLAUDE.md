@@ -15,6 +15,7 @@ python -m ui.fingraph --port 9100 --no-browser   # the web UI + API (studio at /
 ./run_server.sh                       # same, loads .env, serves 9100 and 9101
 ./run_dev.sh                          # auto-reload on .py change, sets FINGRAPH_DEV_LOGIN=1
 
+python -m tools.run_tests             # after editing: only the tests your changes need (--watch, --list, or a group: ui, backend, coldstart, ...)
 python -m pytest tests/ -q            # whole suite: offline, no key, no DB build
 python -m pytest tests/test_provenance.py -q
 python -m pytest tests/test_provenance.py::TestName::test_name -q   # single test

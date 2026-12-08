@@ -14,14 +14,13 @@ repos:
       - id: ruff
         args: []
 
-  # Pytest — mirrors CI "Run tests" step.
+  # Only the tests the staged files need; CI still runs the whole suite.
   - repo: local
     hooks:
-      - id: pytest
-        name: Run pytest test suite
-        entry: pytest tests/ -q
+      - id: tests
+        name: Run the tests this change needs
+        entry: python3 tools/run_tests.py --staged
         language: system
-        types: [python]
         pass_filenames: false
 
   # Guardrail: ban raw `c.legal_name` references in Cypher query strings.
