@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mock-up: new middle panel</title>
+<style>
+:root{--void:#0A0A0B;--panel:#111113;--s1:#0E0E10;--s3:#17171A;--text:#EDEDEF;--muted:#A1A1A8;--faint:#8C8C94;--accent:#F36712;--accent-l:#FF8A3D;--green:#16C784;--caution:#D4D4D8;--red:#EA3943;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.14);
+--sans:Geist,ui-sans-serif,system-ui,-apple-system,sans-serif;--mono:"Geist Mono",ui-monospace,Menlo,monospace;--k:1;--out:cubic-bezier(.2,0,0,1)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--void);color:var(--text);font:14px/1.5 var(--sans);height:100vh;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;transition:scale calc(150ms*var(--k)) ease-out,background-color 150ms ease-out,border-color 150ms ease-out}
+button:active{scale:.96}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center;color:var(--faint);font-size:13px}
+.controls button{border:1px solid var(--line);border-radius:999px;padding:4px 12px;min-height:32px}
+.controls button[aria-pressed=true]{border-color:var(--accent);background:rgba(243,103,18,.12)}
+.controls i{width:1px;height:16px;background:var(--line2)}
+.panel{width:min(808px,100%);flex:1;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+.scroll{flex:1;overflow:auto;padding:24px}
+.turn{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.q{align-self:flex-end;max-width:80%;background:var(--s3);border-radius:20px;padding:10px 16px;font-size:15px;font-weight:400}
+.in{animation:in calc(300ms*var(--k)) ease-out both}
+@keyframes in{from{opacity:0;filter:blur(4px);translate:0 12px}}
+
+/* thinking stream */
+.head{display:flex;align-items:center;gap:8px;min-height:32px;color:var(--muted);width:100%;text-align:left;border-radius:8px}
+.head .t{margin-left:auto;font:11px var(--mono);color:var(--faint);font-variant-numeric:tabular-nums}
+.chev{width:14px;height:14px;transition:rotate calc(200ms*var(--k)) ease-out;color:var(--faint)}
+.head[aria-expanded=true] .chev{rotate:90deg}
+.swap{animation:swap calc(200ms*var(--k)) ease-out both}
+@keyframes swap{from{opacity:0;translate:0 4px}}
+.ico{display:grid;width:16px;height:16px;flex:none}
+.ico>*{grid-area:1/1;transition:opacity calc(300ms*var(--k)) var(--out),scale calc(300ms*var(--k)) var(--out),filter calc(300ms*var(--k)) var(--out)}
+.spin{width:12px;height:12px;margin:2px;border-radius:50%;border:1.5px solid var(--line2);border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{rotate:360deg}}
+.ok{color:var(--faint);opacity:0;scale:.25;filter:blur(4px)}
+.done>.ico .spin{opacity:0;scale:.25;filter:blur(4px)}
+.done>.ico .ok{opacity:1;scale:1;filter:blur(0)}
+.fold{overflow:hidden;height:0;transition:height calc(250ms*var(--k)) ease-out}
+.steps{list-style:none;padding:4px 0 4px}
+.step{display:grid;grid-template-columns:16px 1fr auto;column-gap:12px;align-items:start;padding:6px 0;position:relative}
+.step>.ico{margin-top:2px}
+.step:not(:last-child)::after{content:"";position:absolute;left:7.5px;top:28px;bottom:-4px;width:1px;background:var(--line2)}
+.step .name{font-size:13px}
+.step .ms{font:11px/20px var(--mono);color:var(--faint);font-variant-numeric:tabular-nums}
+.note{grid-column:2/-1;font-size:13px;color:var(--faint)}
+.ev{grid-column:2/-1;margin-top:8px;border-left:3px solid var(--green);background:var(--s1);border-radius:4px 8px 8px 4px;padding:8px 12px;font-size:13px;color:var(--muted)}
+.ev b{font:11px var(--mono);margin-right:8px}
+.ev .tag{color:var(--accent-l)} .ev .prov{color:var(--green)}
+.ev div+div{font-size:12px;color:var(--faint);overflow-wrap:anywhere}
+
+/* verdict: a reserved row, so the answer never jumps when grading lands */
+.verdict{min-height:24px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.SUPPORTED .dot{background:var(--green)} .PARTIAL .dot,.QUALIFIED .dot{background:var(--caution)} .REFUSED .dot{background:var(--red)}
+.chip{font:11px var(--mono);text-transform:uppercase;letter-spacing:.08em;border:1px solid var(--line2);border-radius:999px;padding:2px 8px}
+.omit{color:var(--caution)}
+.answer{font-size:16px;line-height:1.7;max-width:68ch;text-wrap:pretty}
+.w{animation:word calc(220ms*var(--k)) ease-out both}
+@keyframes word{from{opacity:0;filter:blur(4px)}}
+.cite{font:11px var(--mono);color:var(--accent-l);border:1px solid rgba(243,103,18,.4);background:rgba(243,103,18,.1);border-radius:999px;padding:1px 7px;margin:0 2px;vertical-align:2px}
+.cite:hover,.cite.hot{background:var(--accent);color:var(--void)}
+.src{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:12px 16px;text-decoration:none;color:inherit;transition:border-color 150ms ease-out}
+.src.hot,a.src:hover{border-color:var(--accent)}
+.src b{font:11px var(--mono);color:var(--accent-l)}
+.src span{font-size:13px}.src small{display:block;color:var(--faint);font-size:12px}
+.acts{display:flex;gap:8px}
+.acts button{font-size:13px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 12px;min-height:32px}
+.next{border-top:1px solid var(--line);padding-top:8px}
+.next button{display:flex;justify-content:space-between;gap:16px;width:100%;text-align:left;padding:10px 4px;border-bottom:1px solid var(--line);color:var(--muted)}
+.next button:hover{color:var(--text)}
+.composer{margin:0 24px 16px;max-width:760px;width:calc(100% - 48px);align-self:center;background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:12px 16px;color:var(--faint)}
+@media (prefers-reduced-motion:reduce){
+ .in,.swap,.w{animation-name:fade}
+ .fold,.chev,.ico>*{transition-property:opacity}
+ .ok,.done>.ico .spin{scale:1;filter:none}
+ .spin{animation:none}
+}
+@keyframes fade{from{opacity:0}}
+</style></head><body>
+<div class="controls">
+  <span>Mock-up, real recorded answers.</span><i></i>
+  <button data-run="0" aria-pressed="true">Supported</button>
+  <button data-run="1" aria-pressed="false">Partial</button><i></i>
+  <button data-k="1" aria-pressed="true">Normal</button>
+  <button data-k="10" aria-pressed="false">10× slow</button><i></i>
+  <button id="replay">Replay</button>
+</div>
+<main class="panel"><div class="scroll" id="scroll"></div><div class="composer">Ask about a company's filings</div></main>
+<script>
+const RUNS = [{"detail": {"routing": ["KNOWN \u00b7 AAPL (Apple Inc.)", "AAPL's filings are in the knowledge graph"], "traversal": ["Fact resolver: lookup over 1 reported fact(s) from AAPL's own filings, so no model is needed", "[E1] STATED \u00b7 Net Income \u2014 Statement: income_statement; Reported value=112,010.00 USD, period FY ending 2\u2026 \u27f5 AAPL, 10-K FY2025 (FY), filed 2025-10-31"], "synthesis": ["Composed deterministically from the cited facts"]}, "followups": ["What does Apple do?", "What are Apple's main risk factors?", "What were Apple's total revenues in its latest fiscal year?", "How did Apple's operating income change from the prior year?"], "done": {"question": "What was Apple's net income in fiscal 2025?", "answer": "Apple Inc (AAPL) reported net income of $112,010 million ($112.0 billion) for the fiscal year ended September 27, 2025 [E1].", "verdict": "SUPPORTED", "omissions": [], "used_tags": ["E1"], "provenance_mix": {"STATED": 1}, "sources": [{"tag": "E1", "kind": "filing", "quote": "Net Income \u00b7 Fiscal year ended Sep 27, 2025 \u00b7 112,010 USD", "provenance": "STATED", "ticker": "AAPL", "form": "10-K", "fiscal_year": "2025", "fiscal_period": "FY", "filing_date": "2025-10-31", "period_end": "2025-09-27", "section": "", "cite": "AAPL, 10-K FY2025 (FY), filed 2025-10-31", "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193&type=10-K&dateb=&owner=include&count=40"}], "stage_latencies_ms": {"routing_ms": 0.55, "traversal_ms": 24.32, "total_ms": 25.69, "total": 25.81}, "ticker": "AAPL"}}, {"detail": {"routing": ["KNOWN \u00b7 MSFT (MICROSOFT CORP)", "MSFT's filings are in the knowledge graph"], "traversal": ["Fact resolver: lookup over 1 reported fact(s) from MSFT's own filings, so no model is needed", "[E1] STATED \u00b7 Net Sales \u2014 Statement: income_statement; Reported value=281,724.00 USD, period FY ending 20\u2026 \u27f5 MSFT, 10-K FY2026 (FY), filed 2026-07-29"], "synthesis": ["Composed deterministically from the cited facts"]}, "followups": ["What does Microsoft do?", "What are Microsoft's main risk factors?", "What were Microsoft's total revenues in its latest fiscal year?", "How did Microsoft's operating income change from the prior year?"], "done": {"question": "What were Microsoft's segment revenues in fiscal 2025?", "answer": "MICROSOFT CORPORATION (MSFT) reported total net sales of $281,724 million ($281.7 billion) for fiscal year 2025 [E1].", "verdict": "PARTIAL", "omissions": ["Microsoft's segment"], "used_tags": ["E1"], "provenance_mix": {"STATED": 1}, "sources": [{"tag": "E1", "kind": "filing", "quote": "Net Sales \u00b7 Fiscal year ended Jun 30, 2025 \u00b7 281,724 USD", "provenance": "STATED", "ticker": "MSFT", "form": "10-K", "fiscal_year": "2026", "fiscal_period": "FY", "filing_date": "2026-07-29", "period_end": "2026-06-30", "section": "", "cite": "MSFT, 10-K FY2026 (FY), filed 2026-07-29", "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000789019&type=10-K&dateb=&owner=include&count=40"}], "stage_latencies_ms": {"routing_ms": 0.39, "traversal_ms": 27.72, "total_ms": 28.68, "total": 28.78}, "ticker": "MSFT"}}];
+const $ = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const CHECK = '<svg class="ok" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>';
+const icon = () => { const i = $("span", "ico"); i.innerHTML = '<span class="spin"></span>' + CHECK; return i; };
+const NAMES = { routing: "Understanding the question", traversal: "Searching the knowledge graph", synthesis: "Writing the answer from the evidence", grading: "Checking every figure against its citation" };
+let k = 1, run = 0, gen = 0;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms * k));
+const ms = (n) => n == null ? "" : n < 1 ? "<1 ms" : Math.round(n) + " ms";
+
+async function play() {
+  const mine = ++gen, live = () => mine === gen, d = RUNS[run];
+  const scroll = document.getElementById("scroll");
+  const turn = $("article", "turn");
+  scroll.replaceChildren(turn); scroll.scrollTop = 0;
+  turn.append($("h2", "q in", d.done.question));
+  await wait(200); if (!live()) return;
+
+  const think = $("section", "in");
+  const head = $("button", "head"); head.setAttribute("aria-expanded", "true");
+  const hi = icon(), label = $("span"), time = $("span", "t");
+  const chev = $("span"); chev.innerHTML = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+  head.append(hi, label, time, chev);
+  const fold = $("div", "fold"), steps = $("ol", "steps");
+  fold.append(steps); think.append(head, fold); turn.append(think);
+  let open = true;
+  const size = () => { fold.style.height = (open ? steps.offsetHeight : 0) + "px"; fold.inert = !open; };
+  new ResizeObserver(size).observe(steps);
+  const setOpen = (v) => { open = v; head.setAttribute("aria-expanded", v); size(); };
+  head.onclick = () => setOpen(!open);
+  const say = (t) => { label.className = ""; label.textContent = t; void label.offsetWidth; label.className = "swap"; };
+
+  const step = (key) => {
+    const li = $("li", "step in"), t = $("span", "ms");
+    li.append(icon(), $("span", "name", NAMES[key]), t);
+    steps.append(li); say(NAMES[key]);
+    return {
+      note: (x) => li.append($("div", "note in", x)),
+      evidence: (line) => {
+        const m = line.match(/^\[(E\d+)\]\s+([A-Z]+)\s+·\s+(.*?)(?:\s+⟵\s+(.*))?$/);
+        const box = $("div", "ev in"), top = $("div");
+        top.append($("b", "tag", m[1]), $("b", "prov", m[2]), document.createTextNode(m[3]));
+        box.append(top); if (m[4]) box.append($("div", "", m[4])); li.append(box);
+      },
+      done: (n) => { li.classList.add("done"); t.textContent = ms(n); },
+    };
+  };
+  const lat = d.done.stage_latencies_ms;
+  for (const key of ["routing", "traversal"]) {
+    const s = step(key);
+    await wait(350); if (!live()) return;
+    for (const line of d.detail[key] || []) /^\[E\d+\]/.test(line) ? s.evidence(line) : s.note(line);
+    await wait(450); if (!live()) return;
+    s.done(lat[key + "_ms"]);
+  }
+  const writing = step("synthesis");
+  for (const line of d.detail.synthesis || []) writing.note(line);
+
+  const verdict = $("div", "verdict in"); verdict.append($("span", "dot"), $("span", "", "Not yet checked"));
+  const answer = $("p", "answer");
+  turn.append(verdict, answer);
+  const byTag = Object.fromEntries((d.done.sources || []).map((s) => [s.tag, s]));
+  const hot = (tag, on) => turn.querySelectorAll(`[data-tag="${tag}"]`).forEach((n) => n.classList.toggle("hot", on));
+  for (const word of d.done.answer.split(" ")) {
+    const span = $("span", "w");
+    for (const part of (word + " ").split(/(\[E\d+\])/)) {
+      const m = part.match(/^\[(E\d+)\]$/);
+      if (!m) { span.append(part.replace(/\*\*/g, "")); continue; }
+      const c = $("button", "cite", m[1]); c.dataset.tag = m[1];
+      c.onpointerenter = c.onfocus = () => hot(m[1], true);
+      c.onpointerleave = c.onblur = () => hot(m[1], false);
+      span.append(c);
+    }
+    answer.append(span);
+    await wait(35); if (!live()) return;
+  }
+  writing.done(null);
+  await wait(250); if (!live()) return;
+
+  const v = d.done.verdict, omitted = d.done.omissions || [];
+  verdict.className = "verdict swap " + v;
+  verdict.replaceChildren($("span", "dot"), $("span", "chip", v), $("span", "", `${d.done.used_tags.length} cited · ${Object.entries(d.done.provenance_mix).map(([a, b]) => b + " " + a.toLowerCase()).join(", ")}`));
+  if (omitted.length) verdict.append($("span", "omit", "Not answered: " + omitted.join("; ")));
+  head.classList.add("done");
+  say(`Checked ${d.done.ticker}'s filings`); time.textContent = ms(lat.total);
+  setOpen(v === "REFUSED");
+
+  const later = [];
+  for (const s of Object.values(byTag)) {
+    const a = $(s.url ? "a" : "div", "src"); a.dataset.tag = s.tag;
+    if (s.url) { a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    const body = $("span", "", [s.ticker, s.form, "FY" + s.fiscal_year, s.fiscal_period].filter(Boolean).join(" · "));
+    body.append($("small", "", s.quote));
+    a.append($("b", "", s.tag), body); later.push(a);
+  }
+  const acts = $("div", "acts"); for (const n of ["Copy", "Provenance", "Trace"]) acts.append($("button", "", n)); later.push(acts);
+  const next = $("div", "next");
+  for (const q of d.followups) { const b = $("button"); b.append($("span", "", q), $("span", "", "→")); next.append(b); }
+  later.push(next);
+  later.forEach((n, i) => { n.classList.add("in"); n.style.animationDelay = i * 100 * k + "ms"; turn.append(n); });
+}
+
+for (const b of document.querySelectorAll("[data-run],[data-k]")) b.onclick = () => {
+  const attr = b.dataset.run != null ? "run" : "k";
+  if (attr === "run") run = +b.dataset.run; else { k = +b.dataset.k; document.documentElement.style.setProperty("--k", k); }
+  document.querySelectorAll(`[data-${attr}]`).forEach((o) => o.setAttribute("aria-pressed", o === b));
+  play();
+};
+document.getElementById("replay").onclick = play;
+play();
+</script></body></html>
