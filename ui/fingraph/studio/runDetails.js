@@ -79,9 +79,9 @@ class RunDetailsPanel {
     requestAnimationFrame(() => {
       this.drawer.classList.add("is-open");
       this.scrim.classList.add("is-open");
+      this.drawer.querySelector("#run-details-close").focus();
     });
     this.#render(trace);
-    this.drawer.querySelector("#run-details-close").focus();
   }
   close() {
     this.drawer.classList.remove("is-open");

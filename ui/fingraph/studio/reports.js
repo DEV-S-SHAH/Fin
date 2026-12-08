@@ -188,10 +188,12 @@ class ReportsPanel {
       for (const row of section.rows) tbody.append(this.#row(row, years));
       table.append(tbody);
     }
-    host.append(el("div", { class: "fs-wrap" }, table));
+    const detail = el("p", { class: "fs-detail", role: "status" });
+    this.#wireCells(table, detail);
+    host.append(el("div", { class: "fs-wrap" }, table), detail);
     host.append(el("ul", { class: "fs-legend" }, [
-      el("li", {}, [el("span", { class: "fs-key", text: "1,234" }), document.createTextNode(" printed in a 10-K, hover a number for which one")]),
-      el("li", {}, [el("span", { class: "fs-key fs-key--derived", text: "12.3%" }), document.createTextNode(" calculated from the printed figures, hover for the math")]),
+      el("li", {}, [el("span", { class: "fs-key", text: "1,234" }), document.createTextNode(" printed in a 10-K, select a number for which one")]),
+      el("li", {}, [el("span", { class: "fs-key fs-key--derived", text: "12.3%" }), document.createTextNode(" calculated from the printed figures, select it for the math")]),
       el("li", {}, [el("span", { class: "fs-key fs-flag", text: "\u2691" }), document.createTextNode(" another 10-K prints a different number")]),
       el("li", {}, [el("span", { class: "fs-key", text: "n/a" }), document.createTextNode(" not in the graph")])
     ]));
@@ -222,15 +224,44 @@ Other 10-Ks print: ${cell.conflicts.map((c) => `${fmtValue(c.value, row.unit)} (
       tr.append(el("td", {
         class: ["num", derived ? "fs-derived" : "", cell.provenance === "GAP" ? "fs-gap" : ""].filter(Boolean).join(" "),
         title
-      }, [
+      }, el("button", { type: "button", class: "fs-cell", tabindex: "-1" }, [
         document.createTextNode(fmtValue(cell.value, row.unit)),
-        cell.conflicts?.length ? el("span", { class: "fs-flag", "aria-label": "filings disagree", text: "\u2691" }) : null
-      ]));
+        cell.conflicts?.length ? el("span", { class: "fs-flag", role: "img", "aria-label": "filings disagree", text: "\u2691" }) : null
+      ])));
     });
     const delta = change(row.cells, row.unit);
     tr.append(el("td", { class: "num fs-chg", text: delta ? delta.text : "" }));
     tr.append(el("td", { class: "fs-act" }, this.#askButton(row, years)));
     return tr;
+  }
+  /** One Tab stop for the figures: arrows move between them, and the focused or
+   *  clicked one states its source in `detail`, as hovering does. */
+  #wireCells(table, detail) {
+    const rows = [...table.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll(".fs-cell")]).filter((cells) => cells.length);
+    if (!rows.length) return;
+    let current = rows[0][0];
+    current.tabIndex = 0;
+    const show = (button) => {
+      current.tabIndex = -1;
+      current = button;
+      current.tabIndex = 0;
+      detail.textContent = button.parentElement.title;
+    };
+    table.addEventListener("focusin", (event) => {
+      if (event.target.matches(".fs-cell")) show(event.target);
+    });
+    table.addEventListener("click", (event) => {
+      if (event.target.closest(".fs-cell")) show(event.target.closest(".fs-cell"));
+    });
+    table.addEventListener("keydown", (event) => {
+      const y = rows.findIndex((cells) => cells.includes(event.target));
+      if (y < 0) return;
+      const x = rows[y].indexOf(event.target);
+      const move = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[event.key];
+      if (!move) return;
+      event.preventDefault();
+      rows[y + move[0]]?.[x + move[1]]?.focus();
+    });
   }
   /** "Ask": put a question about this line into the chat box. */
   #askButton(row, years) {

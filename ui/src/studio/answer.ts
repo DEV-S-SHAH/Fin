@@ -15,7 +15,7 @@
 
 import { groupSources, isReported, provenanceSummary } from "./sources.js";
 import { followupList } from "./followups.js";
-import { clear, el, md, prettyType, typeOf } from "./util.js";
+import { announce, clear, el, md, prettyType, typeOf } from "./util.js";
 
 /* The logo on a source card: the cited site's own favicon, a FinGraph mark for
  * its own answers, and a lettered badge when the icon will not load. */
@@ -32,6 +32,160 @@ function sourceLogo(card) {
   });
   img.addEventListener("error", () => img.replaceWith(badge()), { once: true });
   return img;
+}
+
+/* Hovering or keyboard-focusing a citation opens the filing it points at, with
+ * the quoted line. One card exists at a time. Everything in it comes from the
+ * records retrieval issued; the same links are in the Sources list for touch. */
+let citeCard = null;
+let citeTimer = 0;
+
+function hideCiteCard() {
+  clearTimeout(citeTimer);
+  citeCard?.remove();
+  citeCard = null;
+}
+
+function leaveCiteCard() {
+  clearTimeout(citeTimer);
+  citeTimer = window.setTimeout(hideCiteCard, 160);
+}
+
+function showCiteCard(chip, card) {
+  hideCiteCard();
+  const quote = card.quotes.find((q) => q.tag === chip.dataset.tag);
+  const facts = card.kind === "filing"
+    ? [card.formLabel, card.period, card.filed ? `Filed ${card.filed}` : ""]
+    : [card.subtitle, card.host];
+  citeCard = el("div", { class: "citecard", role: "group", "aria-label": `Source ${chip.dataset.tag}` }, [
+    el("div", { class: "citecard__head" }, [
+      sourceLogo(card),
+      el("span", { class: "citecard__title", text: card.title }),
+      quote?.provenance
+        ? el("span", { class: `source__prov source__prov--${quote.provenance.toLowerCase()}`, text: quote.provenance })
+        : null,
+    ].filter(Boolean)),
+    el("div", { class: "citecard__meta", text: facts.filter(Boolean).join(" · ") }),
+    quote ? el("div", { class: "citecard__quote", text: quote.text }) : null,
+    card.url ? el("a", {
+      class: "citecard__link", href: card.url, target: "_blank", rel: "noopener noreferrer",
+      text: `Open on ${card.host} ↗`,
+    }) : null,
+  ].filter(Boolean));
+  citeCard.addEventListener("pointerenter", () => clearTimeout(citeTimer));
+  citeCard.addEventListener("pointerleave", leaveCiteCard);
+  document.body.append(citeCard);
+
+  const at = chip.getBoundingClientRect();
+  const width = citeCard.offsetWidth;
+  const height = citeCard.offsetHeight;
+  const left = Math.max(8, Math.min(window.innerWidth - width - 8, at.left + at.width / 2 - width / 2));
+  const above = at.top - height - 8;
+  citeCard.style.left = `${left}px`;
+  citeCard.style.top = `${above >= 8 ? above : at.bottom + 8}px`;
+}
+
+function attachCiteCard(chip, card) {
+  chip.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(citeTimer);
+    citeTimer = window.setTimeout(() => showCiteCard(chip, card), 120);
+  });
+  chip.addEventListener("pointerleave", leaveCiteCard);
+  chip.addEventListener("focus", () => { if (chip.matches(":focus-visible")) showCiteCard(chip, card); });
+  chip.addEventListener("blur", () => { if (!citeCard?.matches(":hover")) leaveCiteCard(); });
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideCiteCard(); });
+  document.addEventListener("pointerdown", (event) => { if (!citeCard?.contains(event.target as Node)) hideCiteCard(); });
+  document.addEventListener("scroll", (event) => { if (!citeCard?.contains(event.target as Node)) hideCiteCard(); }, true);
+}
+
+/* The stream re-renders the whole answer on each step, so each word's first
+ * appearance is remembered: only words younger than the fade are wrapped, and a
+ * negative delay resumes the fade where the last render left it. */
+const WORD_FADE_MS = 300;
+const wordTimes = new WeakMap<Element, number[]>();
+
+function fadeNewWords(body) {
+  const born = wordTimes.get(body) || [];
+  wordTimes.set(body, born);
+  const now = performance.now();
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  let index = 0;
+  for (const node of nodes) {
+    const parts = node.textContent.split(/(\s+)/).filter(Boolean);
+    const out = parts.map((part) => {
+      if (!part.trim()) return part;
+      const at = born[index] ?? (born[index] = now);
+      index += 1;
+      if (now - at >= WORD_FADE_MS) return part;
+      return el("span", { class: "word-in", style: `animation-delay:${Math.round(at - now)}ms`, text: part });
+    });
+    if (out.some((part) => typeof part !== "string")) node.replaceWith(...out);
+  }
+}
+
+/* A citation sits against its word, and the sentence's punctuation comes before
+ * it ("years.[E35]"). Only spacing and order change, never a word or a tag. */
+function tightenCitations(body) {
+  for (const cite of body.querySelectorAll(".cite")) {
+    const before = cite.previousSibling;
+    // A chip following another chip: the run was handled from its first one.
+    if (before?.nodeType === 3 && !before.textContent.trim() && before.previousSibling?.classList?.contains("cite")) {
+      before.remove();
+      continue;
+    }
+    if (before?.nodeType !== 3) continue;
+    before.textContent = before.textContent.trimEnd();
+    let last = cite;
+    while (last.nextSibling) {
+      const next = last.nextSibling;
+      if (next.classList?.contains("cite")) last = next;
+      else if (next.nodeType === 3 && !next.textContent.trim() && next.nextSibling?.classList?.contains("cite")) last = next.nextSibling;
+      else break;
+    }
+    const after = last.nextSibling;
+    const mark = after?.nodeType === 3 ? /^\s*([.,;:])/.exec(after.textContent) : null;
+    if (!mark) continue;
+    after.textContent = after.textContent.slice(mark[0].length);
+    if (!/[.,;:…]$/.test(before.textContent)) before.textContent += mark[1];
+  }
+}
+
+/* Under each quoted passage, the filing and item it was quoted from. */
+function labelQuotes(body, res) {
+  const byTag = new Map<string, any>((res.sources || []).map((s) => [s.tag, s]));
+  for (const quote of body.querySelectorAll("blockquote")) {
+    const src = byTag.get(quote.querySelector(".cite")?.dataset.tag);
+    if (!src || src.kind !== "filing") continue;
+    const period = src.fiscal_year ? `FY${src.fiscal_year}` : "";
+    const item = String(src.section || "").split(".")[0];
+    const where = [[src.form, period].filter(Boolean).join(" "), item].filter(Boolean).join(" · ");
+    if (where) quote.append(el("span", { class: "quote-where", text: where }));
+  }
+}
+
+function comparisonView(c) {
+  const cites = (tags) => tags.map((tag) => el("button", { class: "cite", type: "button", "data-tag": tag, text: tag }));
+  const row = (name, value, tags, className = "") => el("tr", { class: className }, [
+    el("th", { scope: "row", text: name }),
+    el("td", {}, [value, ...cites(tags)]),
+  ]);
+  return el("div", { class: "prose compare" }, [
+    el("p", {}, [el("strong", { text: c.headline })]),
+    el("table", {}, [
+      el("thead", {}, [el("tr", {}, [el("th", { scope: "col", text: "Period" }), el("th", { scope: "col", text: c.label })])]),
+      el("tbody", {}, [
+        ...c.rows.map((r) => row(r.period.charAt(0).toUpperCase() + r.period.slice(1), r.value, r.tags)),
+        row("Change", c.change.value, c.change.tags, "compare__change"),
+      ]),
+    ]),
+    el("p", { class: "compare__calc", text: c.calculation }),
+  ]);
 }
 
 /* An evidence line as the server serialises it: "[E3] STATED · text  ⟵ AAPL · 10-K ...".
@@ -96,9 +250,9 @@ const TAG_MEANING = {
 
 const MIX_COLORS = {
   STATED: "var(--green)",
-  DERIVED: "#60a5fa",
-  INFERRED: "var(--amber)",
-  EXTERNAL: "#a78bfa",
+  DERIVED: "var(--derived)",
+  INFERRED: "var(--caution)",
+  EXTERNAL: "var(--external)",
   GAP: "var(--red)",
 };
 
@@ -180,6 +334,8 @@ export class AnswerView {
     const body = this.panels.answer.querySelector(".prose");
     if (!body) return;
     body.innerHTML = md(text);
+    tightenCitations(body);
+    fadeNewWords(body);
     body.append(el("span", { class: "caret", text: "▍" }));
     // Pipeline should be hidden once streaming starts (answer is composing)
     this.#hidePipeline();
@@ -274,7 +430,12 @@ export class AnswerView {
       && (res.route === "AMBIGUOUS" || res.status === "retry");
     if (res.status !== "error" && !noVerdictToShow) fragments.push(this.#provenanceLine(res));
 
-    const body = el("div", { class: "prose", html: md(res.text || res.answer || "") });
+    /* The table replaces the sentences only on a clean answer: with anything
+     * refused or flagged, the graded sentences themselves are what is shown. */
+    const tabled = res.comparison && res.verdict === "SUPPORTED" && !violations.length;
+    const body = tabled
+      ? comparisonView(res.comparison)
+      : el("div", { class: "prose", html: md(res.text || res.answer || "") });
     body.addEventListener("click", (event) => {
       const button = event.target.closest(".cite");
       if (!button) return;
@@ -286,6 +447,9 @@ export class AnswerView {
     });
     this.#decorateProse(body, res);
     fragments.push(body);
+
+    const chips = this.#sourceChips(res);
+    if (chips) fragments.push(chips);
 
     const sourceList = this.#sourceFooter(res);
     if (sourceList) fragments.push(sourceList);
@@ -312,22 +476,46 @@ export class AnswerView {
   }
 
   /* Display-only passes over the rendered answer. No word or figure changes:
-   * key metrics get a class, and each citation chip learns which document it
-   * points at, so a reader can see that without clicking. */
+   * key metrics get a class, and each citation chip gets a card naming the
+   * document it points at, so a reader can see that without clicking. */
   #decorateProse(body, res) {
-    const cards = groupSources(res.sources);
+    hideCiteCard();
+    tightenCitations(body);
+    labelQuotes(body, res);
     const byTag = new Map();
-    for (const card of cards) {
-      const label = [card.title, card.period, card.filed ? `filed ${card.filed}` : ""].filter(Boolean).join(" · ");
-      for (const tag of card.tags) byTag.set(tag, label);
+    for (const card of groupSources(res.sources)) {
+      for (const tag of card.tags) byTag.set(tag, card);
     }
     for (const chip of body.querySelectorAll(".cite")) {
-      const doc = byTag.get(chip.dataset.tag);
-      if (doc) chip.title = `${doc} (click to show in the graph)`;
+      const card = byTag.get(chip.dataset.tag);
+      if (!card) continue;
+      chip.removeAttribute("title");
+      chip.setAttribute("aria-label", [chip.dataset.tag, card.title, card.period].filter(Boolean).join(", "));
+      attachCiteCard(chip, card);
     }
-    for (const node of body.querySelectorAll("strong, th, td:first-child")) {
+    for (const node of body.classList.contains("compare") ? [] : body.querySelectorAll("strong, th, td:first-child")) {
       if (METRIC.test(node.textContent.trim()) && node.textContent.trim().length <= 48) node.classList.add("metric");
     }
+  }
+
+  /* One chip per cited line (per document where nothing is quoted), each with
+   * the same card a citation opens. The full list stays in the footer below. */
+  #sourceChips(res) {
+    const chips = [];
+    for (const card of groupSources(res.sources)) {
+      const name = card.kind === "filing" ? [card.form, card.period].filter(Boolean).join(" ") : card.title;
+      for (const tag of card.tags.length ? card.tags : [""]) {
+        const label = [card.host, name, tag].filter(Boolean).join(" · ");
+        const attrs: any = { class: "srcchip", "data-tag": tag };
+        const body = [sourceLogo(card), el("span", { class: "srcchip__label", text: label })];
+        const chip = card.url
+          ? el("a", { ...attrs, href: card.url, target: "_blank", rel: "noopener noreferrer" }, body)
+          : el("span", { ...attrs, tabindex: "0" }, body);
+        attachCiteCard(chip, card);
+        chips.push(chip);
+      }
+    }
+    return chips.length ? el("div", { class: "srcchips", "aria-label": "Cited sources", role: "group" }, chips) : null;
   }
 
   /* The sources an answer cites, under it: one card per document, with the
@@ -370,6 +558,7 @@ export class AnswerView {
     const lines = cards.reduce((n, c) => n + c.quotes.length, 0);
     return el("details", { class: "srcfoot", "aria-label": "Sources" }, [
       el("summary", { class: "srcfoot__head" }, [
+        el("span", { class: "srcfoot__logos", "aria-hidden": "true" }, cards.slice(0, 3).map(sourceLogo)),
         el("span", { class: "srcfoot__title", text: "Sources" }),
         el("span", { class: "srcfoot__count", text: lines ? `${docs} · ${lines} cited ${lines === 1 ? "line" : "lines"}` : docs }),
         el("span", { class: "srcfoot__chev", html: ICON_CHEV, "aria-hidden": "true" }),
@@ -418,7 +607,7 @@ export class AnswerView {
     const items = followupList(res);
     if (!items.length || !this.handlers.onPick) return null;
     return el("section", { class: "followups", "aria-label": "Suggested questions" }, [
-      el("h4", { class: "followups__title", text: "Ask next" }),
+      el("h3", { class: "followups__title", text: "Ask next" }),
       el("div", { class: "followups__list" }, items.map((q) => el("button", {
         class: "followup",
         type: "button",
@@ -452,10 +641,10 @@ export class AnswerView {
     const docs = sum.docs === 1 ? "1 document" : `${sum.docs} documents`;
     const head = [
       el("span", { class: "provline__dot", "aria-hidden": "true" }),
-      el("span", { class: "provline__eyebrow", text: "Answer provenance" }),
+      el("span", { class: "sr-only", text: "Answer provenance: " }),
       el("span", { class: "provline__label", text: sum.label }),
       sum.docs ? el("span", { class: "provline__chip", text: docs, title: "documents the cited evidence came from" }) : null,
-      sum.kind === "multi" || sum.kind === "calculated" || !spec || verdict === "SUPPORTED" || spec.label === sum.label ? null
+      !spec || verdict === "SUPPORTED" || spec.label === sum.label ? null
         : el("span", { class: "provline__chip provline__chip--status", text: spec.label, title: spec.desc }),
       sum.kind === "calculated" ? el("span", { class: "provline__chip", text: "includes calculations" }) : null,
       omissions.length ? el("span", {
@@ -677,10 +866,19 @@ export class AnswerView {
        * hide every row under it. */
       if ((verdict.text || "").length > 240) {
         text.classList.add("is-clamped");
-        text.title = "click to expand";
-        text.addEventListener("click", () => text.classList.toggle("is-clamped"));
       }
       body.append(text);
+      if (text.classList.contains("is-clamped")) {
+        const more = el("button", { type: "button", class: "prov-row__more", "aria-expanded": "false", text: "Show full sentence" });
+        const toggle = () => {
+          const open = !text.classList.toggle("is-clamped");
+          more.setAttribute("aria-expanded", String(open));
+          more.textContent = open ? "Show less" : "Show full sentence";
+        };
+        more.addEventListener("click", toggle);
+        text.addEventListener("click", toggle);
+        body.append(more);
+      }
 
       const flags = [];
       for (const cite of verdict.unknown_cites || []) flags.push(["", `cited a tag never issued: ${cite}`]);
@@ -726,9 +924,10 @@ function plainSentence(text) {
 function toastInline(anchor, message) {
   const tip = el("span", {
     text: ` (${message})`,
-    style: "font-size:var(--text-xs);color:var(--amber)",
+    style: "font-size:var(--text-xs);color:var(--caution)",
   });
   anchor.after(tip);
+  announce(message);
   setTimeout(() => tip.remove(), 4000);
 }
 

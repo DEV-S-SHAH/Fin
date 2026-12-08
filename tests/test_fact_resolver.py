@@ -206,6 +206,20 @@ class PeriodSpanTests(unittest.TestCase):
         self.assertIn("416,161 - 391,035 = 25,126", text)
         self.assertEqual({f.value for f in used}, {391035.0, 416161.0})
 
+    def test_a_change_carries_a_table_of_the_figures_its_sentences_state(self):
+        fq = parse_fact_query("How did net sales compare to the prior year?", "TEST", self.store)
+        ev = fr._EvidenceBuilder("TEST", "Test Co (TEST)", self.store.facts("TEST"))
+        text, _ = fr._compose(fq, self.store.facts("TEST"), ev)
+        table = ev.comparison
+        self.assertEqual(table["calculation"], "416,161 - 391,035 = 25,126")
+        self.assertIn(table["calculation"], text)
+        self.assertIn("grew 6.4%", table["headline"])
+        for row, figure in zip(table["rows"], ("416,161", "391,035")):
+            self.assertIn(figure, row["value"])
+            self.assertIn(row["value"], text)
+        self.assertIn("+6.4%", table["change"]["value"])
+        self.assertIn("25,126", table["change"]["value"])
+
 
 def _live_kg():
     if not DB.exists():

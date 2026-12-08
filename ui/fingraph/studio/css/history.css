@@ -30,14 +30,14 @@
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   font-weight: 500;
   cursor: pointer;
   transition: border-color 200ms, background 200ms;
 }
 
 @media (hover: hover) {
-  .history__new:hover { border-color: rgba(255, 60, 0, 0.55); }
+  .history__new:hover { border-color: rgba(243, 103, 18, 0.55); }
 }
 
 .history__new svg { width: 16px; height: 16px; flex: 0 0 auto; }
@@ -46,18 +46,19 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px 8px 12px;
 }
 
 .history__group {
   margin: 14px 8px 4px;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-faint);
 }
 
-.history__empty { margin: 16px 8px; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+.history__empty { margin: 16px 8px; font-size: 0.8125rem; color: var(--text-muted); line-height: 1.5; }
 
 .history__item {
   position: relative;
@@ -81,15 +82,13 @@
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
 }
-
-.history__foot { padding: 8px 14px 12px; font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border); }
 
 /* --- search, spaces and chat rows (left panel) ----------------------------- */
 
@@ -126,7 +125,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .hsearch__input::placeholder { color: var(--text-faint); }
@@ -140,7 +139,7 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--text-muted);
   pointer-events: none;
 }
@@ -174,11 +173,9 @@
 
 .history__section { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 14px 4px 4px 8px; }
 
-.history__section .history__group { margin: 0; text-transform: uppercase; font-size: 11px; letter-spacing: 0.08em; }
+.history__section .history__group { margin: 0; text-transform: uppercase; font-size: 0.6875rem; letter-spacing: 0.08em; }
 
 .history__group--results { margin-top: 10px; }
-
-.history__bucket { margin: 10px 10px 2px; font-size: 11px; color: var(--text-muted); }
 
 .history__add {
   display: grid;
@@ -225,15 +222,13 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
 }
 
-.space__chev { display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-faint); transform: rotate(90deg); transition: transform var(--dur) var(--ease-out); }
-
-.space.is-collapsed .space__chev { transform: none; }
+.space__chev { display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-faint); transition: transform var(--dur) var(--ease-out); }
 
 .space__chev svg { width: 13px; height: 13px; }
 
@@ -246,22 +241,18 @@
   border-radius: var(--r-full);
   background: var(--surface-3, rgba(255, 255, 255, 0.06));
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
-.space:focus-within .space__count { display: none; }
-@media (hover: hover) {
-  .space:hover .space__count { display: none; }
-}
+/* a space's chats start under its name: folder (16px) + gap (8px) */
+.space__chats { margin: 0 0 4px 24px; }
 
-.space__chats { margin: 0 0 4px 13px; padding-left: 8px; border-left: 1px solid var(--border); }
+.space__chats .history__open { padding-top: 6px; padding-bottom: 6px; font-size: 0.8125rem; }
 
-.space__chats .history__open { padding-top: 6px; padding-bottom: 6px; font-size: 13px; }
-
-.space__hint { margin: 4px 8px 6px; font-size: 12px; color: var(--text-muted); line-height: 1.45; }
+.space__hint { margin: 4px 8px 6px; font-size: 0.75rem; color: var(--text-muted); line-height: 1.45; }
 
 .space-edit {
   display: flex;
@@ -287,7 +278,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 0.84375rem;
 }
 
 /* chat rows: title, and on search hits a snippet and its space */
@@ -308,14 +299,14 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   white-space: normal;
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.45;
   color: var(--text-faint);
 }
 
 .history__field {
   margin-right: 6px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -329,7 +320,7 @@
   color: var(--accent);
 }
 
-.history__space { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+.history__space { display: inline-flex; align-items: center; gap: 6px; font-size: 0.6875rem; color: var(--text-muted); }
 
 .history__more {
   flex: 0 0 auto;
@@ -366,9 +357,9 @@
 
 .search-empty__icon svg { width: 18px; height: 18px; }
 
-.search-empty p { margin: 0; font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
+.search-empty p { margin: 0; font-size: 0.8125rem; color: var(--text-muted); overflow-wrap: anywhere; }
 
-.search-empty .search-empty__sub { font-size: 12px; color: var(--text-muted); }
+.search-empty .search-empty__sub { font-size: 0.75rem; color: var(--text-muted); }
 
 /* the "⋯" menu */
 
@@ -381,7 +372,7 @@
   overflow: auto; overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: 14px; /* 8px item + 5px padding + 1px border */
   background: var(--surface-2);
   box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.8);
   animation: hmenu-in 120ms var(--ease-out);
@@ -389,7 +380,7 @@
 
 .hmenu[hidden] { display: none; }
 
-.hmenu__label { margin: 4px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
+.hmenu__label { margin: 4px 8px 4px; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
 
 .hmenu__item {
   display: flex;
@@ -402,7 +393,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: 0.8125rem;
   text-align: left;
   cursor: pointer;
 }
@@ -468,8 +459,6 @@
 
 .history { margin-right: var(--panel-gap); border-right: 1px solid var(--panel-border); }
 
-.history__foot { border-top: 0; }
-
 .history__item { border-radius: 12px; }
 
 .history__new { border-radius: 14px; }
@@ -507,11 +496,9 @@
 
 .history__section:first-child { margin-top: 12px; }
 
-.history__section .history__group { margin: 0; line-height: 24px; }
+.history__section .history__group { margin: 0; line-height: 2.18; }
 
 .history__group--results { margin: 12px 0 4px; padding-left: var(--side-text); }
-
-.history__bucket { margin: 10px 0 2px; padding-left: var(--side-text); }
 
 .history__empty { margin: 8px 0 4px; padding: 0 var(--side-text); }
 
@@ -520,8 +507,6 @@
 .space__toggle { padding-left: var(--side-text); }
 
 .space__hint { margin-left: var(--side-text); margin-right: var(--side-text); }
-
-.history__foot { padding: 8px calc(var(--side-pad) + var(--side-text)) 12px; }
 
 @media (max-width: 1179px) {
 
@@ -534,9 +519,9 @@
 
 .space-icon svg { width: 15px; height: 15px; }
 
-.space__toggle .space__name { font-size: 13.5px; font-weight: 560; letter-spacing: -0.005em; color: var(--text); }
+.space__toggle .space__name { font-size: 0.84375rem; font-weight: 560; letter-spacing: -0.005em; color: var(--text); }
 
-.history__section .history__group { font-size: 11px; font-weight: 650; color: var(--text-muted); }
+.history__section .history__group { font-size: 0.6875rem; font-weight: 650; color: var(--text-muted); }
 
 .chatbar__space .space-icon { color: var(--dot); width: 14px; height: 14px; }
 
@@ -550,13 +535,13 @@
 
 .hmenu__create {
   justify-self: end; padding: 5px 12px; border: 0; border-radius: 999px;
-  background: var(--accent); color: #fff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  background: var(--accent); color: var(--on-accent); font: inherit; font-size: 0.78125rem; font-weight: 600; cursor: pointer;
 }
 
 .hmenu__create:disabled { opacity: 0.45; cursor: default; }
 
 /* ══════════════════════════════════════════════════════════════════════════
-   17. Sidebar frame: brand row, logo rail, search at the bottom
+   17. Sidebar frame: brand row, logo rail, account at the bottom
    --------------------------------------------------------------------------
    Spacing plan — one 4px grid, three fixed measures:
      --side-pad   10px  card edge → controls (New chat, search, rows, buttons)
@@ -591,7 +576,7 @@
 
 .history__brand .brand__mark { display: block; width: 24px; height: 24px; border-radius: 6px; }
 
-.history__brand .brand__name { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; line-height: 1; }
+.history__brand .brand__name { font-size: 0.9375rem; font-weight: 650; letter-spacing: -0.01em; line-height: 1; }
 
 .history__collapse,
 .history__rail {
@@ -613,9 +598,6 @@
   .history__collapse:hover { color: var(--text); background: var(--surface-2); }
 }
 
-.history__collapse:focus-visible,
-.history__rail:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-ring); }
-
 /* New chat sits 10px under the divider */
 
 .history__head { padding: 10px var(--side-pad) 0; }
@@ -628,7 +610,7 @@
 
 .history__section:first-child { margin-top: 16px; }
 
-/* bottom: search, then the storage note, under a divider */
+/* bottom: the account row, under a divider */
 
 .history__bottom {
   display: grid;
@@ -637,8 +619,6 @@
   padding: 10px var(--side-pad) 10px;
   border-top: 1px solid var(--border);
 }
-
-.history__bottom .history__foot { margin: 0; padding: 0 var(--side-text); line-height: 1.3; }
 
 /* the rail: only shown while collapsed on wide screens */
 
@@ -671,6 +651,7 @@
     min-height: 0;
     padding: 8px 0 12px;
     overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: none;
   }
 }
@@ -699,8 +680,6 @@
   .rail-btn:hover { background: var(--surface-2); color: var(--text); }
 }
 
-.rail-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-ring); }
-
 .rail-btn--space { color: var(--dot, var(--text-muted)); }
 @media (hover: hover) {
   .rail-btn--space:hover { color: var(--dot, var(--text-muted)); }
@@ -715,9 +694,7 @@
    --------------------------------------------------------------------------
      row text (New chat, spaces, chats, search)   13.5px / 20px
      section headings ("Spaces", "Chats")          12px  600  muted, sentence case
-     date buckets ("Today", "Older")               11.5px 500 faint
      hints, empty states                           12.5px      faint
-     footnote                                      11.5px      faint
    The ⋯ button floats over the row's right edge, so titles use the full
    width and only make room for it on hover.
    ══════════════════════════════════════════════════════════════════════════ */
@@ -754,25 +731,20 @@
 /* space names: one step heavier than chat titles, not bold */
 .space__toggle .space__name { font-weight: 500; color: var(--text); }
 
-.space__count { font-size: 11px; line-height: 18px; }
+.space__count { font-size: 0.6875rem; line-height: 1.64; }
 
 /* headings */
 .history__section .history__group,
 .history__group--results {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
   color: var(--text-muted);
 }
 
-.history__bucket { font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--text-muted); margin-top: 12px; }
-
 .history__empty,
-.space__hint { font-size: 12.5px; line-height: 1.45; color: var(--text-muted); }
-
-.history__foot,
-.history__bottom .history__foot { font-size: 11.5px; color: var(--text-muted); }
+.space__hint { font-size: 0.78125rem; line-height: 1.45; color: var(--text-muted); }
 
 /* the ⋯ button overlays the row instead of reserving its width */
 .history__item > .history__more,
@@ -800,16 +772,24 @@
 /* search hits keep ⋯ at the top of their taller rows */
 .history__item.is-hit > .history__more { top: 6px; transform: none; }
 
+/* On touch ⋯ is always shown, so its rows always make room for it. */
+@media (hover: none) {
+  .history__item:has(> .history__more) > .history__open,
+  .space > .space__toggle { padding-right: 34px; }
+}
+@media (hover: none) and (max-width: 859px) {
+  .history__item:has(> .history__more) > .history__open,
+  .space > .space__toggle { padding-right: 44px; } /* 36px button + 4px inset + 4px */
+}
+
 
 /* --- sidebar polish: New chat hover, active space, archive, settings, account --- */
 
 .history__new { transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
 
 @media (hover: hover) {
-  .history__new:hover { background: rgba(255, 60, 0, 0.06); border-color: rgba(255, 60, 0, 0.45); }
+  .history__new:hover { background: rgba(243, 103, 18, 0.06); border-color: rgba(243, 103, 18, 0.45); }
 }
-
-.history__new:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-ring); }
 
 /* the space that holds the open chat */
 .space.is-current { box-shadow: inset 2px 0 0 var(--accent); }
@@ -827,7 +807,7 @@
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   font-weight: 500;
   cursor: pointer;
 }
@@ -855,8 +835,6 @@
 
 .hmenu__swatch[aria-checked="true"] { border-color: var(--text); }
 
-.hmenu__swatch:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-ring); }
-
 .history__account[hidden] { display: none; }
 
 .account {
@@ -866,7 +844,7 @@
   padding: 2px var(--side-text);
   color: var(--text);
   text-decoration: none;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
 }
 
 .account__avatar {
@@ -884,7 +862,7 @@
 
 .account__text { display: grid; flex: 1 1 auto; min-width: 0; line-height: 1.2; }
 
-.account__sub { font-size: 11px; color: var(--text-muted); }
+.account__sub { font-size: 0.6875rem; color: var(--text-muted); }
 
 .account__out {
   display: grid;
@@ -906,3 +884,21 @@
 
 /* Without this the grid column grows to its widest child and overflows the card. */
 .history__bottom { grid-template-columns: minmax(0, 1fr); }
+
+.history__bottom:has(.history__account[hidden]) { display: none; }
+
+/* Drawer widths: the topbar above already shows the logo and the toggle. */
+@media (max-width: 1179px) {
+  .history__brand { display: none; }
+}
+
+/* No keyboard to press the shortcut on. */
+@media (hover: none) {
+  .hsearch__kbd { display: none; }
+}
+
+@media (max-width: 859px) {
+  .history { --side-control-h: 40px; }
+  .space__toggle, .history__open, .history__archived { min-height: 40px; }
+  .history__add { width: 40px; height: 40px; }
+}

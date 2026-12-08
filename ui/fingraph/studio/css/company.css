@@ -24,8 +24,8 @@
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(54% 42% at 50% 28%, rgba(255, 60, 0, 0.09), transparent 72%),
-    radial-gradient(32% 26% at 16% 78%, rgba(255, 107, 53, 0.06), transparent 70%),
+    radial-gradient(54% 42% at 50% 28%, rgba(243, 103, 18, 0.09), transparent 72%),
+    radial-gradient(32% 26% at 16% 78%, rgba(255, 138, 61, 0.06), transparent 70%),
     transparent;
   pointer-events: none;
 }
@@ -46,7 +46,7 @@
 }
 .company-identity__ticker {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -54,7 +54,7 @@
   padding: 6px 14px;
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
-  background: rgba(255, 60, 0, 0.1);
+  background: rgba(243, 103, 18, 0.1);
 }
 .company-identity__name {
   font-size: clamp(2rem, 4vw, 3.5rem);
@@ -70,7 +70,7 @@
   flex-wrap: wrap;
   justify-content: center;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
 }
 .company-identity__exchange,
@@ -91,7 +91,7 @@
 /* Live Price Card */
 .live-price-card {
   position: relative;
-  max-width: 640px;
+  max-width: 1112px;
   margin: 24px auto 0;
   padding: 24px;
   border: 1px solid var(--border);
@@ -126,7 +126,7 @@
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 550;
   transition: all var(--dur-fast) var(--ease);
 }
@@ -169,7 +169,7 @@
 }
 .change-value {
   font-family: var(--font-mono);
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
 }
 .change-value.positive { color: var(--up); }
@@ -192,7 +192,7 @@
   gap: 4px;
 }
 .price-stat__label {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -200,7 +200,7 @@
 }
 .price-stat__value {
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 550;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -246,14 +246,14 @@
   margin-bottom: 18px;
 }
 .card__title {
-  font-size: 17px;
+  font-size: 1.0625rem;
   font-weight: 620;
   letter-spacing: -0.02em;
 }
 .card__badge {
   padding: 3px 10px;
   border-radius: var(--r-pill);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -261,9 +261,9 @@
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-muted);
 }
-.card__badge--neutral { background: rgba(148, 163, 184, 0.1); color: #9ca3af; border-color: rgba(148, 163, 184, 0.25); }
-.card__badge--bullish { background: rgba(52, 211, 153, 0.1); color: #34d399; border-color: rgba(52, 211, 153, 0.25); }
-.card__badge--bearish { background: rgba(248, 113, 113, 0.1); color: #f87171; border-color: rgba(248, 113, 113, 0.25); }
+.card__badge--neutral { background: rgba(148, 163, 184, 0.1); color: #A1A1A8; border-color: rgba(148, 163, 184, 0.25); }
+.card__badge--bullish { background: rgba(22, 199, 132, 0.1); color: #16C784; border-color: rgba(22, 199, 132, 0.25); }
+.card__badge--bearish { background: rgba(234, 57, 67, 0.1); color: #EA3943; border-color: rgba(234, 57, 67, 0.25); }
 .card__body { flex: 1; }
 /* Technicals Grid */
 .technicals-grid {
@@ -281,7 +281,7 @@
   border: 1px solid var(--border);
 }
 .tech-item__label {
-  font-size: 10px;
+  font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -289,7 +289,7 @@
 }
 .tech-item__value {
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 550;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -298,7 +298,7 @@
 .tech-item__value.negative { color: var(--down); }
 .tech-item__sub {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 550;
 }
 .tech-item__sub.positive { color: var(--up); }
@@ -309,7 +309,7 @@
 }
 .tech-group:last-child { margin-bottom: 0; }
 .tech-group__title {
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -324,7 +324,7 @@
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 550;
   transition: all var(--dur-fast) var(--ease);
 }
@@ -337,8 +337,8 @@
   background: var(--primary-soft);
   border-color: var(--accent-ring);
 }
-.fund-panel[hidden] { display: none; }
-.fund-panel:not([hidden]) { display: block; }
+/* company.js marks the selected tab's panel with .active */
+.fund-panel:not(.active) { display: none; }
 .fund-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -354,7 +354,7 @@
   border: 1px solid var(--border);
 }
 .fund-item__label {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -362,7 +362,7 @@
 }
 .fund-item__value {
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 550;
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -378,7 +378,7 @@
 .filings-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .filings-table th,
 .filings-table td {
@@ -387,7 +387,7 @@
   border-bottom: 1px solid var(--border);
 }
 .filings-table th {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 640;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -449,12 +449,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 24px;
+  font-size: 1.5rem;
 }
 .news-item__content { flex: 1; min-width: 0; }
 .news-item__title {
   margin: 0 0 6px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.4;
   color: var(--text);
@@ -463,7 +463,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-muted);
 }
 .news-empty {
@@ -485,7 +485,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-muted);
 }
 .kg-legend-color {
@@ -502,13 +502,13 @@
 .meta-item__label {
   width: 140px;
   flex: 0 0 140px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 550;
   color: var(--text-muted);
 }
 .meta-item__value {
   flex: 1;
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--text);
 }
 .meta-item__value a { color: var(--primary); }
@@ -518,7 +518,7 @@
 .compare-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 .compare-table th,
 .compare-table td {
@@ -527,7 +527,7 @@
   border-bottom: 1px solid var(--border);
 }
 .compare-table th {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 640;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -558,13 +558,13 @@
 }
 .peer-card__ticker {
   font-family: var(--font-mono);
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 700;
   color: var(--primary);
   margin-bottom: 4px;
 }
 .peer-card__name {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--text-muted);
   margin-bottom: 8px;
   white-space: nowrap;
@@ -575,7 +575,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-faint);
 }
 /* Company Selector in Topbar */
@@ -594,6 +594,7 @@
     max-width: 560px;
   }
   .company-hero { min-height: 380px; }
+  .live-price-card { max-width: 512px; }
   .live-price-card__main { flex-direction: column; gap: 20px; text-align: center; }
   .price-display { text-align: center; }
   .price-display__mini-chart { width: 100%; flex: none; }
@@ -602,9 +603,9 @@
   .fund-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 640px) {
-  .company-hero { padding: calc(var(--topbar-h) + 24px) 16px 32px; min-height: 340px; }
+  .company-hero { padding: 24px 16px 32px; min-height: 340px; }
   .company-identity__name { font-size: 2rem; }
-  .company-identity__meta { flex-direction: column; gap: 8px; }
+  .company-identity__meta { gap: 8px; }
   .live-price-card { padding: 16px; margin: 16px 0 0; }
   .live-price-card__stats { grid-template-columns: 1fr; }
   .technicals-grid { grid-template-columns: 1fr; }
@@ -612,3 +613,6 @@
   .company-grid { padding: 0 16px 32px; gap: 16px; }
   .card { padding: 20px; }
 }
+
+/* Tab and range rows wrap, so the last choice is never cut off on a phone. */
+.fundamentals-tabs, .price-timeframe { flex-wrap: wrap; }

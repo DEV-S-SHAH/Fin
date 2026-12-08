@@ -7,7 +7,6 @@ function initTextLoop() {
   if (!root) return;
   const inner = root.querySelector(".text-loop__inner");
   const word = root.querySelector(".text-loop__word");
-  const title = document.getElementById("hero-title");
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const spacer = root.querySelector(".text-loop__spacer");
   if (spacer) {
@@ -30,9 +29,6 @@ function initTextLoop() {
   fit(WORDS[0]);
   document.fonts?.ready.then(() => fit(WORDS[index]));
   window.addEventListener("resize", () => fit(WORDS[index]));
-  const announce = (text) => {
-    if (title) title.setAttribute("aria-label", `See the ${text} behind the numbers.`);
-  };
   function rotate() {
     index = (index + 1) % WORDS.length;
     const text = WORDS[index];
@@ -41,7 +37,6 @@ function initTextLoop() {
     setTimeout(() => {
       word.textContent = text;
       fit(text);
-      announce(text);
       inner.style.transition = "none";
       inner.style.transform = "translateY(100%)";
       inner.style.opacity = "0";
@@ -51,9 +46,10 @@ function initTextLoop() {
       inner.style.opacity = "1";
     }, TRANSITION);
   }
-  announce(WORDS[0]);
   if (reduced) return;
-  setInterval(rotate, INTERVAL);
+  setInterval(() => {
+    if (!document.documentElement.classList.contains("motion-paused")) rotate();
+  }, INTERVAL);
 }
 export {
   initTextLoop

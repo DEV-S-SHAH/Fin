@@ -37,48 +37,48 @@ function svgEl(tag, attrs = {}) {
   return node;
 }
 const KNOWN_COLORS = {
-  company: "#FF3C00",
+  company: "#F36712",
   // documents — whites and greys
-  filing: "#F5F5F7",
+  filing: "#EDEDEF",
   section: "#B8B8C0",
   chunk: "#5A5A62",
   footnote: "#8E8E96",
-  managementcommentary: "#D6D3D1",
-  // numbers — the orange ramp
-  metric: "#FF8A5C",
-  rawfact: "#FF6B35",
-  standardizedconcept: "#FFB089",
-  segment: "#FFB020",
-  discontinuedopssegment: "#C98A2E",
-  // time — warm greys
-  fiscalperiod: "#A8A29E",
-  fiscalyear: "#A8A29E",
-  fiscalquarter: "#C7C2BE",
-  // events & risk — deep reds
-  event: "#E5484D",
-  restatementevent: "#FF6F91",
+  managementcommentary: "#D4D4D8",
+  // numbers — greens
+  metric: "#FFAB72",
+  rawfact: "#FF8A3D",
+  standardizedconcept: "#FFD7B8",
+  segment: "#C94A06",
+  discontinuedopssegment: "#8F3504",
+  // time — greys
+  fiscalperiod: "#A1A1AA",
+  fiscalyear: "#A1A1AA",
+  fiscalquarter: "#C4C4CC",
+  // events & risk — reds
+  event: "#EA3943",
+  restatementevent: "#F28B91",
   riskfactor: "#B4232A",
   risk: "#B4232A",
-  causalrelation: "#F87171",
-  // business graph — amber, gold, copper
-  product: "#FFC46B",
-  productfamily: "#FFC46B",
-  component: "#E0A96D",
-  supplier: "#C97C4A",
-  manufacturing: "#A86B45",
-  customer: "#F2C9A0",
-  competitor: "#FF9E80",
-  geographicmarket: "#E8B04B",
+  causalrelation: "#F5636C",
+  // business graph — greys
+  product: "#E4E4E7",
+  productfamily: "#E4E4E7",
+  component: "#B4B4BB",
+  supplier: "#8A8A8E",
+  manufacturing: "#71717A",
+  customer: "#D4D4D8",
+  competitor: "#F8B4B8",
+  geographicmarket: "#A8A8B0",
   regulatorybody: "#9C9C9C",
-  macrovariable: "#C2B8A3",
-  insider: "#FFD3C2",
-  insidertransaction: "#F0A58C",
+  macrovariable: "#BCBCC4",
+  insider: "#CFCFD6",
+  insidertransaction: "#96969E",
   // older names some payloads still carry
-  financialmetric: "#FF8A5C",
-  disclosureevent: "#E5484D",
+  financialmetric: "#FFAB72",
+  disclosureevent: "#EA3943",
   documentchunk: "#5A5A62"
 };
-const FALLBACK = ["#D4A27F", "#B8A99A", "#E0B48A", "#C9A9A6", "#A9A29C"];
+const FALLBACK = ["#D4D4D8", "#B4B4BB", "#A1A1AA", "#8A8A8E", "#C4C4CC"];
 function typeColor(type) {
   const key = String(type || "unspecified").toLowerCase();
   if (KNOWN_COLORS[key]) return KNOWN_COLORS[key];
@@ -393,15 +393,63 @@ function savePref(key, value) {
   } catch {
   }
 }
+const ICON_CLOSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
 function toast(message, kind = "") {
   const host = $("toasts");
   if (!host) return;
   const node = el("div", { class: `toast${kind ? ` toast--${kind}` : ""}`, text: message });
-  host.append(node);
-  setTimeout(() => {
+  const leave = () => {
     node.classList.add("is-leaving");
     setTimeout(() => node.remove(), 220);
-  }, kind === "bad" ? 7e3 : 3600);
+  };
+  if (kind === "bad") {
+    [...host.children].find((other) => other.dataset.message === message)?.remove();
+    node.dataset.message = message;
+    node.append(el("button", { type: "button", class: "toast__close", "aria-label": "Dismiss", html: ICON_CLOSE, onclick: leave }));
+  } else {
+    setTimeout(leave, 3600);
+  }
+  host.append(node);
+}
+function isolate(dialog) {
+  const others = [...document.body.children].filter((node) => node !== dialog && !node.inert && !node.matches("script, .scrim, #toasts, #announcer"));
+  for (const node of others) node.inert = true;
+  return () => {
+    for (const node of others) node.inert = false;
+  };
+}
+function comboKeys(event, input, options) {
+  if (!options.length) return;
+  const at = options.findIndex((option) => option.id === input.getAttribute("aria-activedescendant"));
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const next = Math.max(0, Math.min(options.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)));
+    options.forEach((option, i) => option.classList.toggle("is-active", i === next));
+    input.setAttribute("aria-activedescendant", options[next].id);
+    options[next].scrollIntoView({ block: "nearest" });
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    options[Math.max(0, at)].click();
+  }
+}
+function rovingKeys(items) {
+  const attr = items[0]?.getAttribute("role") === "radio" ? "aria-checked" : "aria-selected";
+  const sync = () => items.forEach((item) => {
+    item.tabIndex = item.getAttribute(attr) === "true" ? 0 : -1;
+  });
+  sync();
+  for (const item of items) {
+    item.addEventListener("click", sync);
+    item.addEventListener("keydown", (event) => {
+      const at = items.indexOf(item);
+      const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
+      if (to === void 0) return;
+      event.preventDefault();
+      const next = items[(to + items.length) % items.length];
+      next.focus();
+      next.click();
+    });
+  }
 }
 function announce(text) {
   const box = $("announcer");
@@ -445,6 +493,7 @@ export {
   FinGraphLogo,
   announce,
   clear,
+  comboKeys,
   debounce,
   el,
   escapeHtml,
@@ -452,11 +501,13 @@ export {
   fmtNumber,
   fmtScale,
   highlight,
+  isolate,
   loadPref,
   mathHtml,
   md,
   plural,
   prettyType,
+  rovingKeys,
   savePref,
   stampLogos,
   svgEl,

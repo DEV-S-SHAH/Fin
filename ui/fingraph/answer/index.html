@@ -38,7 +38,7 @@
   <!-- ── topbar ────────────────────────────────────────────────────────── -->
   <header class="topbar">
     <div class="brand">
-      <img class="brand__mark" aria-hidden="true" data-logo src="/static/fingraph-logo.png" alt="FinGraph" width="30" height="30" style="border-radius: 6px;">
+      <img class="brand__mark" aria-hidden="true" data-logo src="/static/fingraph-logo.png" alt="" width="30" height="30" style="border-radius: 6px;">
       <span class="brand__name">FinGraph</span>
       <span class="brand__env" id="schema-chip" hidden></span>
     </div>
@@ -78,6 +78,7 @@
 
   <!-- ── workspace ─────────────────────────────────────────────────────── -->
   <main class="workspace workspace--split" id="workspace">
+    <h1 class="sr-only">Ask the knowledge graph</h1>
 
     <!-- centre: graph -->
     <section class="panel panel--graph graph-panel" id="graph-panel" aria-label="Knowledge graph">
@@ -94,14 +95,14 @@
       <div class="graph-inspector" id="graph-inspector" hidden></div>
 
       <!-- Right-Side Floating Filter & Control Panel with Integrated Search -->
-      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls">
+      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls" inert>
         <div class="side-panel-head">
           <div class="side-panel-title">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
             <span>Graph Filters & Search</span>
           </div>
-          <button class="btn btn--ghost btn--icon side-panel-minimize" id="side-panel-collapse-btn" title="Close filters (Esc)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          <button class="btn btn--ghost btn--icon side-panel-minimize" id="side-panel-collapse-btn" type="button" title="Close filters (Esc)" aria-label="Close filters">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
 
@@ -142,7 +143,7 @@
           <!-- Company Clusters -->
           <div class="side-panel-section">
             <div class="side-panel-section-title">Company Clusters</div>
-            <select id="side-company-select" class="select select--sm">
+            <select id="side-company-select" aria-label="Company" class="select select--sm">
               <option value="ALL" selected>All Companies (Separate Clusters)</option>
             </select>
           </div>
@@ -165,17 +166,17 @@
             
             <div class="side-slider-row">
               <span>Node Scale</span>
-              <input type="range" id="side-node-size" min="0.7" max="1.4" step="0.1" value="1">
+              <input type="range" id="side-node-size" aria-label="Node Scale" min="0.7" max="1.4" step="0.1" value="1">
             </div>
 
             <div class="side-slider-row">
               <span>Link Scale</span>
-              <input type="range" id="side-link-size" min="0.5" max="2.0" step="0.2" value="1">
+              <input type="range" id="side-link-size" aria-label="Link Scale" min="0.5" max="2.0" step="0.2" value="1">
             </div>
 
             <div class="side-slider-row">
               <span>Labels</span>
-              <select id="side-labels-mode" class="select select--sm">
+              <select id="side-labels-mode" aria-label="Labels" class="select select--sm">
                 <option value="smart" selected>Smart</option>
                 <option value="all">All</option>
                 <option value="none">Hover Only</option>
@@ -247,16 +248,16 @@
       </div>
 
       <!-- Tabs between question and answer -->
-      <div class="tabs" role="tablist" aria-label="Answer detail">
-        <div class="tabs__group tabs__group--tabs">
+      <div class="tabs">
+        <div class="tabs__group tabs__group--tabs" role="tablist" aria-label="Answer detail">
           <button class="tab" role="tab" id="tab-btn-answer" aria-selected="true" aria-controls="tab-answer" data-tab="answer">Answer</button>
-          <button class="tab" role="tab" id="tab-btn-sources" aria-selected="false" aria-controls="tab-sources" data-tab="sources">Sources<span class="tab__n" id="tab-n-sources"></span></button>
-          <button class="tab" role="tab" id="tab-btn-trace" aria-selected="false" aria-controls="tab-trace" data-tab="trace">Trace</button>
-          <button class="tab" role="tab" id="tab-btn-provenance" aria-selected="false" aria-controls="tab-provenance" data-tab="provenance">Provenance<span class="tab__n" id="tab-n-provenance"></span></button>
+          <button class="tab" role="tab" id="tab-btn-sources" aria-selected="false" tabindex="-1" aria-controls="tab-sources" data-tab="sources">Sources<span class="tab__n" id="tab-n-sources"></span></button>
+          <button class="tab" role="tab" id="tab-btn-trace" aria-selected="false" tabindex="-1" aria-controls="tab-trace" data-tab="trace">Trace</button>
+          <button class="tab" role="tab" id="tab-btn-provenance" aria-selected="false" tabindex="-1" aria-controls="tab-provenance" data-tab="provenance">Provenance<span class="tab__n" id="tab-n-provenance"></span></button>
         </div>
         <div class="tabs__group tabs__group--actions">
           <span class="status-chip" id="wait-timer" hidden></span>
-          <button type="button" id="copy-answer" class="btn btn--ghost btn--sm" title="Copy the answer text">
+          <button type="button" id="copy-answer" class="btn btn--ghost btn--sm" title="Copy the answer text" aria-label="Copy the answer text">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="width: 14px; height: 14px;"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
@@ -274,12 +275,12 @@
   </main>
 
   <!-- ── mobile nav ────────────────────────────────────────────────────── -->
-  <nav class="mobile-nav" id="mobile-nav" role="tablist" aria-label="Views">
-    <button role="tab" data-view="graph" aria-selected="true">
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Views">
+    <button type="button" data-view="graph" aria-pressed="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="6" r="2.5"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M12 8.5 6 14.5M12 8.5l6 6M8.5 17h7"/></svg>
       Graph
     </button>
-    <button role="tab" data-view="ask" aria-selected="false">
+    <button type="button" data-view="ask" aria-pressed="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.6A7.5 7.5 0 1 1 20 12Z" stroke-linejoin="round"/></svg>
       Ask
     </button>

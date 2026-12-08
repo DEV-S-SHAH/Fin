@@ -55,7 +55,7 @@ function sentences(i: Issuer): Sentence[] {
 
 function sentRow(s: Sentence, cls: string) {
   return `<div class="${cls} ${cls}--${s.verdict} has-text"><span class="sent__body"><span class="sent__text">${esc(s.text)}</span>`
-    + `<span class="sent__how"><b>${s.tag}</b> ${esc(s.how)}</span></span>`
+    + `<span class="sent__how"><b class="prov--${s.tag.toLowerCase()}">${s.tag}</b> ${esc(s.how)}</span></span>`
     + `<span class="${cls === "sent" ? "sent__meta" : "demo__meta"}"><span class="chip chip--${s.verdict}">${s.label}</span><span class="cite">S${s.cite}</span></span></div>`;
 }
 
@@ -66,7 +66,7 @@ function fillAnswer(i: Issuer) {
     if (!ss[n]) return;
     const s = ss[n];
     row.classList.add("has-text");
-    row.innerHTML = `<span class="sent__body"><span class="sent__text">${esc(s.text)}</span><span class="sent__how"><b>${s.tag}</b> ${esc(s.how)}</span></span>`
+    row.innerHTML = `<span class="sent__body"><span class="sent__text">${esc(s.text)}</span><span class="sent__how"><b class="prov--${s.tag.toLowerCase()}">${s.tag}</b> ${esc(s.how)}</span></span>`
       + `<span class="demo__meta"><span class="chip chip--${s.verdict}">${s.label}</span><span class="cite">S${s.cite}</span></span>`;
   });
   const r0 = val(i.series.revenue, 0)!, r1 = val(i.series.revenue, 1)!;

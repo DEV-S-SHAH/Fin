@@ -15,6 +15,8 @@
  * change, so a page can refresh its model chip.
  */
 
+import { isolate } from "./util.js";
+
 const STORE_KEY = "fingraph.nvidiaKey";
 const SKIP_KEY = "fingraph.keygate.skipped";
 
@@ -93,14 +95,14 @@ function buildGate() {
       </p>
       <div class="keygate__row">
         <input class="input" type="password" name="key" placeholder="nvapi-…"
-               autocomplete="off" spellcheck="false" aria-label="NVIDIA API key" required>
+               autocomplete="off" spellcheck="false" aria-label="NVIDIA API key" aria-describedby="keygate-error" required>
         <button class="btn btn--primary" type="submit">Save key</button>
       </div>
       <label class="keygate__remember">
         <input type="checkbox" name="remember" checked>
         Remember on this device
       </label>
-      <p class="keygate__error" data-error role="alert"></p>
+      <p class="keygate__error" id="keygate-error" data-error role="alert"></p>
       <div class="keygate__foot">
         <button class="keygate__skip" type="button" data-skip>Skip for now</button>
         <a class="btn btn--ghost btn--sm" data-signin href="/auth" hidden>Sign in</a>
@@ -126,17 +128,34 @@ function openGate(state, message = "", { needsSignIn = false } = {}) {
   error.textContent = needsSignIn && !message
     ? "Sign in first: saving a key needs a signed-in session."
     : message;
+  const opener: any = gate.hidden ? document.activeElement : null;
   gate.hidden = false;
+  gate.release?.();
+  gate.release = isolate(gate);
+  input.removeAttribute("aria-invalid");
   setTimeout(() => input.focus(), 30);
 
-  const close = () => { gate.hidden = true; };
+  const close = () => {
+    gate.hidden = true;
+    gate.release?.();
+    gate.release = null;
+    opener?.focus?.();
+  };
+  const invalid = (text) => {
+    error.textContent = text;
+    input.setAttribute("aria-invalid", "true");
+    input.focus();
+  };
 
   form.onsubmit = async (event) => {
     event.preventDefault();
     const key = input.value.trim();
-    if (!key) { error.textContent = "Paste a key first."; return; }
+    if (!key) { invalid("Paste a key first."); return; }
     const button: any = form.querySelector('button[type="submit"]');
-    button.disabled = true;
+    // aria-disabled, not disabled: a disabled button drops keyboard focus.
+    if (button.getAttribute("aria-disabled") === "true") return;
+    button.setAttribute("aria-disabled", "true");
+    input.removeAttribute("aria-invalid");
     error.textContent = "";
     try {
       const next = await postRag({ key, backend: "nvidia" });
@@ -149,10 +168,10 @@ function openGate(state, message = "", { needsSignIn = false } = {}) {
         signIn.hidden = false;
         error.textContent = "Sign in first: saving a key needs a signed-in session.";
       } else {
-        error.textContent = err.message;
+        invalid(err.message);
       }
     } finally {
-      button.disabled = false;
+      button.removeAttribute("aria-disabled");
     }
   };
   skip.onclick = () => {

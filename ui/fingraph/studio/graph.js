@@ -1,5 +1,6 @@
 // GENERATED from ui/src/studio/graph.ts - edit the .ts, then run `npm run build` in ui/.
 import { svgEl, prettyType, escapeHtml, $, typeColor as utilTypeColor } from "./util.js";
+const directionIcon = (outgoing) => `<svg class="rel-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${outgoing ? "M5 12h14M13 6l6 6-6 6" : "M19 12H5M11 6l-6 6 6 6"}"/></svg><span class="sr-only">${outgoing ? "to" : "from"}</span>`;
 const FLASH_MS = 1500;
 const FLOW_MS = 2e3;
 const EDGE_KEY = (l) => `${l.source?.id || l.source}|${l.target?.id || l.target}|${l.relation || ""}`;
@@ -25,7 +26,7 @@ const SMART_LABEL_CAP = 18;
 const ANSWER_LABEL_CAP = 14;
 const SETTLE_TICKS = 400;
 const DRAG_CLEARANCE = 6;
-const ACCENT = "#FF3C00";
+const ACCENT = "#F36712";
 function typeColor(nodeOrType) {
   const type = typeof nodeOrType === "string" ? nodeOrType : nodeOrType?.type;
   return utilTypeColor(type);
@@ -70,7 +71,7 @@ function linkDistance(relation) {
       return 46;
   }
 }
-const LABEL_CHAR_W = 6.1;
+const LABEL_CHAR_W = 6.4;
 const LABEL_PAD = 10;
 function labelText(name) {
   return name.length > 26 ? `${name.slice(0, 25)}\u2026` : name;
@@ -543,20 +544,24 @@ class GraphView {
   openSidePanel() {
     if (!this.sidePanelEl) return;
     this.sidePanelEl.classList.remove("is-collapsed");
+    this.sidePanelEl.inert = false;
+    const fromFab = document.activeElement === this.filterFabEl;
     if (this.filterFabEl) this.filterFabEl.hidden = true;
+    if (fromFab) this.sidePanelEl.querySelector("button")?.focus();
     $("g-filter-btn")?.setAttribute("aria-pressed", "true");
     const legend = $("legend");
     if (legend) legend.style.display = "none";
   }
   closeSidePanel() {
     if (!this.sidePanelEl) return;
+    const hadFocus = this.sidePanelEl.contains(document.activeElement);
     this.sidePanelEl.classList.add("is-collapsed");
+    this.sidePanelEl.inert = true;
     if (this.filterFabEl) this.filterFabEl.hidden = false;
+    if (hadFocus) this.filterFabEl?.focus();
     $("g-filter-btn")?.setAttribute("aria-pressed", "false");
     const legend = $("legend");
-    if (legend && $("g-legend-toggle")?.getAttribute("aria-pressed") === "true") {
-      legend.style.display = "";
-    }
+    if (legend) legend.style.display = "";
   }
   /** Reveal the entity search inside the side panel and focus its input. */
   showSearchBox({ focus = true } = {}) {
@@ -942,7 +947,7 @@ class GraphView {
     const k = Math.max(0.4, Math.min(1.1, 0.94 * Math.min(width / spanX, height / spanY)));
     const tx = width / 2 - (minX + maxX) / 2 * k;
     const ty = height / 2 - (minY + maxY) / 2 * k;
-    d3.select(this.canvas).transition().duration(700).ease(d3.easeCubicOut).call(this.zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(k));
+    this.#setViewSmooth(tx, ty, k);
   }
   /** Drop the answer filter and return to the full graph. */
   clearAnswerHighlight() {
@@ -1872,6 +1877,12 @@ class GraphView {
       }
     }
     this.layerNodes.selectAll("text.g-node-label").attr("x", (d) => d.labelX ?? 0).attr("y", (d) => d.labelY ?? (d.r || 7) + 14).attr("text-anchor", (d) => d.labelAnchor ?? "middle").style("display", null).style("opacity", (d) => d.labelVisible ? null : 0);
+    const taken = this.layerNodes.selectAll("text.g-node-label").nodes().filter((t) => t.style.opacity !== "0").map((t) => t.getBoundingClientRect());
+    this.layerEdgeLabels.selectAll("text.g-edge-label").style("opacity", function() {
+      const a = this.getBoundingClientRect();
+      const hit = taken.some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+      return hit ? 0 : null;
+    });
   }
   #applyView() {
     this.root.setAttribute("transform", `translate(${this.view.x},${this.view.y}) scale(${this.view.k})`);
@@ -2014,7 +2025,7 @@ class GraphView {
       const isOut = l.source.id === node.id;
       return `
         <li class="inspector-rel-item" data-id="${other.id}">
-          <span class="inspector-rel-tag">${isOut ? "\u2192" : "\u2190"} ${escapeHtml(l.relation)}</span>
+          <span class="inspector-rel-tag">${directionIcon(isOut)} ${escapeHtml(l.relation)}</span>
           <span class="inspector-rel-name">${escapeHtml(other.name)}</span>
         </li>
       `;
@@ -2024,8 +2035,8 @@ class GraphView {
         <div class="inspector-title-row">
           <span class="chip chip--dot" style="color: ${node.nodeColor || typeColor(node.type)}">${escapeHtml(prettyType(node.type))}</span>
           <h3 class="inspector-title">${escapeHtml(node.name)}</h3>
-          <button class="btn btn--ghost btn--icon inspector-close" id="inspector-close" title="Close details (Esc)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          <button class="btn btn--ghost btn--icon inspector-close" id="inspector-close" title="Close details (Esc)" aria-label="Close details">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
       </div>
@@ -2096,7 +2107,7 @@ class GraphView {
           <span class="chip chip--dot">${escapeHtml(l_rel(link))}</span>
           <h3 class="inspector-title">Relationship</h3>
           <button class="btn btn--ghost btn--icon inspector-close" id="inspector-close" title="Close details (Esc)" aria-label="Close details">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
       </div>
@@ -2660,7 +2671,7 @@ class GraphView {
     if (!host || !tip) return;
     const relations = this.allLinks.filter((l) => l.source.id === node.id || l.target.id === node.id).slice(0, 5).map((l) => {
       const other = l.source.id === node.id ? l.target : l.source;
-      return `<div>${l.source.id === node.id ? "\u2192" : "\u2190"} ${l.relation}: ${escapeHtml(other.name)}</div>`;
+      return `<div>${directionIcon(l.source.id === node.id)} ${escapeHtml(l.relation)}: ${escapeHtml(other.name)}</div>`;
     }).join("");
     tip.innerHTML = `
       <div class="graph-tooltip__name">${escapeHtml(node.name)}</div>
@@ -2693,6 +2704,7 @@ class GraphView {
   }
   /** Smoothly animate the camera to a new view using d3 transitions. */
   #setViewSmooth(x, y, k, duration = 700) {
+    if (!this.canvas.getBoundingClientRect().width) return this.#setView(x, y, k);
     const clamped = Math.max(0.08, Math.min(4, k));
     this.view = { x, y, k: clamped };
     d3.select(this.canvas).transition().duration(duration).ease(d3.easeCubicOut).call(this.zoom.transform, d3.zoomIdentity.translate(x, y).scale(clamped));

@@ -50,7 +50,7 @@ function sentences(i) {
   ];
 }
 function sentRow(s, cls) {
-  return `<div class="${cls} ${cls}--${s.verdict} has-text"><span class="sent__body"><span class="sent__text">${esc(s.text)}</span><span class="sent__how"><b>${s.tag}</b> ${esc(s.how)}</span></span><span class="${cls === "sent" ? "sent__meta" : "demo__meta"}"><span class="chip chip--${s.verdict}">${s.label}</span><span class="cite">S${s.cite}</span></span></div>`;
+  return `<div class="${cls} ${cls}--${s.verdict} has-text"><span class="sent__body"><span class="sent__text">${esc(s.text)}</span><span class="sent__how"><b class="prov--${s.tag.toLowerCase()}">${s.tag}</b> ${esc(s.how)}</span></span><span class="${cls === "sent" ? "sent__meta" : "demo__meta"}"><span class="chip chip--${s.verdict}">${s.label}</span><span class="cite">S${s.cite}</span></span></div>`;
 }
 function fillAnswer(i) {
   const ss = sentences(i);
@@ -59,7 +59,7 @@ function fillAnswer(i) {
     if (!ss[n]) return;
     const s = ss[n];
     row.classList.add("has-text");
-    row.innerHTML = `<span class="sent__body"><span class="sent__text">${esc(s.text)}</span><span class="sent__how"><b>${s.tag}</b> ${esc(s.how)}</span></span><span class="demo__meta"><span class="chip chip--${s.verdict}">${s.label}</span><span class="cite">S${s.cite}</span></span>`;
+    row.innerHTML = `<span class="sent__body"><span class="sent__text">${esc(s.text)}</span><span class="sent__how"><b class="prov--${s.tag.toLowerCase()}">${s.tag}</b> ${esc(s.how)}</span></span><span class="demo__meta"><span class="chip chip--${s.verdict}">${s.label}</span><span class="cite">S${s.cite}</span></span>`;
   });
   const r0 = val(i.series.revenue, 0), r1 = val(i.series.revenue, 1);
   const doc = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg>`;

@@ -10,18 +10,18 @@
    --------------------------------------------------------------------------
    Every app page (studio, answer, graph, provenance, compare, company) takes
    its look from the landing page: black, hairline borders, pill controls, one
-   orange-red accent, no decorative kicker labels. Kept last so it settles conflicts
+   green accent, no decorative kicker labels. Kept last so it settles conflicts
    with the earlier layers instead of fighting them rule by rule.
    ══════════════════════════════════════════════════════════════════════════ */
 
 body { background: var(--bg); }
 
 .topbar {
-  background: rgba(3, 3, 3, 0.82);
+  background: rgba(10, 10, 11, 0.82);
   border-bottom: 1px solid var(--border);
 }
 
-.brand__name { font-weight: 650; letter-spacing: -0.01em; font-size: 15px; }
+.brand__name { font-weight: 650; letter-spacing: -0.01em; font-size: 0.9375rem; }
 
 .brand__env { display: none !important; }
 
@@ -31,7 +31,7 @@ body { background: var(--bg); }
 
 .btn {
   border-radius: var(--r-full);
-  background: rgba(13, 13, 14, 0.6);
+  background: rgba(17, 17, 19, 0.6);
   border-color: var(--border);
   font-weight: 550;
   letter-spacing: 0.01em;
@@ -40,7 +40,7 @@ body { background: var(--bg); }
 @media (hover: hover) {
   .btn:hover:not(:disabled) {
     background: rgba(20, 20, 22, 0.85);
-    border-color: rgba(255, 60, 0, 0.45);
+    border-color: rgba(243, 103, 18, 0.45);
     translate: none;
   }
 }
@@ -52,18 +52,18 @@ body { background: var(--bg); }
 }
 
 .btn--primary {
-  color: #F5F5F7;
+  color: #EDEDEF;
   background: var(--accent-soft);
-  background-color: #080808;
-  border-color: rgba(255, 60, 0, 0.5);
+  background-color: #0E0E10;
+  border-color: rgba(243, 103, 18, 0.5);
   box-shadow: none;
 }
 
 @media (hover: hover) {
   .btn--primary:hover:not(:disabled) {
-    background: rgba(255, 60, 0, 0.18);
-    background-color: #0D0D0E;
-    border-color: rgba(255, 107, 53, 0.75);
+    background: rgba(243, 103, 18, 0.18);
+    background-color: #111113;
+    border-color: rgba(255, 138, 61, 0.75);
     box-shadow: none;
   }
 }
@@ -87,7 +87,7 @@ a.btn { text-decoration: none; color: var(--text); }
 .input,
 .select,
 .textarea {
-  background: #080808;
+  background: #0E0E10;
   border-color: var(--border);
   border-radius: var(--r-md);
 }
@@ -97,8 +97,8 @@ a.btn { text-decoration: none; color: var(--text); }
 .input:focus,
 .select:focus,
 .textarea:focus {
-  border-color: rgba(255, 60, 0, 0.55);
-  box-shadow: 0 0 0 3px rgba(255, 60, 0, 0.12);
+  border-color: rgba(243, 103, 18, 0.55);
+  box-shadow: 0 0 0 3px rgba(243, 103, 18, 0.12);
 }
 
 /* panel and field titles are data labels in mono caps */
@@ -136,30 +136,30 @@ a.btn { text-decoration: none; color: var(--text); }
   padding: 28px;
   border-radius: var(--r-xl);
   border: 1px solid var(--border);
-  background: #080808;
+  background: #0E0E10;
   box-shadow: var(--shadow-3);
 }
 
 
-.keygate__title { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 8px; }
+.keygate__title { font-size: 1.375rem; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 8px; }
 
-.keygate__text { color: var(--text-muted); font-size: 14px; line-height: 1.55; margin-bottom: 20px; }
+.keygate__text { color: var(--text-muted); font-size: 0.875rem; line-height: 1.55; margin-bottom: 20px; }
 
-.keygate__text a { color: var(--text); text-decoration: underline; text-decoration-color: rgba(255, 60, 0, 0.6); }
+.keygate__text a { color: var(--text); text-decoration: underline; text-decoration-color: rgba(243, 103, 18, 0.6); }
 
 .keygate__row { display: flex; gap: 8px; }
 
 .keygate__row .input { flex: 1; border-radius: var(--r-full); padding: 10px 16px; }
 
-.keygate__remember { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--text-muted); font-size: 13px; }
+.keygate__remember { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--text-muted); font-size: 0.8125rem; }
 
 .keygate__remember input { accent-color: var(--accent); }
 
-.keygate__error { margin-top: 12px; color: var(--red); font-size: 13px; min-height: 1em; }
+.keygate__error { margin-top: 12px; color: var(--red); font-size: 0.8125rem; min-height: 1em; }
 
 .keygate__foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
 
-.keygate__skip { color: var(--text-faint); font-size: 13px; background: none; border: 0; cursor: pointer; padding: 0; }
+.keygate__skip { color: var(--text-faint); font-size: 0.8125rem; background: none; border: 0; cursor: pointer; padding: 0; }
 
 @media (hover: hover) {
   .keygate__skip:hover { color: var(--text); }
@@ -168,7 +168,7 @@ a.btn { text-decoration: none; color: var(--text); }
 /* ══════════════════════════════════════════════════════════════════════════
    7. Landing parity — buttons and floating controls
    The landing page's buttons are glass pills with a hairline border that
-   turns orange and glows on hover; the primary is an orange-tinted pill with
+   turns green and glows on hover; the primary is an green-tinted pill with
    a soft halo. Every control in the studio uses that same pair now, including
    the ones that float over the graph.
    ══════════════════════════════════════════════════════════════════════════ */
@@ -181,7 +181,7 @@ a.btn { text-decoration: none; color: var(--text); }
               color 420ms var(--ease-out), box-shadow 420ms var(--ease-out), transform 160ms var(--ease-out);
 }
 
-.btn--sm { min-height: 30px; padding: 0 12px; font-size: 12.5px; }
+.btn--sm { min-height: 30px; padding: 0 12px; font-size: 0.78125rem; }
 
 .btn--icon { width: 36px; padding: 0; }
 
@@ -189,7 +189,7 @@ a.btn { text-decoration: none; color: var(--text); }
 
 .btn--ghost {
   color: var(--text);
-  background: rgba(13, 13, 14, 0.6);
+  background: rgba(17, 17, 19, 0.6);
   border-color: var(--border);
 }
 
@@ -257,7 +257,7 @@ a.brand { color: inherit; text-decoration: none; border-radius: var(--r-full); }
   background: var(--surface-3);
   border: 1px solid var(--border);
   color: var(--text);
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -303,7 +303,7 @@ a.brand { color: inherit; text-decoration: none; border-radius: var(--r-full); }
   overflow-x: auto;
   border-radius: 10px;
   background: var(--surface-2);
-  font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 0.78125rem/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .codeblock code { background: none; padding: 0; }
@@ -319,10 +319,10 @@ a.brand { color: inherit; text-decoration: none; border-radius: var(--r-full); }
   margin: 0 3px;
   min-height: 1.35em;
   border-radius: 999px;
-  border: 1px solid rgba(255, 60, 0, 0.45);
-  background: rgba(255, 60, 0, 0.1);
-  color: #FF6B35;
-  font-size: 0.76em;
+  border: 1px solid rgba(243, 103, 18, 0.45);
+  background: rgba(243, 103, 18, 0.1);
+  color: #FF8A3D;
+  font-size: max(0.6875rem, 0.76em);
   line-height: 1.6;
   vertical-align: 0.15em;
 }
@@ -330,9 +330,9 @@ a.brand { color: inherit; text-decoration: none; border-radius: var(--r-full); }
 /* a larger hit area than the chip draws, so a tap lands on the right citation */
 .cite::after { content: ""; position: absolute; inset: -7px -4px; }
 
-.cite:focus-visible { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cite:focus-visible { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 @media (hover: hover) {
-  .cite:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .cite:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 }
 
 .cite:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
@@ -455,11 +455,13 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
 h1, h2, h3, .keygate__title, .company-hero__name {
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
   font-weight: 600;
   letter-spacing: -0.02em;
-  line-height: 1.1;
+  line-height: 1.25;
+  text-wrap: balance;
 }
+h1, .company-hero__name { line-height: 1.1; }
 
 /* field and panel titles: 11px mono caps. Data labels only, never a kicker above a heading. */
 .field__label, .panel__title, .qa-label, .ask__label {
@@ -471,16 +473,16 @@ h1, h2, h3, .keygate__title, .company-hero__name {
 
 /* primary button: solid accent, embossed, lifts on hover, presses on active */
 .btn--primary {
-  color: #fff;
+  color: var(--on-accent);
   background: linear-gradient(180deg, var(--accent-strong), var(--accent));
   background-color: var(--accent);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  text-shadow: 0 1px 1px rgba(80, 25, 0, 0.35);
+  text-shadow: none;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
     inset 0 -1px 0 rgba(0, 0, 0, 0.18),
     0 1px 2px rgba(0, 0, 0, 0.4),
-    0 10px 30px -12px rgba(255, 60, 0, 0.55);
+    0 10px 30px -12px rgba(243, 103, 18, 0.55);
   transition: transform var(--dur) ease, box-shadow var(--dur) ease, filter var(--dur) ease;
 }
 @media (hover: hover) {
@@ -494,12 +496,12 @@ h1, h2, h3, .keygate__title, .company-hero__name {
       inset 0 1px 0 rgba(255, 255, 255, 0.32),
       inset 0 -1px 0 rgba(0, 0, 0, 0.18),
       0 1px 2px rgba(0, 0, 0, 0.4),
-      0 14px 40px -12px rgba(255, 60, 0, 0.7);
+      0 14px 40px -12px rgba(243, 103, 18, 0.7);
   }
 }
 .btn--primary:active:not(:disabled) { transform: translateY(1px); filter: brightness(0.97); }
-.btn { min-height: 40px; padding: 0 20px; font-size: 14px; }
-.btn--sm { min-height: 32px; padding: 0 14px; font-size: 13px; }
+.btn { min-height: 40px; padding: 0 20px; font-size: 0.875rem; }
+.btn--sm { min-height: 32px; padding: 0 14px; font-size: 0.8125rem; }
 .btn--icon { width: 40px; padding: 0; }
 .btn--sm.btn--icon { width: 32px; }
 
@@ -563,11 +565,11 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 }
 
 .compare-bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 8px 12px; }
-.compare-bar__title { margin: 0; font-size: 16px; }
+.compare-bar__title { margin: 0; font-size: 1rem; }
 .compare-bar__selectors { display: flex; flex-wrap: wrap; gap: 8px; }
 .panel--compare { display: flex; flex-direction: column; min-height: 0; }
 .compare-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 24px 0; }
-.compare-header h2 { margin: 0; font-size: 16px; }
+.compare-header h2 { margin: 0; font-size: 1rem; }
 .compare-tabs { display: flex; gap: 4px; padding: 12px 24px; border-bottom: 1px solid var(--border); }
 #compare-tabpanels { flex: 1; min-height: 0; overflow: auto; }
 .tabpanel--compare { padding: 16px 24px; }
@@ -582,14 +584,14 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 .compare-error { color: var(--red); }
 .compare-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
 .verdict.compare-verdict { display: inline-flex; width: auto; margin: 0; padding: 2px 8px; border-radius: 999px; }
-.compare-verdict .verdict__label { font: 600 11px var(--font-mono); }
-.compare-tag { padding: 2px 8px; border-radius: 999px; font: 600 11px var(--font-mono); background: var(--surface-2); }
+.compare-verdict .verdict__label { font: 600 0.6875rem var(--font-mono); }
+.compare-tag { padding: 2px 8px; border-radius: 999px; font: 600 0.6875rem var(--font-mono); background: var(--surface-2); }
 .compare-tag[data-provenance="STATED"] { color: var(--green); }
-.compare-tag[data-provenance="DERIVED"] { color: var(--primary); }
-.compare-tag[data-provenance="INFERRED"] { color: var(--amber); }
-.compare-tag[data-provenance="EXTERNAL"] { color: #FF6B35; }
+.compare-tag[data-provenance="DERIVED"] { color: var(--derived); }
+.compare-tag[data-provenance="INFERRED"] { color: var(--caution); }
+.compare-tag[data-provenance="EXTERNAL"] { color: var(--external); }
 .compare-tag[data-provenance="GAP"] { color: var(--red); }
-.compare-sources { font-size: 13px; color: var(--text-muted); }
+.compare-sources { font-size: 0.8125rem; color: var(--text-muted); }
 .compare-sources summary { cursor: pointer; }
 
 /* Phones: compare has no bottom nav, so its two panels stack and scroll. */
@@ -615,3 +617,50 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 }
 
 .graph-side-panel .search > .input { border-radius: 11px; }
+
+/* Reading text: no lone last words, and columns of figures that line up. */
+.prose p, .prose li, .compare-answer p, .keygate__text { text-wrap: pretty; }
+table { font-variant-numeric: tabular-nums; }
+body { -moz-osx-font-smoothing: grayscale; }
+.compare-bar__title { font-size: 1.25rem; }  /* the page h1 sits above its h2 */
+
+/* iOS Safari zooms the page when a focused field is under 16px. */
+@media (max-width: 859px) {
+  html input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  html select:not([hidden]),
+  html textarea:not([hidden]) { font-size: 1rem; }
+}
+
+/* ── Shared edges on the pages without the history sidebar ──
+   The topbar insets both sides by the same amount as the controls floating in
+   the panels below, and its controls share one height. */
+.app:not(:has(.history)) .topbar { padding-inline: calc(var(--panel-gap) + 1px + var(--side-pad)); }
+.app:not(:has(.history)) .topbar__actions :is(.btn, .select) { height: 40px; min-height: 40px; }
+.compare-bar { padding-inline: 14px; }
+
+@media (min-width: 860px) and (max-width: 1179px) {
+  .app .workspace--compare { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}
+
+@media (max-width: 859px) {
+  .app:not(:has(.history)) .topbar { padding-inline: 20px; }
+  .app:not(:has(.history)) .topbar .btn:has(.btn__label) { width: 40px; padding: 0; }
+  .compare-bar__selectors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .compare-select { width: 100%; min-width: 0; height: 40px; }
+  .compare-bar > .btn { width: 100%; }
+
+  /* Tabs share the bar equally. A page with fewer than two has nothing to
+     switch between, so it keeps neither the bar nor the row reserved for it. */
+  .mobile-nav { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .mobile-nav button { align-content: center; }
+  .app:not(:has(.mobile-nav button + button)) { grid-template-rows: auto minmax(0, 1fr); }
+  .mobile-nav:not(:has(button + button)) { display: none; }
+
+  .graph-kb-hint { display: none; } /* keyboard shortcuts, no keyboard */
+}
+
+/* ── accessibility ───────────────────────────────────────────────────────── */
+.side-entity-list .entity.is-active { background: var(--surface-3); outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.toast__close { flex: none; min-width: 24px; min-height: 24px; margin-left: auto; background: none; border: 0; color: inherit; cursor: pointer; pointer-events: auto; }
+.side-panel-check, summary.side-panel-section-title { min-height: 24px; }
+.side-panel-body input[type="range"], .compare-sources summary { min-height: 24px; }

@@ -130,12 +130,12 @@
     place-items: center;
     gap: 2px;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: 600;
     letter-spacing: 0.02em;
   }
   .mobile-nav button svg { width: 18px; height: 18px; }
-  .mobile-nav button[aria-selected="true"] { color: var(--primary); }
+  .mobile-nav button[aria-pressed="true"] { color: var(--primary); }
 
   .mobile-nav { grid-template-columns: repeat(2, 1fr); }
   .mobile-nav button { min-height: var(--mobile-nav-h); }

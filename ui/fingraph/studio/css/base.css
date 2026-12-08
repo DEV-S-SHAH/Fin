@@ -175,10 +175,10 @@ svg { display: block; }
 
 @keyframes node-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(255, 60, 0, 0.4);
+    box-shadow: 0 0 0 0 rgba(243, 103, 18, 0.4);
   }
   50% {
-    box-shadow: 0 0 0 8px rgba(255, 60, 0, 0);
+    box-shadow: 0 0 0 8px rgba(243, 103, 18, 0);
   }
 }
 
@@ -225,3 +225,7 @@ svg[viewBox="0 0 24 24"][stroke="currentColor"] * { vector-effect: non-scaling-s
 
 /* Buttons draw their own pressed state; skip the grey flash on top of it. */
 .btn { -webkit-tap-highlight-color: transparent; }
+
+@keyframes word-in { from { opacity: 0; filter: blur(4px); } }
+@keyframes pt-enter { from { opacity: 0; filter: blur(4px); transform: translateY(12px); } }
+@keyframes pt-card-in { from { opacity: 0; scale: 0.96; } }

@@ -16,16 +16,17 @@
  * site data): the lists are simply empty and nothing is kept.
  */
 
-import { el, clear, toast } from "./util.js";
+import { el, clear, toast, rovingKeys } from "./util.js";
 
 const CHATS_KEY = "ui2.chats";
 const SPACES_KEY = "ui2.spaces";
 const MAX_CHATS = 40;
-const TITLE_CHARS = 60;
+const TITLE_CHARS = 120;
 const SNIPPET_BEFORE = 36;
 const SNIPPET_AFTER = 64;
 /** Space colours, in the order new spaces take them. */
-export const SPACE_COLORS = ["#FF3C00", "#34d399", "#60a5fa", "#FFB020", "#c084fc", "#f472b6"];
+export const SPACE_COLORS = ["#F36712", "#FFAB72", "#EA3943", "#F28B91", "#EDEDEF", "#8A8A8E"];
+const COLOR_NAMES = ["Orange", "Peach", "Red", "Pink", "White", "Grey"];
 
 /* ── storage adapter (swap for the backend) ──────────────────────────────── */
 
@@ -58,7 +59,9 @@ export const localStore = {
   loadChats: () => readList(CHATS_KEY, (c) => c && c.id && Array.isArray(c.turns)),
   /** Returns the chats actually kept (the oldest may be dropped to fit). */
   saveChats: (chats) => writeList(CHATS_KEY, chats, MAX_CHATS),
-  loadSpaces: () => readList(SPACES_KEY, (s) => s && s.id && typeof s.name === "string"),
+  // A folder saved under an earlier palette takes a current colour.
+  loadSpaces: () => readList(SPACES_KEY, (s) => s && s.id && typeof s.name === "string")
+    .map((s, i) => (SPACE_COLORS.includes(s.color) ? s : { ...s, color: SPACE_COLORS[i % SPACE_COLORS.length] })),
   saveSpaces: (spaces) => writeList(SPACES_KEY, spaces),
 };
 
@@ -66,15 +69,6 @@ export const localStore = {
 
 function newId(prefix = "c") {
   try { return crypto.randomUUID(); } catch { return `${prefix}${Date.now()}${Math.random().toString(16).slice(2)}`; }
-}
-
-function bucket(ts, now = Date.now()) {
-  const day = 24 * 3600 * 1000;
-  const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0);
-  if (ts >= startOfToday.getTime()) return "Today";
-  if (ts >= startOfToday.getTime() - day) return "Yesterday";
-  if (ts >= startOfToday.getTime() - 7 * day) return "Previous 7 days";
-  return "Older";
 }
 
 const flat = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
@@ -429,13 +423,16 @@ export class ChatHistory {
     const input = el("input", { type: "text", class: "space-edit__input", maxlength: "40", value: space.name, "aria-label": "Space name" });
     const swatches = el("div", { class: "hmenu__swatches", role: "radiogroup", "aria-label": "Space colour" });
     for (const c of SPACE_COLORS) {
-      const sw = el("button", { type: "button", role: "radio", class: "hmenu__swatch", style: `--dot:${c}`, "aria-checked": String(c === color), "aria-label": c });
+      const sw = el("button", { type: "button", role: "radio", class: "hmenu__swatch", style: `--dot:${c}`, "aria-checked": String(c === color), "aria-label": COLOR_NAMES[SPACE_COLORS.indexOf(c)] });
       sw.addEventListener("click", () => {
         color = c;
         swatches.querySelectorAll(".hmenu__swatch").forEach((b) => b.setAttribute("aria-checked", String(b === sw)));
       });
       swatches.append(sw);
     }
+    rovingKeys([...swatches.children]);
+    this.menu.setAttribute("role", "dialog");
+    this.menu.setAttribute("aria-label", "Space settings");
     const save = el("button", { type: "submit", class: "hmenu__create", text: "Save" });
     const form = el("form", { class: "hmenu__form" }, [
       el("p", { class: "hmenu__label", text: "Space settings" }),
@@ -571,6 +568,16 @@ export class ChatHistory {
       if (!this.menu.hidden && !this.menu.contains(event.target) && !event.target.closest?.(".history__more, .chatbar__more")) this.#closeMenu();
     });
     document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !this.menu.hidden) this.#closeMenu(true); });
+    this.menu.addEventListener("keydown", (event: any) => {
+      if (this.menu.getAttribute("role") !== "menu") return; // the settings form tabs normally
+      if (event.key === "Tab") { this.#closeMenu(true); return; }
+      const items: any[] = [...this.menu.querySelectorAll('[role="menuitem"]:not([disabled])')];
+      const at = items.indexOf(document.activeElement);
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key as string];
+      if (to === undefined || !items.length) return;
+      event.preventDefault();
+      items[(to + items.length) % items.length].focus();
+    });
     window.addEventListener("resize", () => this.#closeMenu());
     this.host.addEventListener("scroll", () => this.#closeMenu(), { passive: true });
   }
@@ -578,6 +585,8 @@ export class ChatHistory {
   #openMenu(anchor, items) {
     if (!this.menu.hidden && this.menuAnchor === anchor) { this.#closeMenu(); return; }
     clear(this.menu);
+    this.menu.setAttribute("role", "menu");
+    this.menu.removeAttribute("aria-label");
     for (const item of items) {
       if (item === "sep") { this.menu.append(el("div", { class: "hmenu__sep", role: "separator" })); continue; }
       if (item.label && !item.run) { this.menu.append(el("p", { class: "hmenu__label", text: item.label })); continue; }
@@ -586,7 +595,7 @@ export class ChatHistory {
         role: "menuitem",
         class: `hmenu__item${item.danger ? " is-danger" : ""}${item.current ? " is-current" : ""}`,
         disabled: item.current || null,
-        onclick: () => { if (!item.keepOpen) this.#closeMenu(); item.run(); },
+        onclick: () => { if (!item.keepOpen) this.#closeMenu(true); item.run(); },
       }, [
         item.color ? el("span", { class: "space-dot", style: `--dot:${item.color}` }) : el("span", { class: "hmenu__icon", html: item.icon || "" }),
         el("span", { class: "hmenu__text", text: item.text }),
@@ -663,7 +672,7 @@ export class ChatHistory {
     this.host.querySelector(".space-edit input")?.scrollIntoView({ block: "nearest" });
   }
 
-  #editRow(initial, onSave, { icon = ICON_FOLDER, label = "Space name", max = 40 } = {}) {
+  #editRow(initial, onSave, { icon = ICON_FOLDER, label = "Space name", max = 40, key = "" } = {}) {
     const input = el("input", {
       type: "text",
       class: "space-edit__input",
@@ -671,6 +680,7 @@ export class ChatHistory {
       maxlength: String(max),
       placeholder: label,
       "aria-label": label,
+      "data-key": key,
     });
     let done = false;
     const finish = (save) => {
@@ -691,7 +701,18 @@ export class ChatHistory {
 
   /* ── rendering ─────────────────────────────────────────────────────── */
 
+  /** Redraw the list. The rows are rebuilt, so keyboard focus is put back on
+   *  the same control, or on New chat when that control is gone. */
   render() {
+    const focused: any = document.activeElement;
+    const key = this.host.contains(focused) ? focused.dataset.key : null;
+    this.#draw();
+    if (!key) return;
+    const same: any = [...this.host.querySelectorAll("[data-key]")].find((node: any) => node.dataset.key === key);
+    (same || document.getElementById("new-chat"))?.focus({ preventScroll: true });
+  }
+
+  #draw() {
     clear(this.host);
     this.#renderBar();
     this.#renderRail();
@@ -758,7 +779,7 @@ export class ChatHistory {
     for (const space of this.spaces) {
       const chats = this.chats.filter((c) => c.spaceId === space.id && !c.archived);
       if (this.editing?.kind === "rename" && this.editing.id === space.id) {
-        this.host.append(this.#editRow(space.name, (name) => this.renameSpace(space.id, name)));
+        this.host.append(this.#editRow(space.name, (name) => this.renameSpace(space.id, name), { key: `space:${space.id}` }));
         continue;
       }
       const pending = this.pendingSpaceId === space.id;
@@ -768,6 +789,7 @@ export class ChatHistory {
         class: "history__more",
         title: "Space options",
         "aria-label": `Options for space ${space.name}`,
+        "data-key": `space-more:${space.id}`,
         "aria-haspopup": "menu",
         "aria-expanded": "false",
         html: ICON_DOTS,
@@ -777,13 +799,14 @@ export class ChatHistory {
         el("button", {
           type: "button",
           class: "space__toggle",
+          title: space.name,
+          "data-key": `space:${space.id}`,
           "aria-expanded": space.collapsed ? "false" : "true",
           onclick: () => this.toggleSpace(space.id),
         }, [
-          el("span", { class: "space__chev", html: ICON_CHEVRON }),
           el("span", { class: "space-icon", style: `--dot:${space.color}`, html: ICON_FOLDER }),
           el("span", { class: "space__name", text: space.name }),
-          el("span", { class: "space__count", text: String(chats.length) }),
+          space.collapsed ? el("span", { class: "space__count", text: String(chats.length) }) : null,
         ]),
         more,
       ]));
@@ -791,7 +814,7 @@ export class ChatHistory {
       const box = el("div", { class: "space__chats" });
       if (pending) box.append(this.#pendingRow());
       for (const chat of chats) box.append(this.#chatRow(chat));
-      if (!chats.length && !pending) box.append(el("p", { class: "space__hint", text: "No chats yet. Use a chat’s ⋯ menu to move it here." }));
+      if (!chats.length && !pending) box.append(el("p", { class: "space__hint", text: "No chats yet" }));
       this.host.append(box);
     }
 
@@ -809,22 +832,14 @@ export class ChatHistory {
     const loose = this.chats.filter((c) => !inSpace(c) && !c.archived);
     this.host.append(this.#section("Chats"));
     if (!this.chats.length) {
-      this.host.append(el("p", { class: "history__empty", text: "No chats yet. Ask a question to start one." }));
+      this.host.append(el("p", { class: "history__empty", text: "No chats yet. Chats are saved in this browser only." }));
       return;
     }
     if (!loose.length) {
       const text = this.chats.some((c) => !inSpace(c)) ? "Everything here is archived." : "Every chat is filed in a space.";
       this.host.append(el("p", { class: "history__empty", text }));
     }
-    let current = null;
-    for (const chat of loose) {
-      const group = bucket(chat.updatedAt);
-      if (group !== current) {
-        current = group;
-        this.host.append(el("p", { class: "history__bucket", text: group }));
-      }
-      this.host.append(this.#chatRow(chat));
-    }
+    for (const chat of loose) this.host.append(this.#chatRow(chat));
     this.#renderArchived();
   }
 
@@ -835,6 +850,7 @@ export class ChatHistory {
     this.host.append(el("button", {
       type: "button",
       class: `history__archived${this.showArchived ? " is-open" : ""}`,
+      "data-key": "archived",
       "aria-expanded": String(this.showArchived),
       onclick: () => { this.showArchived = !this.showArchived; this.render(); },
     }, [
@@ -874,7 +890,7 @@ export class ChatHistory {
 
   #chatRow(chat, hit = null) {
     if (this.editing?.kind === "rename-chat" && this.editing.id === chat.id) {
-      return this.#editRow(chat.title || "", (name) => this.renameChat(chat.id, name), { icon: null, label: "Chat name", max: 120 });
+      return this.#editRow(chat.title || "", (name) => this.renameChat(chat.id, name), { icon: null, label: "Chat name", max: 120, key: `chat:${chat.id}` });
     }
     const active = chat.id === this.activeId;
     const space = hit && chat.spaceId ? this.spaces.find((s) => s.id === chat.spaceId) : null;
@@ -883,6 +899,7 @@ export class ChatHistory {
       class: "history__more",
       title: "Chat options",
       "aria-label": `Options for chat: ${chat.title}`,
+      "data-key": `chat-more:${chat.id}`,
       "aria-haspopup": "menu",
       "aria-expanded": "false",
       html: ICON_DOTS,
@@ -892,6 +909,7 @@ export class ChatHistory {
       type: "button",
       class: "history__open",
       title: chat.title,
+      "data-key": `chat:${chat.id}`,
       "aria-current": active ? "true" : "false",
       onclick: () => this.open(chat.id),
     }, hit ? [
@@ -929,7 +947,7 @@ const ICON_FOLDER = svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2
 const ICON_COPY = svg('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>');
 const ICON_DOWNLOAD = svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>');
 const ICON_ARCHIVE = svg('<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8M10 12h4"/>');
-const ICON_GEAR = svg('<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>');
+const ICON_GEAR = svg('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>');
 const ICON_USER = svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>');
 const ICON_SIGNOUT = svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>');
 const ICON_SEARCH = svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>');

@@ -31,7 +31,8 @@ import {
   savePref,
   toast,
   typeColor,
-  stampLogos
+  stampLogos,
+  comboKeys
 } from "./util.js";
 const processOk = true;
 const processNote = "";
@@ -195,7 +196,7 @@ class App {
     set({ rag: state_ });
     const blocked = backend === "none" || state_?.rag_stored_key_rejected;
     $("ask-btn").disabled = false;
-    $("qa-input").placeholder = blocked ? "No model key: figures, company profiles and concepts still work" : "Ask about a company's filings, e.g. Apple's net sales in fiscal 2025";
+    $("qa-input").placeholder = blocked ? "No model key: figures, company profiles and concepts still work" : "Ask about filings\u2026";
     $("keypanel").hidden = !blocked;
     if (!blocked) return;
     const bits = [];
@@ -251,6 +252,7 @@ class App {
   }
   #renderEntities() {
     const host = clear($("entity-list"));
+    $("entity-search")?.removeAttribute("aria-activedescendant");
     const term = (this.entityTerm || "").toLowerCase();
     const rows = state.entities.filter((entity) => {
       if (!term) return true;
@@ -266,7 +268,8 @@ class App {
       const type = entity.entity_type || "";
       const isSelected = state.selected === entity.id;
       const labelHint = entity.label_hint ? ` \xB7 ${entity.label_hint}` : "";
-      const item = el("li", {}, el("button", {
+      const item = el("li", { role: "presentation" }, el("button", {
+        id: `entity-option-${entity.id}`,
         class: "entity",
         type: "button",
         role: "option",
@@ -440,6 +443,7 @@ class App {
     this.finished = false;
     this.heldFollowups = null;
     set({ busy: true, question, streaming: "" });
+    announce("Searching the filings");
     try {
       savePref("lastQuestion", question);
       this.#setAskLabel(true);
@@ -525,15 +529,19 @@ class App {
     if (r.started) return;
     r.started = true;
     const gate = this.executionCard?.handleTokenEvent?.() || Promise.resolve();
-    r.idle = Promise.resolve(gate).then(() => this.#pump(r));
+    r.idle = r.tabled ? Promise.resolve(gate) : Promise.resolve(gate).then(() => this.#pump(r));
   }
   #pump(r) {
     return new Promise((resolve) => {
-      const frame = () => {
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      let next = 0;
+      const frame = (now = 0) => {
         if (r.cancelled || r !== this.reveal) return resolve();
-        if (r.buffer) {
+        if (r.buffer && now < next) {
+        } else if (r.buffer) {
+          next = now + 35;
           const words = r.buffer.split(/(?<=\s)/);
-          const take = Math.max(2, Math.ceil(words.length / 24));
+          const take = still ? words.length : Math.max(1, Math.ceil(words.length / 60));
           const chunk = words.slice(0, take).join("");
           r.buffer = r.buffer.slice(chunk.length);
           set({ streaming: state.streaming + chunk });
@@ -569,6 +577,10 @@ class App {
     }
     if (type === "reasoning") {
       this.executionCard?.handleReasoning?.(data.text, data.model);
+      return;
+    }
+    if (type === "comparison") {
+      (this.reveal || this.#newReveal()).tabled = true;
       return;
     }
     if (type === "token") {
@@ -917,19 +929,8 @@ class App {
       search(input.value.trim().toLowerCase());
     });
     input.addEventListener("keydown", (event) => {
-      const rows = [...$("entity-list").querySelectorAll(".entity")];
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        if (!rows.length) return;
-        event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        const activeIdx = rows.indexOf(document.activeElement);
-        const next = Math.max(0, Math.min(rows.length - 1, (activeIdx === -1 ? -1 : activeIdx) + step));
-        rows[next]?.focus();
-      } else if (event.key === "Enter" && rows.length) {
-        event.preventDefault();
-        const activeIdx = rows.indexOf(document.activeElement);
-        (activeIdx === -1 ? rows[0] : rows[activeIdx]).click();
-      } else if (event.key === "Escape") {
+      comboKeys(event, input, [...$("entity-list").querySelectorAll(".entity")]);
+      if (event.key === "Escape") {
         event.preventDefault();
         this.closeSearch();
         input.blur();
@@ -1019,7 +1020,9 @@ class App {
     document.querySelectorAll("[data-history-toggle]").forEach((btn) => btn.addEventListener("click", () => {
       const collapsed = !$("app").classList.contains("is-history-collapsed");
       this.#setHistoryCollapsed(collapsed);
-      if (!this.#historyIsDrawer()) savePref("historyCollapsed", collapsed);
+      if (this.#historyIsDrawer()) return;
+      savePref("historyCollapsed", collapsed);
+      $(collapsed ? "history-expand" : "history-toggle").focus();
     }));
     $("workspace").addEventListener("pointerdown", (event) => {
       if (event.target === $("workspace") && this.#historyIsDrawer()) this.#setHistoryCollapsed(true);
@@ -1108,7 +1111,7 @@ class App {
     savePref("view", view);
     $("app").dataset.view = view;
     for (const button of $("mobile-nav").querySelectorAll("button")) {
-      button.setAttribute("aria-selected", button.dataset.view === view ? "true" : "false");
+      button.setAttribute("aria-pressed", button.dataset.view === view ? "true" : "false");
     }
     if (view === "graph") requestAnimationFrame(() => requestAnimationFrame(() => this.graph.fit()));
   }
@@ -1158,6 +1161,7 @@ class App {
     return window.matchMedia("(max-width: 1179px)").matches;
   }
   #setHistoryCollapsed(collapsed) {
+    if (collapsed && this.#historyIsDrawer() && $("history").contains(document.activeElement)) $("history-toggle-top").focus();
     $("app").classList.toggle("is-history-collapsed", collapsed);
     document.querySelectorAll("[data-history-toggle]").forEach((btn) => btn.setAttribute("aria-expanded", collapsed ? "false" : "true"));
     requestAnimationFrame(() => this.graph.fit());

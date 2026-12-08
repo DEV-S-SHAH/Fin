@@ -98,11 +98,12 @@ function initStars() {
       if (s.y < -2) s.y = h + 2;
     }
     ctx.globalAlpha = 1;
-    raf = requestAnimationFrame(frame);
+    // Stop within five seconds: there is no pause control (WCAG 2.2.2).
+    if (t < 5000) raf = requestAnimationFrame(frame);
   }
 
   resize();
-  window.addEventListener("resize", resize, { passive: true });
+  window.addEventListener("resize", () => { resize(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); }, { passive: true });
   raf = requestAnimationFrame(frame);
 }
 

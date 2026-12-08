@@ -806,6 +806,10 @@ class _Handler(BaseHTTPRequestHandler):
                     "text": reasoning,
                     "model": result.get("rag_model") or "",
                 })
+            # Ahead of the words, so a page that lays the change out as a table
+            # does not first print the sentences and then swap them.
+            if result.get("comparison"):
+                self._send_sse("comparison", result["comparison"])
             if unresolved():
                 self._send_sse("token", {"token": result["message"]})
             else:

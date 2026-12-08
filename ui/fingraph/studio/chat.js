@@ -9,8 +9,10 @@ const DETAILS = [
 class ChatView {
   current;
   handlers;
+  jump;
+  panel;
   scroller;
-  stickToBottom;
+  starters;
   suggestions;
   thread;
   welcome;
@@ -26,11 +28,33 @@ class ChatView {
     this.scroller.append(this.welcome, this.thread);
     this.current = null;
     this.suggestions = [];
-    this.stickToBottom = true;
-    this.scroller.addEventListener("scroll", () => {
-      const gap = this.scroller.scrollHeight - this.scroller.scrollTop - this.scroller.clientHeight;
-      this.stickToBottom = gap < 80;
+    this.panel = scroller.parentElement;
+    this.scroller.tabIndex = 0;
+    this.scroller.setAttribute("role", "region");
+    this.scroller.setAttribute("aria-label", "Conversation");
+    this.starters = el("div", { class: "chat__starters", role: "group", "aria-label": "Sample questions" });
+    this.jump = el("button", {
+      type: "button",
+      class: "chat__jump",
+      title: "Scroll to the end",
+      "aria-label": "Scroll to the end",
+      hidden: true,
+      html: ICON_DOWN,
+      onclick: (event) => {
+        this.scroller.scrollTop = this.scroller.scrollHeight;
+        if (event.detail) this.jump.blur();
+      }
     });
+    const bottom = this.panel.querySelector(".chat__bottom");
+    bottom.querySelector(".composer").after(this.starters);
+    bottom.before(el("div", { class: "chat__jumpslot" }, [this.jump]));
+    const watch = () => {
+      const gap = this.scroller.scrollHeight - this.scroller.scrollTop - this.scroller.clientHeight;
+      this.jump.hidden = gap < 80 && document.activeElement !== this.jump;
+    };
+    this.scroller.addEventListener("scroll", watch, { passive: true });
+    this.jump.addEventListener("blur", watch);
+    new ResizeObserver(watch).observe(this.thread);
   }
   /* ── empty state ─────────────────────────────────────────────────────── */
   setSuggestions(questions) {
@@ -44,21 +68,26 @@ class ChatView {
   }
   #renderWelcome() {
     const hasTurns = this.thread.childElementCount > 0;
-    this.welcome.hidden = hasTurns;
+    this.#setEmpty(!hasTurns);
     if (hasTurns) return;
     clear(this.welcome).append(
       el("h2", { class: "welcome__title", text: "What do you want to know?" }),
       el("p", {
         class: "welcome__sub",
         text: "Ask about a company's SEC filings. Every answer cites the facts it used, and they light up in the graph."
-      }),
-      el("div", { class: "welcome__grid" }, this.suggestions.map((q) => el("button", {
-        type: "button",
-        class: "suggestion",
-        text: q,
-        onclick: () => this.handlers.onPick?.(q)
-      })))
+      })
     );
+    clear(this.starters).append(...this.suggestions.map((q) => el("button", {
+      type: "button",
+      class: "suggestion",
+      text: q,
+      onclick: () => this.handlers.onPick?.(q)
+    })));
+  }
+  #setEmpty(empty) {
+    this.panel.classList.toggle("is-empty", empty);
+    this.welcome.hidden = !empty;
+    this.starters.hidden = !empty;
   }
   /* ── a turn ──────────────────────────────────────────────────────────── */
   /** Start a new turn for `question`. Returns nothing; later calls act on it. */
@@ -82,7 +111,7 @@ class ChatView {
       compact: true
     });
     const turn = el("article", { class: "turn" }, [
-      el("div", { class: "msg msg--user" }, [el("div", { class: "bubble", text: question })]),
+      el("div", { class: "msg msg--user" }, [el("h2", { class: "bubble", text: question })]),
       el("div", { class: "msg msg--bot" }, [
         working,
         answerHost,
@@ -95,9 +124,8 @@ class ChatView {
     this.#buildActions(t);
     this.current = t;
     this.thread.append(turn);
-    this.welcome.hidden = true;
-    this.stickToBottom = true;
-    this.#scroll(true);
+    this.#setEmpty(false);
+    this.#showQuestion(turn);
   }
   /** Where the working indicator for the current turn is mounted. */
   workingSlot() {
@@ -110,12 +138,10 @@ class ChatView {
     if (!this.current.panels.answer.querySelector(".prose")) {
       this.current.view.pending(this.current.question, text);
     }
-    this.#scroll();
   }
   /** Suggestions that arrived after the answer: shown under the latest turn. */
   showFollowups(res) {
     this.current?.view.showFollowups(res);
-    this.#scroll();
   }
   render(res) {
     if (!this.current) this.pending(res.question || "");
@@ -126,14 +152,12 @@ class ChatView {
     const seconds = res.elapsed_sec ?? (res.latency_ms ? res.latency_ms / 1e3 : null);
     t.meta.textContent = seconds ? `${seconds.toFixed(1)}s` : "";
     t.actions.hidden = false;
-    this.#scroll();
   }
   error(message) {
     if (!this.current) this.pending("");
     const t = this.current;
     t.view.error(message === "cancelled" ? "Stopped." : message);
     t.actions.hidden = true;
-    this.#scroll();
   }
   /** Open one detail panel (sources/provenance/trace) on the latest answer. */
   openDetail(name) {
@@ -141,7 +165,7 @@ class ChatView {
     if (name === "sources") {
       const foot = this.current.panels.answer.querySelector(".srcfoot");
       if (foot) foot.open = true;
-      foot?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      foot?.scrollIntoView({ block: "nearest" });
       return;
     }
     this.#toggle(this.current, name, true);
@@ -151,6 +175,8 @@ class ChatView {
   }
   /* ── helpers ─────────────────────────────────────────────────────────── */
   #buildActions(t) {
+    const copy = el("button", { type: "button", class: "msg__btn msg__btn--icon", title: "Copy answer", "aria-label": "Copy answer", html: ICON_COPY });
+    t.actions.append(copy);
     for (const [name, label, hint] of DETAILS) {
       const btn = el("button", { type: "button", class: "msg__btn msg__btn--detail", "data-detail": name, "aria-expanded": "false", title: hint }, [
         label,
@@ -159,7 +185,6 @@ class ChatView {
       btn.addEventListener("click", () => this.#toggle(t, name));
       t.actions.append(btn);
     }
-    const copy = el("button", { type: "button", class: "msg__btn msg__btn--icon", title: "Copy answer", "aria-label": "Copy answer", html: ICON_COPY });
     copy.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(t.text);
@@ -168,7 +193,7 @@ class ChatView {
         toast("the browser blocked clipboard access", "bad");
       }
     });
-    t.actions.append(copy, t.meta);
+    t.actions.append(t.meta);
   }
   #toggle(t, name, forceOpen = false) {
     const next = !forceOpen && t.open === name ? null : name;
@@ -177,16 +202,19 @@ class ChatView {
     for (const btn of t.actions.querySelectorAll("[data-detail]")) {
       btn.setAttribute("aria-expanded", btn.dataset.detail === next ? "true" : "false");
     }
-    if (next) t.panels[next].scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (next) t.panels[next].scrollIntoView({ block: "nearest" });
   }
-  #scroll(force = false) {
-    if (!force && !this.stickToBottom) return;
+  /* The last turn is at least as tall as the panel (chat.css), so there is
+   * always room to bring its question to the top. */
+  #showQuestion(turn) {
     requestAnimationFrame(() => {
-      this.scroller.scrollTop = this.scroller.scrollHeight;
+      const offset = turn.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top;
+      this.scroller.scrollTop += offset - 16;
     });
   }
 }
 const ICON_COPY = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+const ICON_DOWN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>`;
 export {
   ChatView
 };

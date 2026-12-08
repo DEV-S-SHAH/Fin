@@ -29,14 +29,14 @@
 </head>
 
 <body>
-<a class="skip-link" href="#graph-canvas">Skip to graph</a>
+<a class="skip-link" href="#workspace">Skip to graph</a>
 
 <div class="app" id="app" data-view="graph">
 
   <!-- ── topbar ────────────────────────────────────────────────────────── -->
   <header class="topbar">
     <div class="brand">
-      <img class="brand__mark" aria-hidden="true" data-logo src="/static/fingraph-logo.png" alt="FinGraph" width="30" height="30" style="border-radius: 6px;">
+      <img class="brand__mark" aria-hidden="true" data-logo src="/static/fingraph-logo.png" alt="" width="30" height="30" style="border-radius: 6px;">
       <span class="brand__name">FinGraph</span>
       <span class="brand__env" id="schema-chip" hidden></span>
     </div>
@@ -69,15 +69,16 @@
   </header>
 
   <!-- ── workspace ─────────────────────────────────────────────────────── -->
-  <main class="workspace workspace--single" id="workspace">
+  <main class="workspace workspace--single" id="workspace" tabindex="-1">
+    <h1 class="sr-only">Knowledge graph explorer</h1>
 
     <!-- Full-width graph -->
     <section class="panel panel--graph graph-panel" id="graph-panel" aria-label="Knowledge graph">
       <svg id="graph-canvas" role="img" aria-label="Force-directed graph of the knowledge graph entities"></svg>
 
       <div class="graph-toolbar" role="toolbar" aria-label="Graph view controls">
-        <button id="g-zoom-out" class="graph-toolbar__btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-        <button id="g-zoom-in" class="graph-toolbar__btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+        <button id="g-zoom-out" class="graph-toolbar__btn" type="button" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="g-zoom-in" class="graph-toolbar__btn" type="button" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         <button id="g-fit" class="graph-toolbar__btn" type="button" title="Fit the graph to the screen">Fit to screen</button>
         <button id="g-relayout" class="graph-toolbar__btn" type="button" title="Reset the graph layout">Reset layout</button>
         <button id="g-labels" class="graph-toolbar__btn" type="button" title="Toggle node labels" aria-pressed="true">Labels</button>
@@ -93,7 +94,7 @@
         <svg class="graph-empty__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <circle cx="12" cy="12" r="10"/><path d="M9.5 12.5c0 1.1 1.35 2 3 2s3-0.9 3-2-1.35-2-3-2-3 0.9-3 2Z"/><path d="M7.5 6.5h9M7.5 18.5h9M12 12l-3-3M12 12l3-3M12 12l-3 3M12 12l3 3"/>
         </svg>
-        <h3 class="graph-empty__title">Explore the knowledge graph</h3>
+        <h2 class="graph-empty__title">Explore the knowledge graph</h2>
         <p class="graph-empty__hint">Search for a company, metric, or event to begin. Use <kbd>/</kbd> to open entity search.</p>
       </div>
 
@@ -117,7 +118,7 @@
       <div class="graph-inspector" id="graph-inspector" hidden></div>
 
       <!-- Right-Side Floating Filter & Control Panel with Integrated Search -->
-      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls">
+      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls" inert>
         <div class="side-panel-head">
           <div class="side-panel-title">
             <img class="side-panel-logo" src="/static/fingraph-logo.png" alt="" width="22" height="22">
@@ -168,7 +169,7 @@
           <!-- Company Clusters -->
           <div class="side-panel-section">
             <div class="side-panel-section-title">Company Clusters</div>
-            <select id="side-company-select" class="select select--sm">
+            <select id="side-company-select" aria-label="Company" class="select select--sm">
               <option value="ALL" selected>All Companies (Separate Clusters)</option>
             </select>
           </div>
@@ -191,17 +192,17 @@
             
             <div class="side-slider-row">
               <span>Node Scale</span>
-              <input type="range" id="side-node-size" min="0.7" max="1.4" step="0.1" value="1">
+              <input type="range" id="side-node-size" aria-label="Node Scale" min="0.7" max="1.4" step="0.1" value="1">
             </div>
 
             <div class="side-slider-row">
               <span>Link Scale</span>
-              <input type="range" id="side-link-size" min="0.5" max="2.0" step="0.2" value="1">
+              <input type="range" id="side-link-size" aria-label="Link Scale" min="0.5" max="2.0" step="0.2" value="1">
             </div>
 
             <div class="side-slider-row">
               <span>Labels</span>
-              <select id="side-labels-mode" class="select select--sm">
+              <select id="side-labels-mode" aria-label="Labels" class="select select--sm">
                 <option value="smart" selected>Smart</option>
                 <option value="all">All</option>
                 <option value="none">Hover Only</option>
@@ -222,25 +223,25 @@
               <span>Repulsion</span>
               <span class="side-slider-val" id="phys-repulsion-val">-240</span>
             </div>
-            <input type="range" id="side-phys-repulsion" min="-600" max="0" step="10" value="-240">
+            <input type="range" id="side-phys-repulsion" aria-label="Repulsion" min="-600" max="0" step="10" value="-240">
 
             <div class="side-slider-row">
               <span>Gravity</span>
               <span class="side-slider-val" id="phys-gravity-val">0.06</span>
             </div>
-            <input type="range" id="side-phys-gravity" min="0" max="0.5" step="0.01" value="0.06">
+            <input type="range" id="side-phys-gravity" aria-label="Gravity" min="0" max="0.5" step="0.01" value="0.06">
 
             <div class="side-slider-row">
               <span>Link Distance</span>
               <span class="side-slider-val" id="phys-link-val">70</span>
             </div>
-            <input type="range" id="side-phys-link" min="30" max="200" step="5" value="70">
+            <input type="range" id="side-phys-link" aria-label="Link Distance" min="30" max="200" step="5" value="70">
 
             <div class="side-slider-row">
               <span>Collision</span>
               <span class="side-slider-val" id="phys-collision-val">1.1</span>
             </div>
-            <input type="range" id="side-phys-collision" min="0.5" max="2.5" step="0.1" value="1.1">
+            <input type="range" id="side-phys-collision" aria-label="Collision" min="0.5" max="2.5" step="0.1" value="1.1">
 
             <button class="btn btn--ghost btn--sm" id="side-phys-reset-btn">Reset Physics</button>
           </div>

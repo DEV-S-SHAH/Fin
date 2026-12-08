@@ -92,9 +92,9 @@ class HeroGraph {
       phase: rndSeed(`${e.from}>${e.to}`) * Math.PI * 2
     }));
     this.waves = [
-      { yRatio: 0.38, freq: 18e-4, amp: 28, speed: 0.45, color: "rgba(255, 60, 0, 0.04)" },
-      { yRatio: 0.52, freq: 14e-4, amp: 36, speed: 0.35, color: "rgba(255, 107, 53, 0.03)" },
-      { yRatio: 0.65, freq: 2e-3, amp: 30, speed: 0.55, color: "rgba(255, 60, 0, 0.035)" }
+      { yRatio: 0.38, freq: 18e-4, amp: 28, speed: 0.45, color: "rgba(243, 103, 18, 0.04)" },
+      { yRatio: 0.52, freq: 14e-4, amp: 36, speed: 0.35, color: "rgba(255, 138, 61, 0.03)" },
+      { yRatio: 0.65, freq: 2e-3, amp: 30, speed: 0.55, color: "rgba(243, 103, 18, 0.035)" }
     ];
   }
   bind() {
@@ -219,8 +219,8 @@ class HeroGraph {
       const b = { x: this.nodeX(e.b, cx, s, pxn), y: this.nodeY(e.b, cy, s, pyn) };
       const { p } = sampleEdge(a, b);
       const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-      grad.addColorStop(0, "rgba(255, 60, 0, 0.14)");
-      grad.addColorStop(1, "rgba(255, 107, 53, 0.11)");
+      grad.addColorStop(0, "rgba(243, 103, 18, 0.14)");
+      grad.addColorStop(1, "rgba(255, 138, 61, 0.11)");
       ctx.strokeStyle = grad;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -237,8 +237,8 @@ class HeroGraph {
       const flow = (this.time * (0.32 + e.phase * 0.14) + e.phase) % 1;
       ctx.lineDashOffset = e.direction * (flow * (dash + gap));
       const flowGrad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-      flowGrad.addColorStop(0, "rgba(255, 60, 0, 0.35)");
-      flowGrad.addColorStop(1, "rgba(255, 107, 53, 0.42)");
+      flowGrad.addColorStop(0, "rgba(243, 103, 18, 0.35)");
+      flowGrad.addColorStop(1, "rgba(255, 138, 61, 0.42)");
       ctx.strokeStyle = flowGrad;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -269,39 +269,39 @@ class HeroGraph {
         const pulse = Math.sin(this.time * 1.3 + n.o * 6.28) * 0.5 + 0.5;
         const glowRad = s * 0.018 + pulse * s * 7e-3;
         const glow = ctx.createRadialGradient(x, y, 0, x, y, glowRad);
-        glow.addColorStop(0, "rgba(255, 60, 0, 0.35)");
-        glow.addColorStop(1, "rgba(255, 60, 0, 0)");
+        glow.addColorStop(0, "rgba(243, 103, 18, 0.35)");
+        glow.addColorStop(1, "rgba(243, 103, 18, 0)");
         ctx.fillStyle = glow;
         ctx.beginPath();
         ctx.arc(x, y, glowRad, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = "#FF3C00";
+        ctx.fillStyle = "#F36712";
         ctx.beginPath();
         ctx.arc(x, y, s * 6e-3, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = "#F5F5F7";
+        ctx.fillStyle = "#EDEDEF";
         ctx.beginPath();
         ctx.arc(x, y, s * 22e-4, 0, Math.PI * 2);
         ctx.fill();
       } else if (n.kind === "metric") {
         if (isActive) {
-          ctx.fillStyle = "rgba(255, 60, 0, 0.75)";
+          ctx.fillStyle = "rgba(243, 103, 18, 0.75)";
           ctx.beginPath();
           ctx.arc(x, y, s * 7e-3, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.fillStyle = "#FF6B35";
+        ctx.fillStyle = "#FF8A3D";
         ctx.beginPath();
         ctx.arc(x, y, s * 4e-3, 0, Math.PI * 2);
         ctx.fill();
       } else if (n.kind === "doc") {
         if (isActive) {
-          ctx.fillStyle = "rgba(255, 107, 53, 0.65)";
+          ctx.fillStyle = "rgba(255, 138, 61, 0.65)";
           ctx.beginPath();
           ctx.arc(x, y, s * 65e-4, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.fillStyle = "rgba(255, 138, 80, 0.85)";
+        ctx.fillStyle = "rgba(255, 138, 61, 0.85)";
         ctx.beginPath();
         ctx.arc(x, y, s * 35e-4, 0, Math.PI * 2);
         ctx.fill();

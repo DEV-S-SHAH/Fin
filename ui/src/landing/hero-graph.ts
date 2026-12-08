@@ -1,6 +1,6 @@
 /* FinGraph landing — animated hero background.
    Visualization of flowing financial data streams & neural knowledge graph:
-   Electric Orange-Red (#FF3C00) -> Warm Amber (#FF6B35) connections, company hub,
+   Market green (#F36712) -> light green (#FF8A3D) connections, company hub,
    metric nodes, document nodes, and flowing data packets.
    Paused off-screen; honours prefers-reduced-motion. */
 
@@ -107,9 +107,9 @@ export class HeroGraph {
 
     // background neural wave paths
     this.waves = [
-      { yRatio: 0.38, freq: 0.0018, amp: 28, speed: 0.45, color: "rgba(255, 60, 0, 0.04)" },
-      { yRatio: 0.52, freq: 0.0014, amp: 36, speed: 0.35, color: "rgba(255, 107, 53, 0.03)" },
-      { yRatio: 0.65, freq: 0.0020, amp: 30, speed: 0.55, color: "rgba(255, 60, 0, 0.035)" },
+      { yRatio: 0.38, freq: 0.0018, amp: 28, speed: 0.45, color: "rgba(243, 103, 18, 0.04)" },
+      { yRatio: 0.52, freq: 0.0014, amp: 36, speed: 0.35, color: "rgba(255, 138, 61, 0.03)" },
+      { yRatio: 0.65, freq: 0.0020, amp: 30, speed: 0.55, color: "rgba(243, 103, 18, 0.035)" },
     ];
   }
 
@@ -243,15 +243,15 @@ export class HeroGraph {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    // 1. static hairline connection with orange-red gradient for every edge
+    // 1. static hairline connection with green gradient for every edge
     for (const e of this.edges) {
       const a = { x: this.nodeX(e.a, cx, s, pxn), y: this.nodeY(e.a, cy, s, pyn) };
       const b = { x: this.nodeX(e.b, cx, s, pxn), y: this.nodeY(e.b, cy, s, pyn) };
       const { p } = sampleEdge(a, b);
 
       const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-      grad.addColorStop(0, "rgba(255, 60, 0, 0.14)");   // Electric Orange-Red
-      grad.addColorStop(1, "rgba(255, 107, 53, 0.11)");   // Warm Coral Amber
+      grad.addColorStop(0, "rgba(243, 103, 18, 0.14)");   // Market green
+      grad.addColorStop(1, "rgba(255, 138, 61, 0.11)");   // Light green
       ctx.strokeStyle = grad;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -259,7 +259,7 @@ export class HeroGraph {
       ctx.stroke();
     }
 
-    // 2. flowing data packets / energy traveling along connections (Orange-Red -> Warm Amber)
+    // 2. flowing data packets / energy traveling along connections (green -> light green)
     const dash = Math.min(6, Math.max(2, s * 0.008));
     const gap = dash * 5;
     ctx.setLineDash([dash, gap]);
@@ -271,8 +271,8 @@ export class HeroGraph {
       ctx.lineDashOffset = e.direction * (flow * (dash + gap));
 
       const flowGrad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-      flowGrad.addColorStop(0, "rgba(255, 60, 0, 0.35)");   // Electric Orange-Red
-      flowGrad.addColorStop(1, "rgba(255, 107, 53, 0.42)");   // Warm Amber
+      flowGrad.addColorStop(0, "rgba(243, 103, 18, 0.35)");   // Market green
+      flowGrad.addColorStop(1, "rgba(255, 138, 61, 0.42)");   // Light green
       ctx.strokeStyle = flowGrad;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -282,10 +282,10 @@ export class HeroGraph {
     ctx.setLineDash([]);
 
     // 3. Graph nodes:
-    //    Company nodes -> Electric Orange-Red (#FF3C00)
-    //    Metric nodes  -> Warm Amber (#FF6B35)
-    //    Document/evidence nodes -> Soft Coral (rgba(255, 138, 80, 0.6))
-    //    Active/closest node -> Brighter orange-red glow
+    //    Company nodes -> Market green (#F36712)
+    //    Metric nodes  -> Light green (#FF8A3D)
+    //    Document/evidence nodes -> Light green (rgba(255, 138, 61, 0.6))
+    //    Active/closest node -> Brighter green glow
     let closestNode = null;
     let closestDist = Infinity;
     if (this.interactive && !this.reduced) {
@@ -308,50 +308,50 @@ export class HeroGraph {
       const isActive = n === closestNode;
 
       if (n.kind === "company") {
-        // Company Node: Electric Orange-Red (#FF3C00) with subtle breath glow
+        // Company Node: Market green (#F36712) with subtle breath glow
         const pulse = Math.sin(this.time * 1.3 + n.o * 6.28) * 0.5 + 0.5;
         // Outer soft glow
         const glowRad = s * 0.018 + pulse * s * 0.007;
         const glow = ctx.createRadialGradient(x, y, 0, x, y, glowRad);
-        glow.addColorStop(0, "rgba(255, 60, 0, 0.35)");
-        glow.addColorStop(1, "rgba(255, 60, 0, 0)");
+        glow.addColorStop(0, "rgba(243, 103, 18, 0.35)");
+        glow.addColorStop(1, "rgba(243, 103, 18, 0)");
         ctx.fillStyle = glow;
         ctx.beginPath();
         ctx.arc(x, y, glowRad, 0, Math.PI * 2);
         ctx.fill();
 
         // Inner core
-        ctx.fillStyle = "#FF3C00";
+        ctx.fillStyle = "#F36712";
         ctx.beginPath();
         ctx.arc(x, y, s * 0.006, 0, Math.PI * 2);
         ctx.fill();
 
         // Center dot
-        ctx.fillStyle = "#F5F5F7";
+        ctx.fillStyle = "#EDEDEF";
         ctx.beginPath();
         ctx.arc(x, y, s * 0.0022, 0, Math.PI * 2);
         ctx.fill();
       } else if (n.kind === "metric") {
-        // Metric Node: Warm Amber (#FF6B35)
+        // Metric Node: Light green (#FF8A3D)
         if (isActive) {
-          ctx.fillStyle = "rgba(255, 60, 0, 0.75)";
+          ctx.fillStyle = "rgba(243, 103, 18, 0.75)";
           ctx.beginPath();
           ctx.arc(x, y, s * 0.007, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.fillStyle = "#FF6B35";
+        ctx.fillStyle = "#FF8A3D";
         ctx.beginPath();
         ctx.arc(x, y, s * 0.004, 0, Math.PI * 2);
         ctx.fill();
       } else if (n.kind === "doc") {
-        // Document/evidence node: Soft Coral (#FF8A50)
+        // Document/evidence node: Light green (#FF8A3D)
         if (isActive) {
-          ctx.fillStyle = "rgba(255, 107, 53, 0.65)";
+          ctx.fillStyle = "rgba(255, 138, 61, 0.65)";
           ctx.beginPath();
           ctx.arc(x, y, s * 0.0065, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.fillStyle = "rgba(255, 138, 80, 0.85)";
+        ctx.fillStyle = "rgba(255, 138, 61, 0.85)";
         ctx.beginPath();
         ctx.arc(x, y, s * 0.0035, 0, Math.PI * 2);
         ctx.fill();

@@ -41,7 +41,7 @@ import logging
 import calendar as _calendar
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from itertools import combinations
 from typing import Any, Optional
@@ -738,6 +738,9 @@ class ResolvedAnswer:
     graded: GradedAnswer
     operation: str
     facts: list[Fact]
+    #: A change between two periods as a table, for a page to lay out. It only
+    #: regroups figures ``text`` states; ``text`` is what is graded.
+    comparison: Optional[dict[str, Any]] = None
 
 
 def _fmt(v: float) -> str:
@@ -819,6 +822,7 @@ class _EvidenceBuilder:
         self.edges: list[dict[str, Any]] = []
         self._metric_tag: dict[str, str] = {}
         self._filings: set[str] = set()
+        self.comparison: Optional[dict[str, Any]] = None
 
     def tag(self, f: Fact) -> str:
         if f.filing_id not in self._filings:
@@ -1129,6 +1133,19 @@ def _compose(fq: FactQuery, facts: list[Fact], ev: _EvidenceBuilder) -> tuple[Op
             f"The change is {_fmt(b.value)} - {_fmt(a.value)} = "
             f"{'-' if diff < 0 else ''}{_fmt(abs(diff))}, or {pct:+.1f}% [{_tags(ta, tb)}]."
         )
+        moved = f"{verb} {abs(pct):.1f}%" if diff else verb
+        period = lambda f: _period_label(f).removeprefix("the ")  # noqa: E731
+        ev.comparison = {
+            "headline": f"{label[:1].upper()}{label[1:]} {moved} at {who}.",
+            "label": f"{label[:1].upper()}{label[1:]}",
+            "rows": [{"period": period(f), "value": ev.amt(f), "tags": [t]}
+                     for f, t in ((b, tb), (a, ta))],
+            "change": {
+                "value": f"{'-' if diff < 0 else '+'}{ev.amt(replace(b, value=abs(diff)), like=b)} ({pct:+.1f}%)",
+                "tags": _tags(ta, tb).split(", "),
+            },
+            "calculation": f"{_fmt(b.value)} - {_fmt(a.value)} = {'-' if diff < 0 else ''}{_fmt(abs(diff))}",
+        }
         return text, [a, b]
 
     # lookup
@@ -1516,7 +1533,7 @@ def resolve_fact_answer(
         return None
     return ResolvedAnswer(
         text=text, evidence_refs=refs, nodes=nodes, edges=edges, tag_map=tag_map,
-        graded=graded, operation=fq.operation, facts=used,
+        graded=graded, operation=fq.operation, facts=used, comparison=ev.comparison,
     )
 
 

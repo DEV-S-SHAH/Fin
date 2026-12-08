@@ -32,14 +32,14 @@
 </head>
 
 <body>
-<a class="skip-link" href="#compare-input">Skip to comparison</a>
+<a class="skip-link" href="#workspace">Skip to comparison</a>
 
 <div class="app" id="app" data-view="compare">
 
   <!-- ── topbar ────────────────────────────────────────────────────────── -->
   <header class="topbar">
     <div class="brand">
-      <img class="brand__mark" aria-hidden="true" data-logo src="/static/fingraph-logo.png" alt="FinGraph" width="30" height="30" style="border-radius: 6px;">
+      <img class="brand__mark" aria-hidden="true" data-logo src="/static/fingraph-logo.png" alt="" width="30" height="30" style="border-radius: 6px;">
       <span class="brand__name">FinGraph</span>
       <span class="brand__env" id="schema-chip" hidden></span>
     </div>
@@ -73,7 +73,7 @@
   </header>
 
   <!-- ── workspace ─────────────────────────────────────────────────────── -->
-  <main class="workspace workspace--compare" id="workspace">
+  <main class="workspace workspace--compare" id="workspace" tabindex="-1">
 
     <!-- Comparison selector bar -->
     <section class="compare-bar" id="compare-bar" aria-label="Company comparison selector">
@@ -102,14 +102,14 @@
       <div class="graph-inspector" id="graph-inspector" hidden></div>
 
       <!-- Right-Side Floating Filter & Control Panel with Integrated Search -->
-      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls">
+      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls" inert>
         <div class="side-panel-head">
           <div class="side-panel-title">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
             <span>Graph Filters & Search</span>
           </div>
-          <button class="btn btn--ghost btn--icon side-panel-minimize" id="side-panel-collapse-btn" title="Close filters (Esc)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          <button class="btn btn--ghost btn--icon side-panel-minimize" id="side-panel-collapse-btn" type="button" title="Close filters (Esc)" aria-label="Close filters">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
 
@@ -148,7 +148,7 @@
           <!-- Company Clusters -->
           <div class="side-panel-section">
             <div class="side-panel-section-title">Company Clusters</div>
-            <select id="side-company-select" class="select select--sm">
+            <select id="side-company-select" aria-label="Company" class="select select--sm">
               <option value="ALL" selected>All Companies (Separate Clusters)</option>
             </select>
           </div>
@@ -171,17 +171,17 @@
             
             <div class="side-slider-row">
               <span>Node Scale</span>
-              <input type="range" id="side-node-size" min="0.7" max="1.4" step="0.1" value="1">
+              <input type="range" id="side-node-size" aria-label="Node Scale" min="0.7" max="1.4" step="0.1" value="1">
             </div>
 
             <div class="side-slider-row">
               <span>Link Scale</span>
-              <input type="range" id="side-link-size" min="0.5" max="2.0" step="0.2" value="1">
+              <input type="range" id="side-link-size" aria-label="Link Scale" min="0.5" max="2.0" step="0.2" value="1">
             </div>
 
             <div class="side-slider-row">
               <span>Labels</span>
-              <select id="side-labels-mode" class="select select--sm">
+              <select id="side-labels-mode" aria-label="Labels" class="select select--sm">
                 <option value="smart" selected>Smart</option>
                 <option value="all">All</option>
                 <option value="none">Hover Only</option>
@@ -226,20 +226,20 @@
       </div>
 
       <div class="compare-tabs" role="tablist" aria-label="Comparison views">
-        <button class="tab tab--compare" role="tab" data-tab="comparison" aria-selected="true">Comparison</button>
-        <button class="tab tab--compare" role="tab" data-tab="graph" aria-selected="false">Graph</button>
+        <button class="tab tab--compare" role="tab" id="tab-btn-comparison" aria-controls="tab-comparison" data-tab="comparison" aria-selected="true">Comparison</button>
+        <button class="tab tab--compare" role="tab" id="tab-btn-graph" aria-controls="tab-graph" tabindex="-1" data-tab="graph" aria-selected="false">Graph</button>
       </div>
 
       <div class="tabpanels" id="compare-tabpanels">
-        <div class="tabpanel tabpanel--compare" id="tab-comparison" role="tabpanel" tabindex="0">
+        <div class="tabpanel tabpanel--compare" id="tab-comparison" role="tabpanel" aria-labelledby="tab-btn-comparison" tabindex="0">
           <div class="compare-table-wrapper">
-            <table class="compare-table" id="metrics-table">
+            <table class="compare-table" id="metrics-table" aria-labelledby="compare-title">
               <thead id="metrics-head"></thead>
               <tbody id="metrics-body"></tbody>
             </table>
           </div>
         </div>
-        <div class="tabpanel tabpanel--compare" id="tab-graph" role="tabpanel" tabindex="0" hidden>
+        <div class="tabpanel tabpanel--compare" id="tab-graph" role="tabpanel" aria-labelledby="tab-btn-graph" tabindex="0" hidden>
           <p class="compare-graph-note">The graph on the left shows the relationship network for the selected companies. Use the graph filters to explore.</p>
         </div>
       </div>

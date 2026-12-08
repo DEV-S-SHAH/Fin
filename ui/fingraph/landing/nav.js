@@ -15,7 +15,9 @@ function initNavPanel() {
     link.addEventListener("click", () => setOpen(false));
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !panel.hidden) setOpen(false);
+    if (event.key !== "Escape" || panel.hidden) return;
+    setOpen(false);
+    toggle.focus();
   });
 }
 function initNavAnchors() {

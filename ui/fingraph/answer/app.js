@@ -26,7 +26,8 @@ import {
   savePref,
   toast,
   typeColor,
-  stampLogos
+  stampLogos,
+  comboKeys
 } from "/static/util.js";
 const processOk = true;
 const processNote = "";
@@ -210,6 +211,7 @@ class AnswerApp {
   }
   #renderEntities() {
     const host = clear($("entity-list"));
+    $("entity-search")?.removeAttribute("aria-activedescendant");
     const term = (this.entityTerm || "").toLowerCase();
     const rows = state.entities.filter((entity) => {
       if (!term) return true;
@@ -225,7 +227,8 @@ class AnswerApp {
       const type = entity.entity_type || "";
       const isSelected = state.selected === entity.id;
       const labelHint = entity.label_hint ? ` \xB7 ${entity.label_hint}` : "";
-      const item = el("li", {}, el("button", {
+      const item = el("li", { role: "presentation" }, el("button", {
+        id: `entity-option-${entity.id}`,
         class: "entity",
         type: "button",
         role: "option",
@@ -717,19 +720,8 @@ class AnswerApp {
       search(input.value.trim().toLowerCase());
     });
     input.addEventListener("keydown", (event) => {
-      const rows = [...$("entity-list").querySelectorAll(".entity")];
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        if (!rows.length) return;
-        event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        const activeIdx = rows.indexOf(document.activeElement);
-        const next = Math.max(0, Math.min(rows.length - 1, (activeIdx === -1 ? -1 : activeIdx) + step));
-        rows[next]?.focus();
-      } else if (event.key === "Enter" && rows.length) {
-        event.preventDefault();
-        const activeIdx = rows.indexOf(document.activeElement);
-        (activeIdx === -1 ? rows[0] : rows[activeIdx]).click();
-      } else if (event.key === "Escape") {
+      comboKeys(event, input, [...$("entity-list").querySelectorAll(".entity")]);
+      if (event.key === "Escape") {
         event.preventDefault();
         this.closeSearch();
         input.blur();
@@ -880,6 +872,7 @@ class AnswerApp {
     for (const tab of document.querySelectorAll(".tab[data-tab]")) {
       const on = tab.dataset.tab === name;
       tab.setAttribute("aria-selected", on ? "true" : "false");
+      tab.tabIndex = on ? 0 : -1;
     }
     for (const panel of document.querySelectorAll(".tabpanel")) {
       panel.hidden = panel.id !== `tab-${name}`;
@@ -891,7 +884,7 @@ class AnswerApp {
     savePref("view", view);
     $("app").dataset.view = view;
     for (const button of $("mobile-nav").querySelectorAll("button")) {
-      button.setAttribute("aria-selected", button.dataset.view === view ? "true" : "false");
+      button.setAttribute("aria-pressed", button.dataset.view === view ? "true" : "false");
     }
   }
   resizePanel(delta) {

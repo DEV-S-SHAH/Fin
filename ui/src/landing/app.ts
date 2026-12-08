@@ -2,20 +2,12 @@
 
 import { h, stampLogos } from "./components.js";
 import { initNavPanel, initNavAnchors, initNavSpy, initReveal } from "./nav.js";
-import { gradientBars } from "./gradient-bars.js";
 import { initMarkets } from "./markets.js";
 import { initTextLoop } from "./text-loop.js";
 import { initHeroDemo } from "./hero-demo.js";
 import { initLiveData, initInView } from "./live-data.js";
 
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-/* ── ambient gradient-bar floor ───────────────────────────────────────────── */
-function initGradientBars() {
-  const root = document.getElementById("gradient-bars");
-  if (!root) return;
-  gradientBars(root);
-}
 
 /* ── billing toggle ───────────────────────────────────────────────────────── */
 const BILLING_NOTES = {
@@ -108,7 +100,6 @@ function start() {
     if (hero) hero.classList.add("hero--ready");
   }
   initNavScroll();
-  initGradientBars();
   initMarkets();
   initBillingToggle();
   initTextLoop();

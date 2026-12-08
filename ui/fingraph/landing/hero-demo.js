@@ -73,8 +73,8 @@ function initHeroDemo() {
   };
   pauseBtn?.addEventListener("click", () => {
     paused = !paused;
-    pauseBtn.setAttribute("aria-pressed", String(paused));
-    pauseBtn.setAttribute("aria-label", paused ? "Play the demo" : "Pause the demo");
+    pauseBtn.setAttribute("aria-label", paused ? "Play animations" : "Pause animations");
+    document.documentElement.classList.toggle("motion-paused", paused);
     root.classList.toggle("is-paused", paused);
     wake();
   });

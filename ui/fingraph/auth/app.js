@@ -58,10 +58,14 @@ function initStars() {
       if (s.y < -2) s.y = h + 2;
     }
     ctx.globalAlpha = 1;
-    raf = requestAnimationFrame(frame);
+    if (t < 5e3) raf = requestAnimationFrame(frame);
   }
   resize();
-  window.addEventListener("resize", resize, { passive: true });
+  window.addEventListener("resize", () => {
+    resize();
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(frame);
+  }, { passive: true });
   raf = requestAnimationFrame(frame);
 }
 function showNotice(message) {

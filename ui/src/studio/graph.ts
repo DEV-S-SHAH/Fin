@@ -26,6 +26,10 @@
 
 import { svgEl, prettyType, escapeHtml, $, typeColor as utilTypeColor } from "./util.js";
 
+/** Which way a relationship points from the node being described. */
+const directionIcon = (outgoing) =>
+  `<svg class="rel-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${outgoing ? "M5 12h14M13 6l6 6-6 6" : "M19 12H5M11 6l-6 6 6 6"}"/></svg><span class="sr-only">${outgoing ? "to" : "from"}</span>`;
+
 export const FLASH_MS = 1500;
 export const FLOW_MS = 2000;
 
@@ -76,7 +80,7 @@ const DRAG_CLEARANCE = 6;
 
 /* Companies carry the brand accent; every other node takes its type's colour.
  * The palette itself lives in util.js so the graph and every legend agree. */
-const ACCENT = "#FF3C00";
+const ACCENT = "#F36712";
 
 function typeColor(nodeOrType) {
   const type = typeof nodeOrType === "string" ? nodeOrType : nodeOrType?.type;
@@ -139,7 +143,7 @@ function linkDistance(relation) {
 /* Label geometry, shared by the layout and the label placer so the spacing a
  * node is given and the space its caption is assumed to need cannot drift
  * apart. */
-const LABEL_CHAR_W = 6.1;
+const LABEL_CHAR_W = 6.4;
 const LABEL_PAD = 10;
 
 function labelText(name) {
@@ -694,7 +698,10 @@ export class GraphView {
   openSidePanel() {
     if (!this.sidePanelEl) return;
     this.sidePanelEl.classList.remove("is-collapsed");
+    this.sidePanelEl.inert = false;
+    const fromFab = document.activeElement === this.filterFabEl;
     if (this.filterFabEl) this.filterFabEl.hidden = true;
+    if (fromFab) this.sidePanelEl.querySelector("button")?.focus();
     $("g-filter-btn")?.setAttribute("aria-pressed", "true");
     const legend = $("legend");
     if (legend) legend.style.display = "none";
@@ -702,13 +709,15 @@ export class GraphView {
 
   closeSidePanel() {
     if (!this.sidePanelEl) return;
+    const hadFocus = this.sidePanelEl.contains(document.activeElement);
     this.sidePanelEl.classList.add("is-collapsed");
+    this.sidePanelEl.inert = true;
     if (this.filterFabEl) this.filterFabEl.hidden = false;
+    if (hadFocus) this.filterFabEl?.focus();
     $("g-filter-btn")?.setAttribute("aria-pressed", "false");
+    // Lift the panel's override only: the legend's own `hidden` says whether it shows.
     const legend = $("legend");
-    if (legend && $("g-legend-toggle")?.getAttribute("aria-pressed") === "true") {
-      legend.style.display = "";
-    }
+    if (legend) legend.style.display = "";
   }
 
   /** Reveal the entity search inside the side panel and focus its input. */
@@ -1182,11 +1191,7 @@ export class GraphView {
     const tx = width / 2 - ((minX + maxX) / 2) * k;
     const ty = height / 2 - ((minY + maxY) / 2) * k;
 
-    d3.select(this.canvas)
-      .transition()
-      .duration(700)
-      .ease(d3.easeCubicOut)
-      .call(this.zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(k));
+    this.#setViewSmooth(tx, ty, k);
   }
 
   /** Drop the answer filter and return to the full graph. */
@@ -2438,6 +2443,17 @@ export class GraphView {
       // transition can run; pointer-events are already disabled.
       .style("display", null)
       .style("opacity", (d) => (d.labelVisible ? null : 0));
+
+    // A relationship caption gives way to a node name it would print over; the
+    // edge tooltip still names the relationship.
+    const taken = this.layerNodes.selectAll("text.g-node-label").nodes()
+      .filter((t: any) => t.style.opacity !== "0")
+      .map((t: any) => t.getBoundingClientRect());
+    this.layerEdgeLabels.selectAll("text.g-edge-label").style("opacity", function (this: any) {
+      const a = this.getBoundingClientRect();
+      const hit = taken.some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+      return hit ? 0 : null;
+    });
   }
 
   #applyView() {
@@ -2599,7 +2615,7 @@ export class GraphView {
       const isOut = l.source.id === node.id;
       return `
         <li class="inspector-rel-item" data-id="${other.id}">
-          <span class="inspector-rel-tag">${isOut ? "→" : "←"} ${escapeHtml(l.relation)}</span>
+          <span class="inspector-rel-tag">${directionIcon(isOut)} ${escapeHtml(l.relation)}</span>
           <span class="inspector-rel-name">${escapeHtml(other.name)}</span>
         </li>
       `;
@@ -2610,8 +2626,8 @@ export class GraphView {
         <div class="inspector-title-row">
           <span class="chip chip--dot" style="color: ${node.nodeColor || typeColor(node.type)}">${escapeHtml(prettyType(node.type))}</span>
           <h3 class="inspector-title">${escapeHtml(node.name)}</h3>
-          <button class="btn btn--ghost btn--icon inspector-close" id="inspector-close" title="Close details (Esc)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          <button class="btn btn--ghost btn--icon inspector-close" id="inspector-close" title="Close details (Esc)" aria-label="Close details">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
       </div>
@@ -2688,7 +2704,7 @@ export class GraphView {
           <span class="chip chip--dot">${escapeHtml(l_rel(link))}</span>
           <h3 class="inspector-title">Relationship</h3>
           <button class="btn btn--ghost btn--icon inspector-close" id="inspector-close" title="Close details (Esc)" aria-label="Close details">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
       </div>
@@ -3334,7 +3350,7 @@ export class GraphView {
       .slice(0, 5)
       .map((l) => {
         const other = l.source.id === node.id ? l.target : l.source;
-        return `<div>${l.source.id === node.id ? "→" : "←"} ${l.relation}: ${escapeHtml(other.name)}</div>`;
+        return `<div>${directionIcon(l.source.id === node.id)} ${escapeHtml(l.relation)}: ${escapeHtml(other.name)}</div>`;
       })
       .join("");
 
@@ -3373,6 +3389,8 @@ export class GraphView {
 
   /** Smoothly animate the camera to a new view using d3 transitions. */
   #setViewSmooth(x, y, k, duration = 700) {
+    // A hidden canvas (the phone's Chat tab) has no size, and d3 interpolates that to NaN.
+    if (!this.canvas.getBoundingClientRect().width) return this.#setView(x, y, k);
     const clamped = Math.max(0.08, Math.min(4, k));
     this.view = { x, y, k: clamped };
     d3.select(this.canvas)

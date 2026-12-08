@@ -783,8 +783,9 @@ def resolved_payload(
     # method on the legacy one; read whichever this timer has.
     raw = getattr(timer, "elapsed_ms", 0.0)
     elapsed_ms = float(raw() if callable(raw) else raw)
+    layout = {"comparison": resolved.comparison} if resolved.comparison else {}
     return answer_outcome(
-        question, text, route="KNOWN", ticker=ticker, graded=graded,
+        question, text, route="KNOWN", ticker=ticker, graded=graded, **layout,
         evidence=resolved.evidence_refs, tag_map=resolved.tag_map, timer=timer,
         graph={
             "seeds": seeds,

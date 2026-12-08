@@ -24,8 +24,7 @@ import { ThinkingView } from "./thinking.js";
 import { set, setCollection, state, subscribe } from "./store.js";
 import {
   $, announce, clear, debounce, el, fmtNumber, loadPref, prettyType,
-  savePref, toast, typeColor, stampLogos,
-} from "./util.js";
+  savePref, toast, typeColor, stampLogos, comboKeys } from "./util.js";
 
 /* ── Thinking panel: live pipeline steps above each answer ────────────────── */
 /* Imported from ./thinking.js; it keeps the old ExecutionCard interface. */
@@ -241,7 +240,7 @@ class App {
     $("ask-btn").disabled = false;
     $("qa-input").placeholder = blocked
       ? "No model key: figures, company profiles and concepts still work"
-      : "Ask about a company's filings, e.g. Apple's net sales in fiscal 2025";
+      : "Ask about filings…";
     $("keypanel").hidden = !blocked;
     if (!blocked) return;
 
@@ -310,6 +309,7 @@ class App {
 
   #renderEntities() {
     const host = clear($("entity-list"));
+    $("entity-search")?.removeAttribute("aria-activedescendant");
     const term = (this.entityTerm || "").toLowerCase();
     /* The server already filtered on `term`; this is a second, local pass so
      * the highlighting and the count reflect what is actually on screen, and so
@@ -336,7 +336,8 @@ class App {
       const type = entity.entity_type || "";
       const isSelected = state.selected === entity.id;
       const labelHint = entity.label_hint ? ` · ${entity.label_hint}` : "";
-      const item = el("li", {}, el("button", {
+      const item = el("li", { role: "presentation" }, el("button", {
+        id: `entity-option-${entity.id}`,
         class: "entity",
         type: "button",
         role: "option",
@@ -541,6 +542,7 @@ class App {
     this.finished = false;
     this.heldFollowups = null;
     set({ busy: true, question, streaming: "" });
+    announce("Searching the filings");
     try {
       savePref("lastQuestion", question);
       this.#setAskLabel(true);
@@ -651,16 +653,21 @@ class App {
     if (r.started) return;
     r.started = true;
     const gate = this.executionCard?.handleTokenEvent?.() || Promise.resolve();
-    r.idle = Promise.resolve(gate).then(() => this.#pump(r));
+    // A comparison is shown as its table once the answer is complete.
+    r.idle = r.tabled ? Promise.resolve(gate) : Promise.resolve(gate).then(() => this.#pump(r));
   }
 
   #pump(r) {
     return new Promise<void>((resolve) => {
-      const frame = () => {
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      let next = 0;
+      const frame = (now = 0) => {
         if (r.cancelled || r !== this.reveal) return resolve();
-        if (r.buffer) {
+        if (r.buffer && now < next) { /* the next word is not due yet */ }
+        else if (r.buffer) {
+          next = now + 35;
           const words = r.buffer.split(/(?<=\s)/);
-          const take = Math.max(2, Math.ceil(words.length / 24));
+          const take = still ? words.length : Math.max(1, Math.ceil(words.length / 60));
           const chunk = words.slice(0, take).join("");
           r.buffer = r.buffer.slice(chunk.length);
           set({ streaming: state.streaming + chunk });
@@ -711,6 +718,11 @@ class App {
       this.executionCard?.handleReasoning?.(data.text, data.model);
       return;
     }
+    if (type === "comparison") {
+      (this.reveal || this.#newReveal()).tabled = true;
+      return;
+    }
+
     if (type === "token") {
       this.#queueToken(data.token ?? "");
       return;
@@ -1130,20 +1142,8 @@ class App {
      * and pressed Return meant. Escape puts the box away and gives the graph
      * back. */
     input.addEventListener("keydown", (event) => {
-      const rows = [...$("entity-list").querySelectorAll(".entity")];
-
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        if (!rows.length) return;
-        event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        const activeIdx = rows.indexOf(document.activeElement);
-        const next = Math.max(0, Math.min(rows.length - 1, (activeIdx === -1 ? -1 : activeIdx) + step));
-        rows[next]?.focus();
-      } else if (event.key === "Enter" && rows.length) {
-        event.preventDefault();
-        const activeIdx = rows.indexOf(document.activeElement);
-        (activeIdx === -1 ? rows[0] : rows[activeIdx]).click();
-      } else if (event.key === "Escape") {
+      comboKeys(event, input, [...$("entity-list").querySelectorAll(".entity")]);
+      if (event.key === "Escape") {
         event.preventDefault();
         this.closeSearch();
         input.blur();
@@ -1246,7 +1246,10 @@ class App {
     document.querySelectorAll("[data-history-toggle]").forEach((btn) => btn.addEventListener("click", () => {
       const collapsed = !$("app").classList.contains("is-history-collapsed");
       this.#setHistoryCollapsed(collapsed);
-      if (!this.#historyIsDrawer()) savePref("historyCollapsed", collapsed);
+      if (this.#historyIsDrawer()) return;
+      savePref("historyCollapsed", collapsed);
+      // The pressed button is hidden now; focus its counterpart.
+      $(collapsed ? "history-expand" : "history-toggle").focus();
     }));
     /* A tap on the dimmed backdrop (the workspace itself, behind the open
      * drawer) or Escape closes the drawer. */
@@ -1353,7 +1356,7 @@ class App {
     savePref("view", view);
     $("app").dataset.view = view;
     for (const button of $("mobile-nav").querySelectorAll("button")) {
-      button.setAttribute("aria-selected", button.dataset.view === view ? "true" : "false");
+      button.setAttribute("aria-pressed", button.dataset.view === view ? "true" : "false");
     }
     // A graph laid out while its tab was hidden had no size to fit to; fit it
     // once it is on screen, or the nodes sit off the edge of a phone.
@@ -1411,6 +1414,8 @@ class App {
   }
 
   #setHistoryCollapsed(collapsed) {
+    // Closing the drawer must not strand focus inside the hidden panel.
+    if (collapsed && this.#historyIsDrawer() && $("history").contains(document.activeElement)) $("history-toggle-top").focus();
     $("app").classList.toggle("is-history-collapsed", collapsed);
     document.querySelectorAll("[data-history-toggle]").forEach((btn) => btn.setAttribute("aria-expanded", collapsed ? "false" : "true"));
     requestAnimationFrame(() => this.graph.fit());

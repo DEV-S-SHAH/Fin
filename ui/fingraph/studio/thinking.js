@@ -15,8 +15,26 @@ const TICKER_TITLES = {
 };
 const GENERAL_TITLES = {
   routing: "Understanding the question",
-  synthesis: "Answering directly, no graph search needed"
+  synthesis: "Answering directly, no graph search needed",
+  grading: "Checking how each sentence is sourced"
 };
+const REASONS = {
+  routing: "The company named in the question decides which filings may be read.",
+  fetching: "This company is not in the graph yet, so its filing is fetched from SEC EDGAR.",
+  extraction: "Facts are taken from the fetched filing so that each one can be quoted and cited.",
+  stitching: "The new facts are added to this company's part of the graph only.",
+  traversal: "The answer may only use what is found here.",
+  synthesis: "The answer is built from the evidence found above, and keeps its citations.",
+  grading: "Each sentence is checked against only the evidence it cites."
+};
+const GENERAL_REASONS = {
+  routing: "The question is checked for a company, period or filed figure before any filing is read.",
+  synthesis: "No filing is needed, so the answer is marked as outside the filings.",
+  grading: "Each sentence is labelled by where it comes from."
+};
+function stepReason(key, route) {
+  return route === "GENERAL" && GENERAL_REASONS[key] || REASONS[key] || "";
+}
 const ROUTE_PLAN = {
   GENERAL: ["routing", "synthesis"],
   KNOWN: ["routing", "traversal", "synthesis"],
@@ -58,15 +76,21 @@ function questionGist(question) {
   const cut = flat.length > GIST_MAX - 2 ? `${flat.slice(0, GIST_MAX - 3).trimEnd()}\u2026` : flat;
   return `\u201C${cut}\u201D`;
 }
-const STEP_LABELS = {
-  routing: "Route",
-  fetching: "SEC EDGAR",
-  extraction: "Extract",
-  stitching: "Stitch",
-  traversal: "Retrieve",
-  synthesis: "Synthesize",
-  grading: "Verify"
+const svg = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const STEP_ICONS = {
+  routing: svg('<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>'),
+  fetching: svg('<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>'),
+  extraction: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'),
+  stitching: svg('<path d="M10 13a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-1.6 1.6"/><path d="M14 11a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7l1.6-1.6"/>'),
+  traversal: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>'),
+  synthesis: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
+  grading: svg('<path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6z"/><path d="m9 12 2 2 4-4"/>')
 };
+const MAX_DOCS = 5;
+function docLabel(source) {
+  const label = String(source || "").split(",").slice(0, 2).map((p) => p.trim()).filter(Boolean).join(" \xB7 ");
+  return label.includes("\u2026") ? "" : label;
+}
 const ROUTES = /* @__PURE__ */ new Set(["KNOWN", "COLD_START", "AMBIGUOUS", "GENERAL"]);
 function parseLine(raw) {
   const text = String(raw ?? "").trim();
@@ -109,7 +133,7 @@ function foldsOnDone(result = {}, { truncated = false } = {}) {
 function progressText(done, total) {
   return total > 0 ? `${done}/${total}` : "";
 }
-const STEP_MIN_MS = 350;
+const STEP_MIN_MS = 500;
 const TYPE_MIN_MS = 500;
 const TYPE_MAX_MS = 2200;
 const MAX_LINES = 8;
@@ -146,7 +170,6 @@ class ThinkingView {
   route;
   settled;
   slot;
-  star;
   started;
   steps;
   thoughtMs;
@@ -187,8 +210,7 @@ class ThinkingView {
     this.ticker = ticker;
     this.route = route;
     this.question = question;
-    this.star = el("span", { class: "pt-status", "aria-hidden": "true" });
-    this.label = el("span", { class: "think__label", text: "Analyzing" });
+    this.label = el("span", { class: "think__label", text: "Thinking" });
     this.now = el("span", { class: "think__now" });
     this.time = el("span", { class: "think__time" });
     this.head = el("button", {
@@ -197,19 +219,17 @@ class ThinkingView {
       "aria-expanded": "true",
       onclick: () => this.#toggle()
     }, [
-      this.star,
       this.label,
-      this.time,
       this.now,
+      this.time,
       el("span", { class: "think__chev", "aria-hidden": "true", html: ICON_CHEVRON })
     ]);
     this.list = el("ol", { class: "pt-steps" });
     this.flow = el("details", { class: "pt-flow", hidden: true });
-    this.body = el("div", { class: "think__body" }, [this.list, this.flow]);
+    this.body = el("div", { class: "think__body" }, [el("div", { class: "think__inner" }, [this.list, this.flow])]);
     this.root = el("section", {
       class: "think pt is-running is-open",
-      "aria-label": "How this answer was produced",
-      "aria-live": "polite"
+      "aria-label": "How this answer was produced"
     }, [this.head, this.body]);
     clear(this.slot).append(this.root);
     if (!this.instant) {
@@ -363,22 +383,42 @@ class ThinkingView {
   #step(key, state = "active") {
     let step = this.steps.get(key);
     if (step) return step;
-    const call = toolCall(key, this.#ctx());
-    const name = el("span", { class: "pt-name", text: STEP_LABELS[key] || call.name });
-    const args = el("span", { class: "pt-args", text: call.args });
+    const name = el("span", { class: "pt-name" });
+    const args = el("span", { class: "pt-args" });
     const time = el("span", { class: "pt-dur" });
     const out = el("div", { class: "pt-out" });
-    const li = el("li", { class: "pt-step", "data-state": state, title: taskTitle(key, this.#ctx()) }, [
-      el("span", { class: "pt-marker", "aria-hidden": "true" }),
+    const why = el("p", { class: "pt-why" });
+    const call = el("button", {
+      type: "button",
+      class: "pt-call",
+      "aria-expanded": "true",
+      onclick: () => {
+        const open = li.classList.toggle("is-shut") === false;
+        call.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+    }, [
+      el("span", { class: "pt-sig" }, [name, args]),
+      time,
+      el("span", { class: "pt-chev", "aria-hidden": "true", html: ICON_CHEVRON })
+    ]);
+    const li = el("li", { class: "pt-step", "data-state": state }, [
+      el("span", { class: "pt-marker", "aria-hidden": "true", html: STEP_ICONS[key] || STEP_ICONS.routing }),
       el("div", { class: "pt-main" }, [
-        el("div", { class: "pt-call" }, [el("span", { class: "pt-sig" }, [name, args]), time]),
-        out
+        call,
+        el("div", { class: "pt-fold" }, [el("div", { class: "pt-fold__in" }, [why, out])])
       ])
     ]);
-    step = { key, li, name, args, time, out, state, lines: 0 };
+    step = { key, li, name, args, time, why, out, state, lines: 0 };
+    this.#name(step);
     this.steps.set(key, step);
     this.list.append(li);
     return step;
+  }
+  /** The step as a sentence; the first one also quotes the question. */
+  #name(step) {
+    step.name.textContent = taskTitle(step.key, this.#ctx());
+    step.why.textContent = stepReason(step.key, this.route);
+    step.args.textContent = step.key === "routing" && this.question ? toolCall(step.key, this.#ctx()).args : "";
   }
   /** List every planned task as pending, in plan order; started ones keep their place. */
   #setPlan(keys) {
@@ -402,12 +442,7 @@ class ThinkingView {
   #retitle(ticker, force = false) {
     if (!force && (!ticker || ticker === this.ticker)) return;
     if (ticker) this.ticker = ticker;
-    for (const [key, step] of this.steps) {
-      const call = toolCall(key, this.#ctx());
-      step.name.textContent = STEP_LABELS[key] || call.name;
-      step.args.textContent = call.args;
-      step.li.title = taskTitle(key, this.#ctx());
-    }
+    for (const step of this.steps.values()) this.#name(step);
   }
   #setState(step, state) {
     step.state = state;
@@ -430,7 +465,10 @@ class ThinkingView {
         this.pendingProgress = null;
       }
     }
-    if (!this.settled) this.now.textContent = `\xB7 ${taskTitle(key, this.#ctx())}`;
+    if (!this.settled) {
+      this.label.textContent = taskTitle(key, this.#ctx());
+      this.now.textContent = "";
+    }
   }
   #finishStep(key, ms) {
     const step = this.steps.get(key);
@@ -503,6 +541,8 @@ class ThinkingView {
       step.out.insertBefore(step.evidence.box, step.more || step.liveEl || null);
     }
     const box = step.evidence;
+    const doc = ev ? docLabel(ev.source) : "";
+    if (doc) this.#doc(step, doc);
     if (ev) {
       box.n += 1;
       box.mix[ev.provenance] = (box.mix[ev.provenance] || 0) + 1;
@@ -518,6 +558,25 @@ class ThinkingView {
     const total = box.n + box.hidden;
     const mix = Object.entries(box.mix).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(", ");
     box.summary.textContent = `${total} evidence line${total === 1 ? "" : "s"}${mix ? ` \xB7 ${mix}` : ""}${box.hidden ? ` \xB7 first ${box.n} shown` : ""}`;
+  }
+  /** One chip per filing retrieval read, so the reader sees what is being searched. */
+  #doc(step, label) {
+    if (!step.docs) {
+      step.docs = { box: el("div", { class: "pt-docs" }), seen: /* @__PURE__ */ new Set(), more: null };
+      step.out.insertBefore(step.docs.box, step.evidence.box);
+    }
+    const docs = step.docs;
+    if (docs.seen.has(label)) return;
+    docs.seen.add(label);
+    if (docs.seen.size <= MAX_DOCS) {
+      docs.box.append(el("span", { class: "pt-doc" }, [
+        el("span", { class: "pt-doc__icon", "aria-hidden": "true", html: STEP_ICONS.extraction }),
+        el("span", { text: label })
+      ]));
+      return;
+    }
+    if (!docs.more) docs.box.append(docs.more = el("span", { class: "pt-doc pt-doc--more" }));
+    docs.more.textContent = `+${docs.seen.size - MAX_DOCS} more`;
   }
   /** Type `text` into `host` in roughly constant total time. */
   async #type(host, caret, text) {
@@ -561,11 +620,13 @@ class ThinkingView {
     this.time.textContent = "";
     this.#toggle(open);
   }
-  /** "Analyzed in 1.9s", or "Stopped after 0.4s" when the run failed. */
+  /** "Checked in 1.9s · 4 steps", or "Stopped after 0.4s" when the run failed. */
   #settledLabel(word) {
     const time = this.thoughtMs ? fmtMs(this.thoughtMs) : "";
     if (word === "Stopped") return time ? `Stopped after ${time}` : "Stopped";
-    return time ? `Analyzed in ${time}` : "Analysis";
+    const ran = [...this.steps.values()].filter((s) => s.state === "done" || s.state === "failed").length;
+    const steps = `${ran} step${ran === 1 ? "" : "s"}`;
+    return time ? `Checked in ${time} \xB7 ${steps}` : steps;
   }
   #toggle(force) {
     const open = typeof force === "boolean" ? force : !this.root.classList.contains("is-open");
@@ -607,7 +668,7 @@ function reasoningBlock(model, body) {
     body
   ]);
 }
-const ICON_CHEVRON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+const ICON_CHEVRON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
 export {
   ThinkingView,
   foldsOnDone,
@@ -616,6 +677,7 @@ export {
   planFor,
   progressText,
   questionGist,
+  stepReason,
   taskTitle,
   toolCall
 };

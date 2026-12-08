@@ -51,7 +51,7 @@
       </a>
       <!-- only shown below 1180px, where the sidebar is a drawer with no rail -->
       <button id="history-toggle-top" data-history-toggle class="btn btn--ghost btn--icon topbar__collapse" type="button" title="Show or hide chats" aria-controls="history" aria-expanded="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
         <span class="sr-only">Toggle chat history</span>
       </button>
     </div>
@@ -60,6 +60,7 @@
 
   <!-- ── workspace ─────────────────────────────────────────────────────── -->
   <main class="workspace" id="workspace">
+    <h1 class="sr-only">FinGraph Studio</h1>
 
     <!-- far left: chat history (kept in this browser only) -->
     <aside class="panel history" id="history" aria-label="Chat history">
@@ -69,7 +70,7 @@
         <span class="sr-only">Open sidebar</span>
       </button>
       <!-- collapsed: New chat and one folder per space, under the logo -->
-      <nav class="history__railnav" id="history-railnav" aria-label="Spaces (sidebar collapsed)"></nav>
+      <nav class="history__railnav" id="history-railnav" aria-label="Sidebar shortcuts"></nav>
 
       <!-- brand row: same height and divider as the chat panel's header -->
       <div class="history__brand">
@@ -78,7 +79,7 @@
           <span class="brand__name">FinGraph</span>
         </a>
         <button id="history-toggle" data-history-toggle class="history__collapse" type="button" title="Close sidebar" aria-controls="history" aria-expanded="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
           <span class="sr-only">Close sidebar</span>
         </button>
       </div>
@@ -88,10 +89,6 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
           <span>New chat</span>
         </button>
-      </div>
-      <nav class="history__list" id="history-list" aria-label="Spaces and previous chats"></nav>
-      <!-- bottom: search, then the storage note -->
-      <div class="history__bottom">
         <div class="hsearch" role="search">
           <svg class="hsearch__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input id="history-search" class="hsearch__input" type="search" placeholder="Search chats" aria-label="Search chat history" autocomplete="off" spellcheck="false">
@@ -100,8 +97,11 @@
           </button>
           <kbd id="history-search-kbd" class="hsearch__kbd" aria-hidden="true">⌘K</kbd>
         </div>
+      </div>
+      <nav class="history__list" id="history-list" aria-label="Spaces and previous chats"></nav>
+      <!-- bottom: who is signed in -->
+      <div class="history__bottom">
         <div id="history-account" class="history__account" hidden></div>
-        <p class="history__foot">Chats are saved in this browser only.</p>
       </div>
     </aside>
 
@@ -112,7 +112,7 @@
 
       <div class="chat__bottom">
         <div class="keypanel" id="keypanel" hidden>
-          <p class="notice" id="key-note"></p>
+          <p class="notice" id="key-note" role="status"></p>
           <div class="row">
             <input id="key-input" class="input" type="password" placeholder="nvapi-…" autocomplete="off" spellcheck="false" aria-label="NVIDIA API key" style="flex: 1">
             <button type="button" id="key-save" class="btn btn--primary">Use key</button>
@@ -127,13 +127,13 @@
         <form class="composer" id="composer">
           <label class="sr-only" for="qa-input">Your question</label>
           <textarea class="composer__input" id="qa-input" rows="1"
-            placeholder="Ask about a company's filings…" autocomplete="off"></textarea>
+            placeholder="Ask about filings…" autocomplete="off"></textarea>
           <button type="submit" id="ask-btn" class="composer__send" title="Send (Enter)" aria-label="Send">
             <svg class="composer__icon-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <svg class="composer__icon-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>
           </button>
         </form>
-        <p class="chat__foot"><span id="model-chip-inline">…</span> · every answer shows its verdict and sources</p>
+        <p class="chat__foot"><span id="model-chip-inline">…</span></p>
       </div>
     </section>
     <div class="splitter splitter--right" id="split-right" role="separator" aria-orientation="vertical" aria-label="Resize the chat panel" tabindex="0"></div>
@@ -143,10 +143,10 @@
       <svg id="graph-canvas" role="img" aria-label="Force-directed graph of the retrieved entities"></svg>
 
       <div class="graph-toolbar" role="toolbar" aria-label="Graph view controls">
-        <button id="g-zoom-out" class="graph-toolbar__btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-        <button id="g-zoom-in" class="graph-toolbar__btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-        <button id="g-fit" class="graph-toolbar__btn" type="button" title="Fit the whole graph in view">Fit</button>
-        <button id="g-reset" class="graph-toolbar__btn" type="button" title="Reset filters and view">Reset</button>
+        <button id="g-zoom-out" class="graph-toolbar__btn" type="button" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <button id="g-zoom-in" class="graph-toolbar__btn" type="button" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="g-fit" class="graph-toolbar__btn" type="button" title="Fit the whole graph in view" aria-label="Fit the whole graph in view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+        <button id="g-reset" class="graph-toolbar__btn" type="button" title="Reset filters and view" aria-label="Reset filters and view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
         <span class="graph-toolbar__sep" aria-hidden="true"></span>
         <button id="g-connected" class="graph-toolbar__btn" type="button" aria-pressed="false" title="Show only the selected node and what it connects to directly">Connected</button>
         <button id="g-legend-toggle" class="graph-toolbar__btn" type="button" aria-pressed="false" title="Explain node and edge styles">Legend</button>
@@ -169,7 +169,7 @@
       <div class="graph-inspector" id="graph-inspector" hidden></div>
 
       <!-- Right-Side Floating Filter & Control Panel with Integrated Search -->
-      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls">
+      <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls" inert>
         <div class="side-panel-head">
           <div class="side-panel-title">
             <img class="side-panel-logo" src="/static/fingraph-logo.png" alt="" width="22" height="22">
@@ -222,7 +222,7 @@
           <!-- Answer depth -->
           <div class="side-panel-section">
             <div class="side-panel-section-title">Answer depth</div>
-            <select id="hops" class="select select--sm" title="How many hops from the company the retrieval walks">
+            <select id="hops" aria-label="Answer depth" class="select select--sm" title="How many hops from the company the retrieval walks">
               <option value="1">1 hop</option>
               <option value="2" selected>2 hops</option>
               <option value="3">3 hops</option>
@@ -232,7 +232,7 @@
           <!-- Company Clusters -->
           <div class="side-panel-section">
             <div class="side-panel-section-title">Company</div>
-            <select id="side-company-select" class="select select--sm">
+            <select id="side-company-select" aria-label="Company" class="select select--sm">
               <option value="ALL" selected>All companies</option>
             </select>
           </div>
@@ -240,11 +240,11 @@
           <!-- Document type, reporting period, neighbourhood -->
           <div class="side-panel-section">
             <div class="side-panel-section-title">Document type</div>
-            <select id="side-doc-select" class="select select--sm"><option value="ALL">All documents</option></select>
+            <select id="side-doc-select" aria-label="Document type" class="select select--sm"><option value="ALL">All documents</option></select>
           </div>
           <div class="side-panel-section">
             <div class="side-panel-section-title">Reporting period</div>
-            <select id="side-period-select" class="select select--sm"><option value="ALL">All periods</option></select>
+            <select id="side-period-select" aria-label="Reporting period" class="select select--sm"><option value="ALL">All periods</option></select>
           </div>
           <div class="side-panel-section">
             <label class="side-panel-check">
@@ -281,7 +281,7 @@
 
             <div class="side-slider-row">
               <span>Labels</span>
-              <select id="side-labels-mode" class="select select--sm">
+              <select id="side-labels-mode" aria-label="Labels" class="select select--sm">
                 <option value="smart" selected>Smart</option>
                 <option value="all">All</option>
                 <option value="none">On hover</option>
@@ -345,12 +345,12 @@
   </main>
 
   <!-- ── mobile nav ────────────────────────────────────────────────────── -->
-  <nav class="mobile-nav" id="mobile-nav" role="tablist" aria-label="Views">
-    <button role="tab" data-view="ask" aria-selected="true">
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Views">
+    <button type="button" data-view="ask" aria-pressed="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 12a7.5 7.5 0 0 1-11 6.6L4 20l1.4-4.6A7.5 7.5 0 1 1 20 12Z" stroke-linejoin="round"/></svg>
       Chat
     </button>
-    <button role="tab" data-view="graph" aria-selected="false">
+    <button type="button" data-view="graph" aria-pressed="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="6" r="2.5"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M12 8.5 6 14.5M12 8.5l6 6M8.5 17h7"/></svg>
       Graph
     </button>

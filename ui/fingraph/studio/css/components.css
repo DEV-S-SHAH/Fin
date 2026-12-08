@@ -24,7 +24,7 @@
   padding: var(--sp-2) var(--sp-4);
   border-radius: var(--r-md);
   background: var(--accent-strong);
-  color: #030303;
+  color: #0A0A0B;
   font-weight: 600;
   text-decoration: none;
   transition: translate var(--dur) var(--ease);
@@ -92,13 +92,13 @@
 
 /* FinGraph logo (stamped via stampLogos) */
 
-.logo__node--main { fill: var(--primary); filter: drop-shadow(0 0 6px rgba(255, 60, 0, 0.85)); }
+.logo__node--main { fill: var(--primary); filter: drop-shadow(0 0 6px rgba(243, 103, 18, 0.85)); }
 
-.logo__node--sat { fill: var(--primary-2); filter: drop-shadow(0 0 5px rgba(255, 90, 31, 0.75)); }
+.logo__node--sat { fill: var(--primary-2); filter: drop-shadow(0 0 5px rgba(255, 125, 46, 0.75)); }
 
 .logo__node--dot { fill: var(--text); }
 
-.logo__link  { stroke: rgba(255, 60, 0, 0.55); }
+.logo__link  { stroke: rgba(243, 103, 18, 0.55); }
 
 .topbar__stats {
   display: flex;
@@ -196,7 +196,7 @@
 
 .btn__kbd {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--text-faint);
   background: var(--surface-3);
   border-radius: var(--r-xs);
@@ -375,7 +375,7 @@
 
 .chip--ok { color: var(--green); background: var(--green-soft); border-color: transparent; }
 
-.chip--warn { color: var(--amber); background: var(--amber-soft); border-color: transparent; }
+.chip--warn { color: var(--caution); background: var(--caution-soft); border-color: transparent; }
 
 .chip--bad { color: var(--red); background: var(--red-soft); border-color: transparent; }
 
@@ -408,7 +408,7 @@
   background: var(--surface-2);
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   line-height: 1;
 }
 
@@ -502,7 +502,7 @@
 
 .search__loading { position: absolute; right: 30px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--primary); animation: spin 1s linear infinite; }
 
-.search__kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--text-faint); background: rgba(255, 255, 255, 0.05); padding: 1px 4px; border-radius: var(--r-xs); border: 1px solid var(--border); font-family: inherit; font-weight: 500; pointer-events: none; }
+.search__kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 0.6875rem; color: var(--text-faint); background: rgba(255, 255, 255, 0.05); padding: 1px 4px; border-radius: var(--r-xs); border: 1px solid var(--border); font-family: inherit; font-weight: 500; pointer-events: none; }
 
 mark.hit {
   background: var(--primary-soft);
@@ -614,7 +614,7 @@ mark.hit {
   border: 1px solid var(--accent-ring);
   color: var(--primary);
   font-family: var(--font-mono);
-  font-size: 0.78em;
+  font-size: max(0.6875rem, 0.78em);
   font-weight: 600;
   vertical-align: 1px;
   cursor: pointer;
@@ -851,13 +851,13 @@ mark.hit {
   opacity: 0.8;
 }
 
-/* The company hero had a drifting 56px grid and orange bands behind it with no
+/* The company hero had a drifting 56px grid and accent bands behind it with no
    job: removed. The page ground is the flat void. */
 .gradient-mesh { display: none; }
 
 .change-time {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 #mini-chart {
@@ -883,7 +883,7 @@ mark.hit {
   background: var(--primary-soft);
   color: var(--primary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
 }
 
@@ -1013,7 +1013,7 @@ mark.hit {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: var(--shadow-3);
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.5;
   animation: toast-in var(--dur) var(--ease-out);
 }
@@ -1040,6 +1040,7 @@ mark.hit {
 @media (hover: hover) {
   .toast__close:hover { color: var(--text); background: var(--surface-2); }
 }
+.toast__close svg { width: 14px; height: 14px; }
 
 /* Visually hidden */
 

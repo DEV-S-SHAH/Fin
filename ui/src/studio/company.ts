@@ -12,8 +12,7 @@ import {
 import { set, setCollection, state, subscribe } from "/static/store.js";
 import {
   $, announce, clear, debounce, el, fmtNumber, loadPref, prettyType,
-  savePref, toast, typeColor, stampLogos,
-} from "/static/util.js";
+  savePref, toast, typeColor, stampLogos, rovingKeys } from "/static/util.js";
 
 // Chart.js for mini charts - loaded globally from vendor/chart.min.js
 const Chart = (window as any).Chart;
@@ -22,16 +21,16 @@ const Chart = (window as any).Chart;
 const API_BASE = '/api/company';
 const POLL_INTERVAL = 30000; // 30 seconds
 const CHART_COLORS = {
-  up: '#00D4AA',
-  down: '#FF3C00',
+  up: '#16C784',
+  down: '#EA3943',
   grid: 'rgba(255, 255, 255, 0.04)',
   text: 'rgba(255, 255, 255, 0.5)',
   tooltipBg: 'rgba(15, 15, 17, 0.95)',
   tooltipBorder: 'rgba(255, 255, 255, 0.1)',
-  sma20: '#FF3C00',
-  sma50: '#FFB800',
-  sma200: '#00D4AA',
-  bb: 'rgba(255, 60, 0, 0.2)',
+  sma20: '#EDEDEF',
+  sma50: '#A1A1A8',
+  sma200: '#8C8C94',
+  bb: 'rgba(255, 255, 255, 0.2)',
   volume: 'rgba(255, 255, 255, 0.15)'
 };
 
@@ -92,7 +91,7 @@ const showToast = (message, type = 'info') => {
   `;
   toastEl.querySelector('.toast__close').addEventListener('click', () => toastEl.remove());
   container.appendChild(toastEl);
-  setTimeout(() => toastEl.remove(), 5000);
+  if (type !== 'error') setTimeout(() => toastEl.remove(), 5000);
 };
 
 const setLoading = (show) => {
@@ -282,8 +281,8 @@ function renderMiniChart() {
 
   // Gradient area
   const gradient = ctx.createLinearGradient(0, 0, 0, cssHeight);
-  gradient.addColorStop(0, 'rgba(255, 60, 0, 0.3)');
-  gradient.addColorStop(1, 'rgba(255, 60, 0, 0)');
+  gradient.addColorStop(0, 'rgba(243, 103, 18, 0.3)');
+  gradient.addColorStop(1, 'rgba(243, 103, 18, 0)');
 
   ctx.beginPath();
   ctx.moveTo(0, cssHeight);
@@ -468,7 +467,7 @@ function renderFundamentals(data) {
   };
 
   panels.innerHTML = Object.entries(tabs).map(([tabKey, fields]) => `
-    <div class="fund-panel ${tabKey === appState.activeFundTab ? 'active' : ''}" data-tab="${tabKey}" role="tabpanel">
+    <div class="fund-panel ${tabKey === appState.activeFundTab ? 'active' : ''}" data-tab="${tabKey}" role="tabpanel" id="fund-panel-${tabKey}" aria-labelledby="fund-tab-${tabKey}" tabindex="0">
       <div class="fund-grid">
         ${fields.map(f => {
           const val = fundamentals[f.key];
@@ -485,16 +484,21 @@ function renderFundamentals(data) {
     </div>
   `).join('');
 
-  $qa('.fund-tab').forEach(btn => {
-    btn.addEventListener('click', () => {
-      $qa('.fund-tab').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
-      btn.classList.add('active');
-      btn.setAttribute('aria-selected', 'true');
-      $qa('.fund-panel').forEach(p => p.classList.remove('active'));
-      $q(`.fund-panel[data-tab="${btn.dataset.tab}"]`).classList.add('active');
-      appState.activeFundTab = btn.dataset.tab;
+  const tabs_ = $qa('.fund-tab') as any;
+  if (!tabs_[0]?.dataset.wired) {
+    $qa('.fund-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        $qa('.fund-tab').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
+        btn.classList.add('active');
+        btn.setAttribute('aria-selected', 'true');
+        $qa('.fund-panel').forEach(p => p.classList.remove('active'));
+        $q(`.fund-panel[data-tab="${btn.dataset.tab}"]`).classList.add('active');
+        appState.activeFundTab = btn.dataset.tab;
+      });
     });
-  });
+    rovingKeys([...tabs_]);
+    tabs_[0].dataset.wired = 'true';
+  }
 }
 
 function renderNews(data) {
@@ -507,7 +511,7 @@ function renderNews(data) {
   }
 
   list.innerHTML = news.map(item => `
-    <a href="${item.link}" target="_blank" rel="noopener noreferrer" class="news-item" aria-label="${item.title}">
+    <a href="${item.link}" target="_blank" rel="noopener noreferrer" class="news-item">
       ${item.thumbnail ? `<img class="news-item__thumb" src="${item.thumbnail}" alt="" loading="lazy">` : '<div class="news-item__thumb news-item__thumb--placeholder" aria-hidden="true"></div>'}
       <div class="news-item__content">
         <h3 class="news-item__title">${item.title}</h3>
@@ -591,8 +595,11 @@ function renderOverview(data) {
 // ===== Live Data Sync =====
 let pollTimer = null;
 
+let pollPaused = false;
+
 function startPolling(ticker) {
   stopPolling();
+  if (pollPaused) return;
   pollTimer = setInterval(async () => {
     try {
       const res = await fetch(`${API_BASE}/${ticker}`);
@@ -693,6 +700,7 @@ async function loadCompanyData(ticker) {
 
     // Render all sections
     renderCompanyIdentity(appState.data);
+    document.title = `${appState.ticker} - FinGraph`;
     renderLivePrice(appState.data);
     renderMiniChart();
     renderTechnicals(appState.data);
@@ -722,6 +730,13 @@ async function init() {
   });
 
   $q('#ticker-select')?.addEventListener('change', (e) => handleTickerChange(e.target));
+
+  $q('#live-btn')?.addEventListener('click', (event: any) => {
+    pollPaused = !pollPaused;
+    event.currentTarget.setAttribute('aria-pressed', String(pollPaused));
+    if (pollPaused) stopPolling();
+    else if (appState.ticker) startPolling(appState.ticker);
+  });
 
   $q('#refresh-btn')?.addEventListener('click', () => {
     if (appState.ticker) loadCompanyData(appState.ticker);

@@ -13,8 +13,7 @@ import { GraphView } from "/static/graph.js";
 import { set, setCollection, state, subscribe } from "/static/store.js";
 import {
   $, announce, clear, debounce, el, fmtNumber, loadPref, prettyType,
-  savePref, toast, typeColor, stampLogos, md,
-} from "/static/util.js";
+  savePref, toast, typeColor, stampLogos, md, comboKeys, rovingKeys } from "/static/util.js";
 
 // Default comparison tickers
 const DEFAULT_TICKERS = ["AAPL", "MSFT", "NVDA"];
@@ -143,6 +142,7 @@ class CompareApp {
 
   #renderEntities() {
     const host = clear($("entity-list"));
+    $("entity-search")?.removeAttribute("aria-activedescendant");
     const term = (this.entityTerm || "").toLowerCase();
     const rows = state.entities.filter((entity) => {
       if (!term) return true;
@@ -166,7 +166,8 @@ class CompareApp {
       const type = entity.entity_type || "";
       const isSelected = state.selected === entity.id;
       const labelHint = entity.label_hint ? ` · ${entity.label_hint}` : "";
-      const item = el("li", {}, el("button", {
+      const item = el("li", { role: "presentation" }, el("button", {
+        id: `entity-option-${entity.id}`,
         class: "entity",
         type: "button",
         role: "option",
@@ -282,7 +283,7 @@ class CompareApp {
 
   async #runComparison() {
     const tickers = [...this.selectedTickers];
-    if (tickers.length === 0) return;
+    if (tickers.length === 0) return toast("select a company first", "bad");
     const run = ++this.run;
     this.results = [];
     const cells = this.#renderGrid(tickers);
@@ -413,20 +414,8 @@ class CompareApp {
     });
 
     input.addEventListener("keydown", (event) => {
-      const rows = [...$("entity-list").querySelectorAll(".entity")];
-
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        if (!rows.length) return;
-        event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        const activeIdx = rows.indexOf(document.activeElement);
-        const next = Math.max(0, Math.min(rows.length - 1, (activeIdx === -1 ? -1 : activeIdx) + step));
-        rows[next]?.focus();
-      } else if (event.key === "Enter" && rows.length) {
-        event.preventDefault();
-        const activeIdx = rows.indexOf(document.activeElement);
-        (activeIdx === -1 ? rows[0] : rows[activeIdx]).click();
-      } else if (event.key === "Escape") {
+      comboKeys(event, input, [...$("entity-list").querySelectorAll(".entity")]);
+      if (event.key === "Escape") {
         event.preventDefault();
         this.closeSearch();
         input.blur();
@@ -497,6 +486,7 @@ class CompareApp {
     for (const tab of document.querySelectorAll(".tab--compare[data-tab]") as any) {
       tab.addEventListener("click", () => this.#showCompareTab(tab.dataset.tab));
     }
+    rovingKeys([...document.querySelectorAll(".tab--compare[data-tab]")]);
 
     document.addEventListener("keydown", (event: any) => {
       if (event.key === "/" && event.target.tagName !== "INPUT" && event.target.tagName !== "TEXTAREA" && !event.metaKey && !event.ctrlKey) {

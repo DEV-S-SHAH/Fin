@@ -1,17 +1,11 @@
 // GENERATED from ui/src/landing/app.ts - edit the .ts, then run `npm run build` in ui/.
 import { stampLogos } from "./components.js";
 import { initNavPanel, initNavAnchors, initNavSpy, initReveal } from "./nav.js";
-import { gradientBars } from "./gradient-bars.js";
 import { initMarkets } from "./markets.js";
 import { initTextLoop } from "./text-loop.js";
 import { initHeroDemo } from "./hero-demo.js";
 import { initLiveData, initInView } from "./live-data.js";
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-function initGradientBars() {
-  const root = document.getElementById("gradient-bars");
-  if (!root) return;
-  gradientBars(root);
-}
 const BILLING_NOTES = {
   free: { monthly: "Free forever", yearly: "Free forever" },
   pro: { monthly: "Billed monthly", yearly: "Billed yearly \u2014 2 months free" },
@@ -85,7 +79,6 @@ function start() {
     if (hero) hero.classList.add("hero--ready");
   }
   initNavScroll();
-  initGradientBars();
   initMarkets();
   initBillingToggle();
   initTextLoop();

@@ -210,7 +210,6 @@ _LANDING_ASSETS: dict[str, str] = {
     "app.js": "text/javascript; charset=utf-8",
     "components.js": "text/javascript; charset=utf-8",
     "nav.js": "text/javascript; charset=utf-8",
-    "gradient-bars.js": "text/javascript; charset=utf-8",
     "text-loop.js": "text/javascript; charset=utf-8",
     "hero-graph.js": "text/javascript; charset=utf-8",
     "markets.js": "text/javascript; charset=utf-8",

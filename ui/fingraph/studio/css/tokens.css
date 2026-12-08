@@ -30,13 +30,13 @@
 
  :root {
   /* Legacy aliases — kept for rules that still name them. */
-  --panel:     #080808;
-  --panel-2:   #141416;
+  --panel:     #0E0E10;
+  --panel-2:   #17171A;
   --line:      rgba(255, 255, 255, 0.08);
-  --muted:     #9CA3AF;
-  --accent-2:  #34d399;
-  --warn:      #FFB020;
-  --bad:       #f87171;
+  --muted:     #A1A1A8;
+  --accent-2:  #F36712;
+  --warn:      #D4D4D8;
+  --bad:       #EA3943;
   --radius:    8px;       /* Border radius */
 
   /* Type */
@@ -96,7 +96,7 @@
 }
 
  /* Theme — the landing page's design language, shared by every app page:
-   black surfaces, hairline borders, one electric orange-red accent. There is a
+   black surfaces, hairline borders, one market-green accent. There is a
    single theme; [data-theme="light"] maps to the same values so a stored
    preference from an older build cannot fork the look. */
 
@@ -105,63 +105,64 @@
 [data-theme="light"] {
   color-scheme: dark;
 
-  --bg: #030303;
-  --bg-grad: #030303;
-  --surface-1: #080808;    /* panels */
-  --surface-2: #0D0D0E;    /* raised: headers, cards, list rows */
-  --surface-3: #141416;    /* raised on hover / inputs */
-  --surface-glass: rgba(8, 8, 8, 0.88);
+  --bg: #0A0A0B;
+  --bg-grad: #0A0A0B;
+  --surface-1: #0E0E10;    /* panels */
+  --surface-2: #111113;    /* raised: headers, cards, list rows */
+  --surface-3: #17171A;    /* raised on hover / inputs */
+  --surface-glass: rgba(14, 14, 16, 0.88);
 
   --border: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.14);
-  --border-focus: #FF3C00;
-  --border-accent: rgba(255, 60, 0, 0.35);
+  --border-focus: #F36712;
+  --border-accent: rgba(243, 103, 18, 0.35);
 
-  --text: #F5F5F7;
-  --text-muted: #9CA3AF;
-  --text-faint: #6B7280;
+  --text: #EDEDEF;
+  --text-muted: #A1A1A8;
+  --text-faint: #8C8C94;
 
-  --accent: #FF3C00;
-  --accent-strong: #FF551C;
-  --accent-soft: rgba(255, 60, 0, 0.10);
-  --accent-ring: rgba(255, 60, 0, 0.32);
-  --on-accent: #ffffff;
+  --accent: #F36712;
+  --accent-strong: #FF7D2E;
+  --accent-soft: rgba(243, 103, 18, 0.10);
+  --accent-ring: rgba(243, 103, 18, 0.32);
+  --on-accent: #0A0A0B;
 
-  --primary: #FF3C00;
-  --primary-2: #FF551C;
-  --primary-3: #FF6B35;
-  --secondary-dark: #2A0A00;
+  --primary: #F36712;
+  --primary-2: #FF7D2E;
+  --primary-3: #FF8A3D;
+  --secondary-dark: #1A0A02;
 
-  --cyan: #34d399;
-  --green: #34d399;
-  --amber: #FFB020;
-  --red: #f87171;
-  --violet: #FF6B35;
+  --cyan: #F36712;
+  --green: #16C784;
+  --caution: #D4D4D8;
+  --red: #EA3943;
+  --external: #A1A1A8;
+  --derived: #8AE8BE;
 
-  --green-soft: rgba(52, 211, 153, 0.10);
-  --amber-soft: rgba(255, 176, 32, 0.10);
-  --red-soft: rgba(248, 113, 113, 0.10);
-  --primary-soft: rgba(255, 60, 0, 0.10);
+  --green-soft: rgba(22, 199, 132, 0.10);
+  --caution-soft: rgba(212, 212, 216, 0.10);
+  --red-soft: rgba(234, 57, 67, 0.10);
+  --primary-soft: rgba(243, 103, 18, 0.10);
 
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.6);
   --shadow-2: 0 16px 44px -16px rgba(0, 0, 0, 0.85);
   --shadow-3: 0 20px 50px -18px rgba(0, 0, 0, 0.9);
   --glow-primary: none;
   --glow-accent: none;
-  --graph-bg: #030303;
+  --graph-bg: #0A0A0B;
   --graph-grid: transparent;
-  --label-stroke: #030303;
+  --label-stroke: #0A0A0B;
 
   /* Graph: Obsidian-style — flat grey dots, hairline links, no glow. */
   --graph-node: #8A8A8E;
-  --graph-node-hot: #F5F5F7;
+  --graph-node-hot: #EDEDEF;
   --graph-edge: rgba(255, 255, 255, 0.16);
   --graph-node-glow: none;
   --graph-node-glow-accent: none;
   --graph-node-inner: transparent;
   --graph-node-border-dim: transparent;
   --graph-edge-glow-dim: transparent;
-  --graph-edge-glow-hot: rgba(255, 60, 0, 0.35);
+  --graph-edge-glow-hot: rgba(243, 103, 18, 0.35);
 
   --graph-entrance: node-entrance 0.55s var(--ease-out) both;
   --graph-spring: spring-snap 0.5s var(--ease-out) both;
@@ -170,7 +171,7 @@
 
  @media (prefers-contrast: more) {
   :root { --border: #4a5060; --text-muted: #c3cad6; }
-  [data-theme="light"] { --border: #9CA3AF; --text-muted: #3c4350; }
+  [data-theme="light"] { --border: #A1A1A8; --text-muted: #3c4350; }
 }
 
  @media (max-width: 859px) {
@@ -194,7 +195,7 @@
  :root {
   --panel-gap: 8px;
   --panel-r: 18px;
-  --panel-bg: #0b0b0c;
+  --panel-bg: #111113;
   --panel-border: rgba(255, 255, 255, 0.07);
 }
 
