@@ -6,7 +6,8 @@ row carries ``_seq``, its load order.
 
 Only what the engine writes is supported: ``MATCH``, ``OPTIONAL MATCH`` (one hop),
 ``WHERE``, ``RETURN [DISTINCT]``, ``ORDER BY``, ``LIMIT`` and ``NOT EXISTS {}``.
-Anything else raises :class:`Unsupported`: a query that cannot be translated must
+Not supported: ordering by a ``RETURN`` alias, ``DISTINCT`` inside a function, and
+a property filter in ``OPTIONAL MATCH``. Anything else raises :class:`Unsupported`: a query that cannot be translated must
 fail, not return something that reads as "the filings do not say".
 """
 
@@ -18,7 +19,7 @@ from functools import lru_cache
 
 from .buffer import NODE_TABLES, PRIMARY_KEYS, REL_TABLES
 
-__all__ = ["Unsupported", "translate"]
+__all__ = ["Unsupported", "quote", "translate"]
 
 
 class Unsupported(ValueError):
@@ -33,8 +34,10 @@ _TOKEN = re.compile(
     r"|(?P<op><>|<=|>=|->|<-|[=<>()\[\]{}:,.*|+/-]))"
 )
 
-_AGGREGATES = {"count", "max", "min", "sum", "avg"}
-_FUNCTIONS = {"coalesce": "coalesce", "tolower": "lower"}
+# No avg: PostgreSQL returns Decimal for it where LadybugDB returns float.
+_AGGREGATES = {"count", "max", "min", "sum"}
+_FUNCTIONS = {"coalesce", "tolower"}
+_ESCAPES = {"\\": "\\", "'": "'", '"': '"', "n": "\n", "t": "\t", "r": "\r"}
 _WORDS = {"and", "or", "not", "is", "null", "true", "false"}
 _CLAUSES = ("where", "optional", "match", "return", "order", "limit")
 
@@ -78,7 +81,8 @@ class _Rel:
     target: _Node
 
 
-def _quote(name: str) -> str:
+def quote(name: str) -> str:
+    """*name* as a SQL identifier."""
     return '"' + name.replace('"', '""') + '"'
 
 
@@ -188,37 +192,37 @@ class _Query:
 
     def rel_table(self, rel: _Rel) -> str:
         if rel.label is not None:
-            return f"{_quote(rel.label)} AS {_quote(rel.alias)}"
+            return f"{quote(rel.label)} AS {quote(rel.alias)}"
         parts = []
         for name in self._candidates(rel):
             columns = ["_src", "_dst", "_seq", f"'{REL_TABLES[name][1]}' AS _label"]
-            columns += [_quote(p) if p in REL_TABLES[name][2] else f"NULL AS {_quote(p)}"
+            columns += [quote(p) if p in REL_TABLES[name][2] else f"NULL AS {quote(p)}"
                         for p in sorted(self.reads.get(rel.alias, ()))]
-            parts.append(f"SELECT {', '.join(columns)} FROM {_quote(name)}")
-        return f"({' UNION ALL '.join(parts)}) AS {_quote(rel.alias)}"
+            parts.append(f"SELECT {', '.join(columns)} FROM {quote(name)}")
+        return f"({' UNION ALL '.join(parts)}) AS {quote(rel.alias)}"
 
     def node_table(self, node: _Node) -> str:
         if node.label is not None:
-            return f"{_quote(node.label)} AS {_quote(node.alias)}"
+            return f"{quote(node.label)} AS {quote(node.alias)}"
         incoming = [rel for rel in self.rels.values() if rel.target is node and rel.label is None]
         if not incoming:
             raise Unsupported("a node without a label must be the target of a relationship")
         wanted = sorted(self.reads.get(node.alias, ()))
         parts = []
         for label in dict.fromkeys(REL_TABLES[n][1] for n in self._candidates(incoming[0])):
-            columns = [f"'{label}' AS _label", f"{_quote(PRIMARY_KEYS[label])} AS _pk", "_seq"]
-            columns += [_quote(p) if p in NODE_TABLES[label] else f"NULL AS {_quote(p)}" for p in wanted]
-            parts.append(f"SELECT {', '.join(columns)} FROM {_quote(label)}")
-        return f"({' UNION ALL '.join(parts)}) AS {_quote(node.alias)}"
+            columns = [f"'{label}' AS _label", f"{quote(PRIMARY_KEYS[label])} AS _pk", "_seq"]
+            columns += [quote(p) if p in NODE_TABLES[label] else f"NULL AS {quote(p)}" for p in wanted]
+            parts.append(f"SELECT {', '.join(columns)} FROM {quote(label)}")
+        return f"({' UNION ALL '.join(parts)}) AS {quote(node.alias)}"
 
     def joins(self, rel: _Rel) -> list[str]:
-        edge = _quote(rel.alias)
+        edge = quote(rel.alias)
         conditions = []
         for node, column in ((rel.source, "_src"), (rel.target, "_dst")):
             key = PRIMARY_KEYS[node.label] if node.label else "_pk"
-            conditions.append(f"{edge}.{column} = {_quote(node.alias)}.{_quote(key)}")
+            conditions.append(f"{edge}.{column} = {quote(node.alias)}.{quote(key)}")
         if rel.target.label is None:
-            conditions.append(f"{edge}._label = {_quote(rel.target.alias)}._label")
+            conditions.append(f"{edge}._label = {quote(rel.target.alias)}._label")
         return conditions
 
     def property_filters(self, node: _Node) -> list[str]:
@@ -236,7 +240,7 @@ class _Query:
             raise Unsupported(f"unknown variable {alias!r}")
         if columns is not None and prop not in columns:
             raise Unsupported(f"{label} has no property {prop!r}")
-        return f"{_quote(alias)}.{_quote(prop)}"
+        return f"{quote(alias)}.{quote(prop)}"
 
     def value(self, token: _Token) -> str:
         if token.kind == "param":
@@ -244,7 +248,12 @@ class _Query:
         if token.kind == "number":
             return token.text
         if token.kind == "string":
-            inner = re.sub(r"\\(.)", r"\1", token.text[1:-1])
+            def unescape(match: re.Match[str]) -> str:
+                if match.group(1) not in _ESCAPES:
+                    raise Unsupported(f"unsupported escape {match.group(0)!r}")
+                return _ESCAPES[match.group(1)]
+
+            inner = re.sub(r"\\(.)", unescape, token.text[1:-1], flags=re.DOTALL)
             return "'" + inner.replace("'", "''").replace("%", "%%") + "'"
         if token.is_("null") or token.is_("true") or token.is_("false"):
             return token.text.upper()
@@ -261,14 +270,17 @@ class _Query:
             if name == "count" and self.peek().text in (*self.nodes, *self.rels) and self.peek(1).is_(")"):
                 alias = self.take().text
                 self.expect(")")
-                return f"count({_quote(alias)}._seq)"
+                return f"count({quote(alias)}._seq)"
             if name not in _AGGREGATES and name not in _FUNCTIONS:
                 raise Unsupported(f"unsupported function {token.text!r}")
             arguments = [self.expression()]
             while self.accept(","):
                 arguments.append(self.expression())
             self.expect(")")
-            return f"{_FUNCTIONS.get(name, name)}({', '.join(arguments)})"
+            if name == "tolower":
+                # Stored text is "C", under which lower() leaves accented letters alone.
+                return f'lower(({arguments[0]}) COLLATE "default")'
+            return f"{name}({', '.join(arguments)})"
         if token.kind == "name" and self.accept("."):
             return self.column(token.text, self.take().text)
         if token.kind == "name" and name not in _WORDS:
@@ -338,7 +350,7 @@ class _Query:
         where = [c for r in rels for c in self.joins(r)] + [c for n in nodes for c in self.property_filters(n)]
         if self.accept("where"):
             where.append(f"({self.expression()})")
-        order_by = [f"{_quote(item.alias)}._seq" for item in (*nodes, *rels)]
+        order_by = [f"{quote(item.alias)}._seq" for item in (*nodes, *rels)]
 
         source = ", ".join(tables)
         if self.accept("optional"):
@@ -353,7 +365,7 @@ class _Query:
             to_source, to_target = self.joins(hop[0])
             source += (f" LEFT JOIN ({self.rel_table(hop[0])} JOIN {self.node_table(new[0])}"
                        f" ON {to_target}) ON {to_source}")
-            order_by += [f"{_quote(new[0].alias)}._seq", f"{_quote(hop[0].alias)}._seq"]
+            order_by += [f"{quote(new[0].alias)}._seq", f"{quote(hop[0].alias)}._seq"]
 
         self.expect("return")
         distinct = self.accept("distinct")
@@ -366,7 +378,7 @@ class _Query:
             else:
                 grouped.append(str(len(items) + 1))
             if self.accept("as"):
-                item += f" AS {_quote(self.take().text)}"
+                item += f" AS {quote(self.take().text)}"
             items.append(item)
             if not self.accept(","):
                 break

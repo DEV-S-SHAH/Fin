@@ -173,3 +173,34 @@ def test_the_build_command_loads_postgres_and_passes_the_benchmarks(target, tmp_
     with_graph = graph_store.KnowledgeGraph(replace(target, schema="engine_cli"))
     assert with_graph.has_company("NVDA")
     with_graph.close()
+
+
+def test_a_misspelt_setting_does_not_fall_back_to_ladybugdb(monkeypatch):
+    monkeypatch.setenv("FINGRAPH_GRAPH", "postgresql")
+    with pytest.raises(pg_graph.Unavailable, match="FINGRAPH_GRAPH"):
+        graph_store.resolve_db_path()
+
+
+def test_lowercasing_covers_accented_names(graphs):
+    # The unused column gives the expression the stored columns' collation.
+    expected, actual = _both(graphs, "MATCH (c:Company {ticker: 'AAPL'}) RETURN toLower(coalesce($name, c.name))",
+                             {"name": "NESTLÉ ZÜRICH"})
+    assert actual == expected == [["nestlé zürich"]]
+
+
+def test_string_escapes_mean_the_same(graphs):
+    expected, actual = _both(graphs, r"MATCH (c:Company {ticker: 'AAPL'}) RETURN 'a\nb\t\'c\\'")
+    assert actual == expected == [["a\nb\t'c\\"]]
+
+
+def test_ordered_rows_come_in_the_same_order(graphs):
+    expected, actual = _both(
+        graphs, "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) RETURN c.ticker, f.filing_date, f.form_type "
+                "ORDER BY c.ticker DESC, f.filing_date, f.form_type")
+    assert actual == expected
+
+
+@pytest.mark.parametrize("cypher", [r"MATCH (c:Company) RETURN '\q'", "MATCH (f:Filing) RETURN avg(f.fiscal_year)"])
+def test_what_would_differ_raises(cypher):
+    with pytest.raises(cypher_sql.Unsupported):
+        cypher_sql.translate(cypher)

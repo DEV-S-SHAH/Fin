@@ -58,7 +58,8 @@ Asked for by the owner, as a trial before deciding whether to remove LadybugDB.
   anything else.
 - `pip install -r app/requirements.txt` supplies PostgreSQL. It is created under
   `$FINGRAPH_DATA_DIR/pgdata`; `FINGRAPH_PG_DSN` selects another server (version 15 or later).
-  Delete that folder, or drop the `engine` schema, to rebuild from nothing: as with the `.lbug`
+  `FINGRAPH_PG_SCHEMA` (default `engine`) names the schema.
+  Delete that folder, or drop the schema, to rebuild from nothing: as with the `.lbug`
   file, `--reset` does not.
 - `sandbox_engine` does not import `app/`, and each keeps its own tables.
 
@@ -67,8 +68,12 @@ FINGRAPH_GRAPH=postgres python -m sandbox_engine --reset
 FINGRAPH_GRAPH=postgres python -m ui.fingraph --port 9100 --no-browser
 ```
 
+CI installs only `requirements.txt`, so the comparison tests skip there; run them locally.
+
 Still LadybugDB-only, to be ported or dropped before it is removed:
 
+- imports at start-up: `graph_store.py` imports `ladybug`, and `__main__.py` and `ingestion.py`
+  import the loader, schema and backup modules that need it;
 - keyword and vector search (`indexes.py`, used by `hybrid_retrieval.py`; not in the answer path);
 - `inspect`, `--backup`, `tools/drain_staging.py`, `tools/repair_event_codes.py`;
 - the in-process benchmarks that name `data/sandbox.lbug`;

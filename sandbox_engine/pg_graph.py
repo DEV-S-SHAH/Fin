@@ -18,7 +18,7 @@ from typing import Any
 from . import env_settings
 from .buffer import ARROW_SCHEMAS, NODE_TABLES, PRIMARY_KEYS, REL_TABLES, StageBuffer
 from .config import FINGRAPH_DATA_DIR
-from .cypher_sql import translate
+from . import cypher_sql
 
 __all__ = ["Database", "PostgresTarget", "Unavailable", "counts", "load", "selected"]
 
@@ -53,15 +53,21 @@ class PostgresTarget:
 
 def selected() -> PostgresTarget | None:
     """The configured PostgreSQL graph, or ``None`` when LadybugDB is in use."""
-    if env_settings.setting("FINGRAPH_GRAPH").lower() != "postgres":
+    chosen = env_settings.setting("FINGRAPH_GRAPH").lower()
+    if chosen in ("", "ladybug"):
         return None
+    if chosen != "postgres":  # falling back would pass a LadybugDB run off as a PostgreSQL one
+        raise Unavailable(f"FINGRAPH_GRAPH={chosen!r}: use 'postgres', or leave it unset for LadybugDB")
     return PostgresTarget(dsn=env_settings.setting("FINGRAPH_PG_DSN"),
                           schema=env_settings.setting("FINGRAPH_PG_SCHEMA", "engine"))
 
 
 def _connect(target: PostgresTarget) -> Any:
-    import psycopg
-    from psycopg import sql
+    try:
+        import psycopg
+        from psycopg import sql
+    except ImportError as exc:
+        raise Unavailable("run: pip install -r app/requirements.txt") from exc
 
     try:
         conn = psycopg.connect(target.uri(), autocommit=True, connect_timeout=10)
@@ -86,7 +92,7 @@ class _Connection:
         self._conn = conn
 
     def execute(self, cypher: str, params: dict[str, Any] | None = None) -> _Result:
-        return _Result(self._conn.execute(translate(cypher), params or {}).fetchall())
+        return _Result(self._conn.execute(cypher_sql.translate(cypher), params or {}).fetchall())
 
     def close(self) -> None:
         self._conn.close()
@@ -120,10 +126,6 @@ def counts(connection: _Connection) -> dict[str, int]:
 
 # ── Building ──────────────────────────────────────────────────────────────────
 
-def _quote(name: str) -> str:
-    return f'"{name}"'
-
-
 def _column_type(table: str, column: str) -> str:
     arrow = str(ARROW_SCHEMAS[table].field(column).type)
     if arrow.startswith(("fixed_size_list", "list")):
@@ -137,22 +139,22 @@ def _columns(table: str) -> list[str]:
 
 
 def _create(conn: Any, schema: str) -> None:
-    conn.execute(f"CREATE SCHEMA IF NOT EXISTS {_quote(schema)}")
+    conn.execute(f"CREATE SCHEMA IF NOT EXISTS {cypher_sql.quote(schema)}")
     for table, columns in NODE_TABLES.items():
-        body = [f"{_quote(c)} {_column_type(table, c)}" for c in columns]
-        conn.execute(f"CREATE TABLE IF NOT EXISTS {_quote(table)} ({', '.join(body)}, "
-                     f"_seq bigserial, PRIMARY KEY ({_quote(PRIMARY_KEYS[table])}))")
+        body = [f"{cypher_sql.quote(c)} {_column_type(table, c)}" for c in columns]
+        conn.execute(f"CREATE TABLE IF NOT EXISTS {cypher_sql.quote(table)} ({', '.join(body)}, "
+                     f"_seq bigserial, PRIMARY KEY ({cypher_sql.quote(PRIMARY_KEYS[table])}))")
         if "cik" in columns:
-            conn.execute(f"CREATE INDEX IF NOT EXISTS {_quote(table + '_cik')} ON {_quote(table)} (cik)")
+            conn.execute(f"CREATE INDEX IF NOT EXISTS {cypher_sql.quote(table + '_cik')} ON {cypher_sql.quote(table)} (cik)")
     for rel, (source, target, props) in REL_TABLES.items():
-        body = [f'_src text COLLATE "C" NOT NULL REFERENCES {_quote(source)}',
-                f'_dst text COLLATE "C" NOT NULL REFERENCES {_quote(target)}']
-        body += [f"{_quote(p)} {_column_type(rel, p)}" for p in props]
+        body = [f'_src text COLLATE "C" NOT NULL REFERENCES {cypher_sql.quote(source)}',
+                f'_dst text COLLATE "C" NOT NULL REFERENCES {cypher_sql.quote(target)}']
+        body += [f"{cypher_sql.quote(p)} {_column_type(rel, p)}" for p in props]
         # An arc is its endpoints plus its properties, as in the LadybugDB loader.
-        identity = ", ".join(_quote(c) for c in _columns(rel))
-        conn.execute(f"CREATE TABLE IF NOT EXISTS {_quote(rel)} ({', '.join(body)}, "
+        identity = ", ".join(cypher_sql.quote(c) for c in _columns(rel))
+        conn.execute(f"CREATE TABLE IF NOT EXISTS {cypher_sql.quote(rel)} ({', '.join(body)}, "
                      f"_seq bigserial, UNIQUE NULLS NOT DISTINCT ({identity}))")
-        conn.execute(f"CREATE INDEX IF NOT EXISTS {_quote(rel + '_dst')} ON {_quote(rel)} (_dst)")
+        conn.execute(f"CREATE INDEX IF NOT EXISTS {cypher_sql.quote(rel + '_dst')} ON {cypher_sql.quote(rel)} (_dst)")
     # CREATE IF NOT EXISTS accepts a drifted table silently, so look.
     for table in (*NODE_TABLES, *REL_TABLES):
         found = [r[0] for r in conn.execute(
@@ -178,8 +180,8 @@ def load(buffer: StageBuffer, target: PostgresTarget) -> dict[str, Any]:
                 staged = staged.rename_columns(
                     [{"from": "_src", "to": "_dst"}.get(n, n) for n in staged.column_names])
             columns = _columns(table)
-            names = ", ".join(_quote(c) for c in columns)
-            conn.execute(f"CREATE TEMP TABLE staged ON COMMIT DROP AS SELECT {names} FROM {_quote(table)} "
+            names = ", ".join(cypher_sql.quote(c) for c in columns)
+            conn.execute(f"CREATE TEMP TABLE staged ON COMMIT DROP AS SELECT {names} FROM {cypher_sql.quote(table)} "
                          "WITH NO DATA")
             conn.execute("ALTER TABLE staged ADD _at bigserial")
             with conn.cursor().copy(f"COPY staged ({names}) FROM STDIN") as copy:
@@ -189,12 +191,12 @@ def load(buffer: StageBuffer, target: PostgresTarget) -> dict[str, Any]:
             where = ""
             if table in REL_TABLES:
                 source, end, _ = REL_TABLES[table]
-                where = (f" WHERE EXISTS (SELECT 1 FROM {_quote(source)} n WHERE n.{_quote(PRIMARY_KEYS[source])} = s._src)"
-                         f" AND EXISTS (SELECT 1 FROM {_quote(end)} n WHERE n.{_quote(PRIMARY_KEYS[end])} = s._dst)")
+                where = (f" WHERE EXISTS (SELECT 1 FROM {cypher_sql.quote(source)} n WHERE n.{cypher_sql.quote(PRIMARY_KEYS[source])} = s._src)"
+                         f" AND EXISTS (SELECT 1 FROM {cypher_sql.quote(end)} n WHERE n.{cypher_sql.quote(PRIMARY_KEYS[end])} = s._dst)")
                 dangling += conn.execute(
                     f"SELECT (SELECT count(*) FROM staged) - (SELECT count(*) FROM staged s{where})").fetchone()[0]
             inserted[table] = conn.execute(
-                f"INSERT INTO {_quote(table)} ({names}) SELECT {names} FROM staged s{where} "
+                f"INSERT INTO {cypher_sql.quote(table)} ({names}) SELECT {names} FROM staged s{where} "
                 "ORDER BY _at ON CONFLICT DO NOTHING").rowcount
             skipped[table] = staged.num_rows - inserted[table]
             conn.execute("DROP TABLE staged")

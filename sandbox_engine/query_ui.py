@@ -1039,7 +1039,7 @@ def _listeners(
 
 def serve(host: str = "127.0.0.1", port: int | Sequence[int] = 9000,
           open_browser: bool = True, read_only: bool = True,
-          db_path: Path | None = None) -> None:
+          db_path: Path | graph_store.pg_graph.PostgresTarget | None = None) -> None:
     _configure_logging()
     ports = parse_ports(port)
     db_path = db_path or graph_store.resolve_db_path()
