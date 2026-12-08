@@ -14,6 +14,7 @@ import psycopg
 
 from ..models.embed import Embedder
 from ..sources.sec import Company
+from .pdf import read_pdf
 from .pipeline import Filing, ingest_filing
 
 SUFFIXES = (".pdf", ".docx", ".txt", ".md", ".htm", ".html")
@@ -29,10 +30,6 @@ def _as_html(path: Path) -> str:
         return path.read_text(encoding="utf-8", errors="replace")
     if suffix in (".txt", ".md"):
         return _paragraphs(re.split(r"\n\s*\n", path.read_text(encoding="utf-8", errors="replace")))
-    if suffix == ".pdf":
-        from pypdf import PdfReader
-
-        return _paragraphs([page.extract_text() or "" for page in PdfReader(path).pages])
     if suffix == ".docx":
         from docx import Document
 
@@ -48,6 +45,7 @@ def _as_html(path: Path) -> str:
 
 def add_document(conn: psycopg.Connection, company: Company, path: Path, embedder: Embedder) -> int:
     """Chunks written; 0 if this file is already stored unchanged. Dated by the file's last change."""
+    pages = tuple(read_pdf(path.read_bytes())[0]) if path.suffix.lower() == ".pdf" else ()
     filing = Filing(company.cik, company.ticker, company.name, "internal", date.fromtimestamp(path.stat().st_mtime),
-                    f"private:{path.name}", _as_html(path), source="private")
+                    f"private:{path.name}", "".join(pages) or _as_html(path), source="private", pages=pages)
     return ingest_filing(conn, filing, embedder)

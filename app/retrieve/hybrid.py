@@ -52,8 +52,8 @@ class Hit:
 
     @property
     def provenance(self) -> str:
-        """Quoted from an SEC filing, or from outside that record (a file the user added)."""
-        return "EXTERNAL" if self.source == "private" else "STATED"
+        """Quoted from an SEC filing, or from outside that record (the web, or the user's file)."""
+        return "STATED" if self.source == "sec" else "EXTERNAL"
 
 
 def search(conn: psycopg.Connection, cik: str, query: str, *, embedder: Embedder, k: int = 5) -> list[Hit]:

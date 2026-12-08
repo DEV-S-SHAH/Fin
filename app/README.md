@@ -10,7 +10,9 @@ pip install -r app/requirements.txt
 echo "SEC_USER_AGENT=YourAppName you@example.com" >> .env   # SEC requires a contact
 python -m app setup                      # creates the database in ~/.finrag, downloads the model
 python -m app ask TSLA "How many board meetings were held?"
-python -m app add TSLA ~/Documents/minutes.pdf              # your own files: pdf, docx, txt, md, html
+python -m app find TSLA "impact report"                     # find openly published PDFs and store them
+python -m app ask TSLA "What are the emissions goals?" --find
+python -m app add TSLA ~/Documents/minutes.pdf              # your own files, or an https link to a PDF
 python -m app ingest                                        # the filings saved in this repo
 ```
 
@@ -27,6 +29,20 @@ To use a hosted PostgreSQL (with `pgvector`) instead, set `FINRAG_DSN`.
 
 The first question about a company downloads and indexes filings, so it takes far longer than
 later ones.
+
+## Finding PDFs
+
+Three places are searched at once, then up to six new PDFs are downloaded in parallel:
+
+- SEC annual reports to shareholders (form ARS).
+- The company's website, found through Wikidata, within two clicks of the home page. Sites that
+  forbid or block programs yield nothing.
+- Web search through [Tavily](https://tavily.com), only if `TAVILY_API_KEY` is set in `.env`. The
+  company name and topic are sent to it.
+
+A PDF from search or another host must name the company in its first pages. Web PDFs are labelled
+`EXTERNAL` and cited by page. They remain their publishers' copyright: keep them for your own
+research. Scanned PDFs (images only) are skipped.
 
 ## What it cannot do
 

@@ -15,12 +15,15 @@ CREATE TABLE IF NOT EXISTS filing (
     -- Content hash plus pipeline and model version: unchanged means nothing to redo.
     fingerprint text NOT NULL,
     -- "sec": filed with the SEC. "private": a file the user added, never leaves this database.
-    source    text NOT NULL DEFAULT 'sec' CHECK (source IN ('sec', 'private')),
+    -- "web": a PDF published openly on the web.
+    source    text NOT NULL DEFAULT 'sec',
     url       text NOT NULL DEFAULT '',
     UNIQUE (cik, document)
 );
 ALTER TABLE filing ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'sec';
 ALTER TABLE filing ADD COLUMN IF NOT EXISTS url text NOT NULL DEFAULT '';
+ALTER TABLE filing DROP CONSTRAINT IF EXISTS filing_source_check;
+ALTER TABLE filing ADD CONSTRAINT filing_source_check CHECK (source IN ('sec', 'private', 'web'));
 
 CREATE TABLE IF NOT EXISTS chunk (
     id        bigserial PRIMARY KEY,

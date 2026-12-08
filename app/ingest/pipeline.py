@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -30,8 +30,9 @@ class Filing:
     filed: date
     path: str
     html: str
-    source: str = "sec"  # or "private"
+    source: str = "sec"  # or "private", or "web"
     url: str = ""
+    pages: tuple[str, ...] = ()  # for a PDF: each page's HTML, so chunks can name their page
 
 
 def _cover_fact(html: str, name: str) -> str:
@@ -70,7 +71,12 @@ def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder) 
     if held and held[0] == fingerprint:
         return 0
 
-    chunks = chunk_filing(filing.html, count_tokens=embedder.count_tokens)
+    if filing.pages:
+        chunks = [replace(c, section=f"Page {number}")
+                  for number, page in enumerate(filing.pages, start=1)
+                  for c in chunk_filing(page, count_tokens=embedder.count_tokens)]
+    else:
+        chunks = chunk_filing(filing.html, count_tokens=embedder.count_tokens)
     if not chunks:
         raise ValueError(f"no text found in {document}")
     # The prefix says whose passage this is; it is embedded but not stored as filing text.
