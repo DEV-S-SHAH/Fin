@@ -33,7 +33,7 @@ Backups: `python -m sandbox_engine --backup create|list|verify|restore` (restore
 
 `ui/fingraph/server.py` (pages, auth, static assets) subclasses the JSON/SSE handler in `sandbox_engine/query_ui.py`, which is HTTP only. `ui/` must call into `sandbox_engine/`, not reimplement it.
 
-The engine behind it is layered, and each module imports only from those above it in this list: `env_settings.py` (env/`.env`), `llm_client.py` (the optional model), `graph_store.py` (`KnowledgeGraph`, connection pool, schema translation), `extractive.py` (quoting without a model), `coldstart_flow.py` (live SEC answers), `answering.py` (`ask_rag`, the one entry point), `query_ui.py`. Call across modules as `module.name`, so a test patch on the defining module takes effect.
+The engine behind it is layered, and each module imports only from those above it in this list: `env_settings.py` (env/`.env`), `llm_client.py` (the optional model), `graph_store.py` (`KnowledgeGraph`, connection pool, schema translation), `extractive.py` (quoting without a model), `coldstart_flow.py` (live SEC answers), `agents/` (the research team), `answering.py` (`ask_rag`, the one entry point), `query_ui.py`. Call across modules as `module.name`, so a test patch on the defining module takes effect.
 
 A failing graph read raises and reaches the user as an error. Do not catch it into an empty result: that reads as "the filings do not say".
 

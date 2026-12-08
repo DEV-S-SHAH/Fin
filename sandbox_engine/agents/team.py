@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextvars
 import json
-import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, NamedTuple, Optional
@@ -20,8 +19,6 @@ from ..provenance import Evidence
 from . import specs, tools
 from .evidence import Ledger
 from .messages import Model, Reply, ToolCall
-
-log = logging.getLogger("graphrag_ui")
 
 _CITING = (
     "A tool result starts each line with a tag such as [E7]. Cite the tags a claim rests on in "
@@ -95,7 +92,9 @@ def _loop(role: str, system: str, task: str, schemas: list, steps: int, model: M
             return reply.content.strip()
         messages.append({"role": "assistant", "content": reply.content, "tool_calls": [
             {"id": c.id, "type": "function",
-             "function": {"name": c.name, "arguments": c.arguments}} for c in reply.calls]})
+             # Re-encoded: a server may reject history holding arguments cut mid-JSON.
+             "function": {"name": c.name, "arguments": json.dumps(_arguments(c))}}
+            for c in reply.calls]})
         for call, output in zip(reply.calls, run(reply.calls)):
             messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
     return ""
@@ -119,16 +118,9 @@ def run_research(
     deadline = time.monotonic() + _BUDGET_SECONDS
 
     def specialist(spec: specs.Spec, task: str) -> str:
-        def guarded(role: str, messages: list, schemas: list) -> Reply:
-            try:
-                return model(role, messages, schemas)
-            except Exception as exc:  # one specialist's model failing does not end the research
-                log.warning("%s agent: model call failed: %s", role, exc)
-                return Reply(f"{spec.label} could not finish: the model call failed.", [])
-
         return _loop(
             spec.name, _SPECIALIST.format(body=spec.body, ticker=ticker), task,
-            [tools.TOOLS[t].schema for t in spec.tools], spec.steps, guarded, deadline,
+            [tools.TOOLS[t].schema for t in spec.tools], spec.steps, model, deadline,
             lambda calls: [_run_tool(ctx, spec.tools, c) for c in calls])
 
     def run_main(calls: list[ToolCall]) -> list[str]:

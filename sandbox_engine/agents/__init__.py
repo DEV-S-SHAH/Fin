@@ -4,7 +4,8 @@ The design follows TradingAgents (https://github.com/TauricResearch/TradingAgent
 Apache-2.0); the code and the instructions here are FinGraph's own.
 """
 
+from .evidence import Ledger
 from .messages import Reply, ToolCall
 from .team import ResearchResult, run_research
 
-__all__ = ["Reply", "ToolCall", "ResearchResult", "run_research"]
+__all__ = ["Ledger", "Reply", "ToolCall", "ResearchResult", "run_research"]

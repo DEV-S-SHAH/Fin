@@ -73,6 +73,9 @@ def _filings(ctx: Context, query: str) -> str:
 
 
 def _financials(ctx: Context, question: str) -> str:
+    if ctx.filters:
+        # The resolver cannot be held to a period or form; the search can.
+        return "This question is limited to a period or form, so use filings."
     answer = resolve_fact_answer(ctx.kg, question, ctx.ticker)
     if answer is None:
         return "No exact reported figure matches. Name one line item and period, or use filings."

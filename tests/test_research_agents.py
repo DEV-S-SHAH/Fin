@@ -11,7 +11,11 @@ import openai
 import pytest
 
 from sandbox_engine import agents, answering, llm_client, retrieval
+from sandbox_engine.agents import market
 from sandbox_engine.graph_store import KnowledgeGraph
+from sandbox_engine.provenance import (
+    Evidence, EvidenceRef, Source, grade_answer, serialise_evidence_refs,
+)
 from tests.support import graph_fixture
 
 
@@ -206,3 +210,63 @@ def test_the_lead_can_follow_a_skill(kg):
 
     assert "brief" in model.tool_output("main").lower()
     assert notes == ["Following the full-analysis skill"]
+
+
+def test_a_specialist_whose_model_call_fails_is_an_error_not_a_gap(kg, monkeypatch):
+    def model(role, messages, tools):
+        if role == "main":
+            return call("brief", agent="risk", task="Risks?")
+        raise openai.APIConnectionError(request=None)
+
+    payload, _notes, prompts = _ask(kg, monkeypatch, "Assess the dangers facing Apple", model, "")
+
+    assert payload["status"] == "error"
+    assert payload["verdict"] is None
+    assert not prompts, "nothing is written from research that did not happen"
+
+
+@pytest.mark.parametrize("ticker, company, title, kept", [
+    ("F", "Ford Motor Co", "Oil prices fall again", False),
+    ("F", "Ford Motor Co", "Ford (F) recalls trucks", True),
+    ("META", "Meta Platforms, Inc.", "Precious metals rally", False),
+    ("ON", "ON Semiconductor Corp", "Stocks end mixed on Friday", False),
+])
+def test_a_headline_must_name_the_company_as_a_word(monkeypatch, ticker, company, title, kept):
+    monkeypatch.setattr("sandbox_engine.yahoo.get", lambda url, timeout: json.dumps(
+        {"news": [{"title": title, "publisher": "Wire", "providerPublishTime": 1796706072}]}).encode())
+
+    assert bool(market.news(ticker, company)) is kept
+
+
+def test_a_fall_can_be_worded_without_its_minus_sign(monkeypatch):
+    monkeypatch.setattr("sandbox_engine.yahoo.get", _yahoo)
+    [history] = agents.Ledger().add(market.price_history("AAPL"))
+
+    graded = grade_answer("AAPL fell 10.0% and its largest drawdown was 37.5% [E1].", [history])
+
+    assert graded.verdict == "QUALIFIED"
+
+
+def test_the_ledger_never_records_more_than_the_writer_can_read():
+    ledger = agents.Ledger()
+    lines = [Evidence("", f"figure {i} " + "x" * 5000, Source(node_id=str(i), label="l"), "STATED", "Metric")
+             for i in range(40)]
+
+    kept = ledger.add(lines)
+
+    block = serialise_evidence_refs([EvidenceRef.from_evidence(e) for e in ledger.evidence])
+    assert "[evidence truncated]" not in block
+    assert 0 < len(kept) < 40 and kept == ledger.evidence
+
+
+def test_a_held_period_is_not_bypassed_and_broken_arguments_are_not_replayed(kg):
+    broken = agents.Reply("", [agents.ToolCall("1", "financials", '{"question": "net sa')])
+    model = Scripted(main=[broken, call("financials", question="net sales fiscal 2025"), say("done")])
+
+    result = agents.run_research(kg, "Sales?", "AAPL", model=model, filters={"form_type": "10-Q"})
+
+    assert result.evidence == []
+    assert "use filings" in model.tool_output("main")
+    replayed = [c["function"]["arguments"] for m in model.seen["main"][-1][0]
+                for c in m.get("tool_calls", [])]
+    assert all(json.loads(a) is not None for a in replayed)

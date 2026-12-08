@@ -7,21 +7,24 @@ section 2) however many agents take part.
 
 from __future__ import annotations
 
-import html
 import threading
 from dataclasses import replace
 from typing import Any, Iterable
 
-from ..provenance import Evidence
+from ..provenance import Evidence, EvidenceRef, _model_line
 
-#: One evidence line as an agent reads it. The grader checks the full text.
+#: Prose is cut to this many characters for an agent; figures are never cut.
 _LINE_CHARS = 600
+#: What one question may record. Below the writer's 60,000-character block, so a
+#: tag a report cites is always one the writer can read.
+_MAX_CHARS = 45_000
 
 
 class Ledger:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._by_key: dict[tuple[str, str], Evidence] = {}
+        self._chars = 0
         self.nodes: dict[str, dict[str, Any]] = {}
         self.edges: list[dict[str, Any]] = []
 
@@ -32,7 +35,13 @@ class Ledger:
             for ev in found:
                 key = (ev.source.node_id, ev.text)
                 if key not in self._by_key:
-                    self._by_key[key] = replace(ev, tag=f"E{len(self._by_key) + 1}")
+                    tagged = replace(ev, tag=f"E{len(self._by_key) + 1}")
+                    # The writer's block holds whole figure lines, so count them whole.
+                    size = len(EvidenceRef.from_evidence(tagged).block())
+                    if self._chars + size > _MAX_CHARS:
+                        continue
+                    self._chars += size
+                    self._by_key[key] = tagged
                 out.append(self._by_key[key])
         return out
 
@@ -49,7 +58,4 @@ class Ledger:
 
 
 def lines(found: Iterable[Evidence]) -> str:
-    return "\n".join(
-        f"[{ev.tag}] {ev.provenance} · {' '.join(html.unescape(ev.text).split())[:_LINE_CHARS]}"
-        f"  ⟵ {ev.source.cite()}"
-        for ev in found)
+    return "\n".join(_model_line(EvidenceRef.from_evidence(ev), _LINE_CHARS) for ev in found)

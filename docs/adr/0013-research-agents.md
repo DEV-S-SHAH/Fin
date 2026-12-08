@@ -29,6 +29,11 @@ was not chosen.
 ## Limits
 
 - Cold-start issuers are answered by the existing cold-start path, not by the team.
+- Any failed model call, a specialist's included, ends the run with an error.
+- The 240-second research budget is checked between model turns, so one slow turn can pass it.
+  Closing the page does not stop a run already started.
+- A period named only in the question is left to the agents' own searches; API filters are enforced.
+- There is no calculator or visible plan: arithmetic is shown in sentences and re-checked by the grader.
 - Not ported: memory and recorded decisions, plan mode, conversation compaction, user-defined agents,
   and the portfolio, valuation and screening compute tools.
 - A run makes many model calls, so it takes far longer than a graph answer. It has no part in the

@@ -7,6 +7,7 @@ Yahoo is an unaudited aggregator, so nothing here is ever ``STATED``
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timezone
 from statistics import fmean, stdev
 from typing import Any, Optional
@@ -43,6 +44,11 @@ def _closes(symbol: str, range_: str) -> Optional[dict[str, float]]:
     return closes if len(closes) > 2 else None
 
 
+def _change(value: float) -> str:
+    """Signed and in words, so "fell 10.0%" is as grounded as "-10.0%"."""
+    return f"{value:+.1%} ({'down' if value < 0 else 'up'} {abs(value):.1%})"
+
+
 def _returns(closes: list[float]) -> list[float]:
     return [after / before - 1 for before, after in zip(closes, closes[1:])]
 
@@ -67,9 +73,9 @@ def price_history(ticker: str) -> list[Evidence]:
         drawdown = min(drawdown, value / peak - 1)
     volatility = stdev(_returns(values)) * math.sqrt(_SESSIONS_A_YEAR)
     parts = [f"{ticker} daily closes {days[0]} to {days[-1]} ({len(days)} sessions): "
-             f"return {values[-1] / values[0] - 1:+.1%}",
+             f"return {_change(values[-1] / values[0] - 1)}",
              f"annualised volatility {volatility:.1%}",
-             f"largest drawdown {drawdown:.1%}",
+             f"largest drawdown {drawdown:.1%} (a fall of {-drawdown:.1%})",
              f"high {max(values):,.2f}", f"low {min(values):,.2f}", f"last close {values[-1]:,.2f}"]
     beta = _beta(closes, _closes(_BENCHMARK, "1y"))
     if beta is not None:
@@ -128,12 +134,20 @@ def backdrop() -> list[Evidence]:
 
 def news(ticker: str, company: str) -> list[Evidence]:
     """Recent headlines that name the company; Yahoo's search returns unrelated ones too."""
-    names = [ticker.lower()] + [f.lower() for f in issuer_forms(company) if len(f) > 3]
+    # Whole words only. The ticker as written ("F", "ON" are words otherwise too).
+    patterns = [re.compile(rf"(?:\(|\$){re.escape(ticker)}\b" if len(ticker) < 3
+                           else rf"\b{re.escape(ticker)}\b")]
+    patterns += [re.compile(rf"\b{re.escape(form)}\b", re.I)
+                 for form in issuer_forms(company)[:1] if len(form) > 3]
+    # A legal name such as "Ford Motor" is shortened to its first word in headlines.
+    first = company.split()[0].strip(",.") if company.split() else ""
+    if len(first) > 3:
+        patterns.append(re.compile(rf"\b{re.escape(first)}\b", re.I))
     items: list[dict[str, Any]] = yahoo.news(ticker, max_retries=1, timeout=_TIMEOUT)
     return [
         _external(f"{ticker}:news:{i}", ticker, "news",
                   f"Headline from {item['publisher']} on {_day(item['provider_publish_time'])}: "
                   f"{item['title']}")
         for i, item in enumerate(items)
-        if any(name in item["title"].lower() for name in names)
+        if any(pattern.search(item["title"]) for pattern in patterns)
     ]

@@ -52,7 +52,8 @@ def answer_plan(
 ) -> tuple[Step, ...]:
     """The ordered steps to try. Always ends in ``MODEL`` or ``QUOTE_ONLY``.
 
-    *mode* is ``RAG_ANSWER_MODE`` (``llm`` | ``hybrid`` | ``resolver``).
+    *mode* is ``RAG_ANSWER_MODE`` (``llm`` | ``hybrid`` | ``agents`` | ``resolver``);
+    ``agents`` plans as ``hybrid`` does, and its ``MODEL`` step is the research team.
     *known_ask* is the parsed fact question (``fy``, ``op``) or ``None``.
     """
     steps: list[Step] = []
