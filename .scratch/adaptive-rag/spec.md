@@ -86,8 +86,11 @@ PostgreSQL with `pgvector` holds everything. One system to run, back up and keep
 | `metric_map` | canonical metric to XBRL tags, with priority |
 | `section` | accession, item (for example 1A, 7), text |
 | `chunk` | section, text, offsets, embedding, search vector, CIK, period |
-| `edge` | subject, relation, object, accession, quoted source text, confidence |
-| `market`, `macro`, `news` | value, source, retrieval time, licence class |
+| `edge` | subject CIK, relation, object, accession, quoted source text, origin (structured, rule or model), confidence |
+| `market`, `macro` | series or CIK, date, value, source, retrieval time, licence class |
+| `news` | CIK, headline, link, publisher, published time, licence class |
+
+Licence class is one of `public` (may be shown and stored), `link-only` or `personal` (excluded from public builds).
 
 Every row that can appear in an answer carries its source and date. Ticker is never the identity: tickers change and get reused.
 
@@ -95,13 +98,13 @@ Every row that can appear in an answer carries its source and date. Ticker is ne
 
 1. Backfill from the SEC bulk ZIPs; poll the filing index for new filings.
 2. Keep raw files unchanged; every later step can be rebuilt from them. Re-running a step creates no duplicates.
-3. Split by filing item, then by paragraph (about 500 tokens). Keep tables whole with headers and units. Prefix each chunk with company, form, period and section before embedding. Keep a link to the parent section.
-4. Edges come from structured data first (officers and owners from Forms 3/4/5, holdings from 13F, subsidiaries from exhibit 21), then rules, then a local model for supplier, customer and competitor mentions. A model-made edge must carry the sentence it came from.
+3. Split by filing item, then by paragraph (about 350 tokens, so text plus prefix stays within the embedding model's 512-token limit). Split long tables by rows, repeating headers and units. Prefix each chunk with company, form, period and section before embedding. Keep a link to the parent section.
+4. Edges come from structured data first (officers and owners from Forms 3/4/5, holdings from 13F, subsidiaries from exhibit 21). 13F identifies securities by CUSIP, not CIK, so it needs a mapping step (evaluate OpenFIGI and name matching, check their terms, leave unmatched holdings unlinked), then rules, then a local model for supplier, customer and competitor mentions. A model-made edge must carry the sentence it came from.
 
 Known traps, each needing a test:
 
 - Fiscal years differ by company; never assume calendar quarters.
-- Q4 is usually not filed on its own: derive it as full year minus nine months, for flow figures only, and label it derived.
+- Q4 is usually not filed on its own: derive it as full year minus nine months, only for additive flows such as revenue or cash flow (not per-share values or average share counts), and label it derived.
 - Companies change XBRL tags between years and invent their own.
 - Restatements and amendments: keep both, default to the latest, allow "as originally reported".
 - Foreign issuers file 20-F and 6-K, often under IFRS.
@@ -128,9 +131,11 @@ Produce a typed plan: companies (CIKs), periods, metrics, intent, and whether li
 | Why / explanation | "Why did Intel's margin fall?" | SQL for the change, text for the reasons | Yes |
 | Theme across companies | "How are banks discussing office loans?" | Precomputed sector summaries plus search | Yes |
 | Fresh events | "Any 8-K from Boeing this week?" | Live EDGAR, news | Optional |
+| Price or valuation | "What is Microsoft's P/E?" | Market adapter plus SQL; local use only, public app says unavailable | No |
+| Macro | "How has CPI moved this year?" | SQL on agency data | No |
 | Advice | "Should I buy NVDA?" | Decline; offer the facts | No |
 
-A question can need several rows. The plan is a list of retrieval steps that run in parallel.
+A question can need several rows. The plan is a list of retrieval steps that run in parallel. Every company-specific step must name its CIK, and a retriever rejects one that does not. Live fetches get a 2.5 s budget; on timeout the answer states what is missing.
 
 ### Which RAG types, and when
 
@@ -145,6 +150,7 @@ A question can need several rows. The plan is a list of retrieval steps that run
 | Parent-document and contextual chunks | Enough context around a hit | 2 |
 | Temporal | Filter by period; diff between periods | 2 |
 | Adaptive (router) | Choose the above per question | 3 |
+| Conversational | Resolve follow-ups ("and for AMD?") into a full plan before retrieval | 3 |
 | Query decomposition | Comparisons and multi-part questions | 3 |
 | Corrective (check evidence, retry once or refuse) | Weak retrieval | 3 |
 | Live | Filings and news newer than the index | 4 |
@@ -155,12 +161,15 @@ A question can need several rows. The plan is a list of retrieval steps that run
 | Hierarchical tree summaries (RAPTOR) | Only if section summaries are not enough | Experiment |
 | Self-RAG (fine-tuned), multimodal | Cost too high for $0 | Not planned |
 
+Graph retrieval comes late on purpose, although it is the approach you use today: figures and text answer more question types, and graph edges are built from the parsed filings.
+
 ### Verify
 
+- Retrieval code assigns each piece of evidence its source tag; the model can cite only tags it was given, and code (not the model) grades the claims.
 - Every sentence must cite evidence, and the evidence must belong to the company named.
-- Numbers are matched exactly, including unit, scale and period. A mismatch removes the sentence.
+- Reported numbers must match the source in unit, scale and period, allowing only the displayed rounding. Calculated numbers (margins, growth) must be reproduced by code from cited inputs. A mismatch removes the sentence.
 - Text claims are checked by a small local entailment model.
-- Each claim is labelled supported, partly supported or unsupported; unsupported claims are not shown.
+- Each claim is labelled supported, partly supported or unsupported; unsupported claims are removed and the answer says that something was removed. If nothing supported remains, it refuses.
 - A failed data read is an error, never "no information found".
 
 ## 6. Models and stack
@@ -181,6 +190,8 @@ All local models run on CPU. Pick exact versions in Phase 0 by measuring on our 
 
 **Model gateway**, in order: no model (templates and quotes), then a local model through Ollama, then free hosted tiers, then the user's own API key. It tracks quota, caches answers by question plan and data version, and falls back to quoted evidence when quota runs out.
 
+On a free public host the local writing model is likely too slow, so written comparisons and explanations are limited to the hosted quota (about 30 a day on the figure above). Past that, users get quoted evidence or use their own key. Research reports require the user's own key.
+
 - Free hosted limits change often; keep them in configuration and read them from each provider's console.
 - Google's free Gemini tier may use your prompts to improve its products (reported by secondary sources; confirm in [Google's terms](https://ai.google.dev/gemini-api/terms)). Tell users before sending their text to any provider.
 
@@ -188,7 +199,7 @@ All local models run on CPU. Pick exact versions in Phase 0 by measuring on our 
 
 ## 7. Safety
 
-- Filings and news are untrusted input: never let their text act as instructions, and give the writing model no tools.
+- Filings and news are untrusted input: never let their text act as instructions. The writing model gets no tools; the research agent gets only read-only retrievers over indexed data, with no free URL fetching.
 - Outbound requests only to an allow-list of hosts; block private addresses.
 - Per-user rate limits; shared SEC request limiter.
 - State "not investment advice" and get legal advice before public launch.
@@ -215,13 +226,13 @@ Each phase ends in something usable. Durations are rough estimates for one full-
 
 | Phase | Build | Done when | Weeks |
 |---|---|---|---|
-| 0. Prove it | Golden set; parse 10 diverse companies; measure embedding speed, index size, local model speed | Numbers replace the estimates here | 1-2 |
-| 1. Figures | EDGAR and XBRL ingestion, `metric_map`, SQL retriever, API, minimal UI with citations | Figure target met on 50 companies | 3 |
-| 2. Text | Section parser, chunks, keyword + vector + fusion + reranker, period diff | Passage target met | 3 |
+| 0. Prove it | Golden set; parse 10 diverse companies; measure embedding speed, index size, reranker and local model speed on the target host | Numbers replace the estimates here | 1-2 |
+| 1. Figures | EDGAR and XBRL ingestion (facts for all S&P 500 from bulk files), `metric_map`, SQL retriever, local-only Yahoo adapter, API, minimal UI with citations | Figure target met on 50 hand-checked companies | 3 |
+| 2. Text | Section parser, chunks, keyword + vector + fusion + reranker, period diff; S&P 500 text backfill | Passage target met | 3 |
 | 3. Adaptive | Router, decomposition, corrective retry, model gateway, verifier | Citation and refusal targets met | 3 |
-| 4. Fresh | New-filing polling, macro, news, local-only Yahoo adapter, widgets | New 8-K answerable within 1 hour | 2 |
+| 4. Fresh | New-filing polling, on-demand ingestion of any other SEC filer, macro, news, widgets | New 8-K answerable within 1 hour | 2 |
 | 5. Graph | Edges from structured forms, then extraction; local and global graph retrieval | Relationship questions beat Phase 3 | 3 |
-| 6. Reports and launch | Bounded research agent, S&P 500 backfill, auth, limits, monitoring, backups | All targets met on the public host | 3 |
+| 6. Reports and launch | Bounded research agent, auth, limits, monitoring, backups | All targets met on the public host | 3 |
 
 ### Test seams
 
@@ -254,10 +265,7 @@ The licence class lets the public build exclude restricted sources by configurat
 
 ### First tickets
 
-1. Golden set of 150 questions with source links.
-2. Download and store one company's filings under the SEC rate limit.
-3. Load its facts and map ten core metrics, including derived Q4.
-4. Answer "revenue for fiscal year X" with a link to the filing.
+In [`issues/`](issues/), one file each.
 
 ## 10. Open decisions
 
