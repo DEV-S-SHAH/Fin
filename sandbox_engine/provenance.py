@@ -1773,6 +1773,13 @@ def grade_answer(
         misattributed=sorted({i for v in verdicts for i in v.misattributed}),
         ungrounded_dates=sorted({d for v in verdicts for d in v.ungrounded_dates}),
     )
+    # A sentence resting on outside evidence is EXTERNAL however it is worded:
+    # the tag retrieval put on the line decides, not the model's phrasing. Only
+    # ever a downgrade, and applied after the figure checks above.
+    for v in verdicts:
+        if v.provenance in (STATED, DERIVED) and any(by_tag[c].provenance == EXTERNAL for c in v.cites):
+            v.provenance = EXTERNAL
+            v.reason = "rests on evidence from outside the filed corpus"
     if question and question.strip():
         graded.coverage = check_coverage(question, verdicts, by_tag, issuers.keys())
     return graded

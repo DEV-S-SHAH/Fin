@@ -573,14 +573,44 @@ def complete(system: str, user: str, *, timeout: float, max_tokens: int,
     return (completion.choices[0].message.content or "").strip(), name
 
 
+#: One research-agent turn. Shorter than RAG_TIMEOUT: a run makes many turns.
+AGENT_TIMEOUT = float(env_settings.setting("FINGRAPH_AGENT_TIMEOUT", "120"))
+#: The quicker model specialists use; empty means the main model.
+AGENT_MODEL = env_settings.setting("FINGRAPH_AGENT_MODEL", "")
+
+
+def chat(messages: list, tools: list, *, role: str) -> "tuple[str, list[tuple[str, str, str]]]":
+    """One research-agent turn: ``(text, [(call id, tool name, JSON arguments)])``.
+
+    *role* is ``"main"`` or a specialist's name. Raises the client's own error
+    when the call fails, so the caller can explain it.
+    """
+    built = model_client(AGENT_TIMEOUT)
+    if built is None:
+        raise RuntimeError("no model is configured")
+    client, name, extra = built
+    request: dict[str, Any] = {
+        "model": name if role == "main" or not AGENT_MODEL else AGENT_MODEL,
+        "messages": messages, "temperature": 0.2, "max_tokens": 1500, "stream": False,
+    }
+    if tools:
+        request["tools"] = tools
+    if extra:
+        request["extra_body"] = extra
+    message = client.chat.completions.create(**request).choices[0].message
+    return message.content or "", [
+        (c.id, c.function.name, c.function.arguments) for c in message.tool_calls or []]
+
+
 #: How questions are answered. ``resolver`` (default): no model at all -- the
 #: fact resolver computes figures, and anything else is answered by quoting the
 #: most relevant retrieved evidence (``extractive_answer``), so every answer
 #: takes graph time (~0.1-0.5s) rather than a hosted model's (tens of seconds,
 #: or never when the endpoint stalls). ``hybrid``: the resolver answers what it
 #: can prove and the model writes the rest. ``llm``: the model answers
-#: everything. See docs/adr/0004-graph-only-default.md.
-_ANSWER_MODES = ("hybrid", "llm", "resolver")
+#: everything. ``agents``: like ``hybrid``, but a research team gathers the
+#: evidence the model writes from (ADR-0013). See docs/adr/0004-graph-only-default.md.
+_ANSWER_MODES = ("agents", "hybrid", "llm", "resolver")
 _DEFAULT_ANSWER_MODE = "resolver"
 
 

@@ -53,6 +53,7 @@ from .retrieval import (  # noqa: F401  (re-exported: callers and tests import t
 from .observability import (
     StageTimer,
 )
+from . import agents
 from . import coldstart_flow
 from . import env_settings
 from . import extractive
@@ -87,6 +88,19 @@ Format (every sentence is checked against the tags it cites, so keep claims in f
 - Keep the whole answer under about 120 words unless the question asks for a breakdown.
 - Do not use headings, tables, bold labels on their own line, or a closing summary without citations.
 """
+
+
+#: Added for the research team, whose questions ask for more than one figure.
+AGENTS_FORMAT = """
+This question was researched by a team. Up to eight bullets and about 250 words are fine. The
+research reports below are notes, not evidence: cite only evidence tags, and drop any claim in a
+report that its evidence does not carry. Lines marked EXTERNAL are third-party market data, so say
+that they are. Give a recommendation only if the user asked for one."""
+
+
+def _agent_turn(role: str, messages: list, tools: list) -> "agents.Reply":
+    content, calls = llm_client.chat(messages, tools, role=role)
+    return agents.Reply(content, [agents.ToolCall(*c) for c in calls])
 
 
 def retrieve_financial_context(kg, question, ticker=None, fiscal_year=None,
@@ -1230,28 +1244,56 @@ def ask_rag(
         return unavailable_answer(state, question, routing.ticker, timer)
     backend = state["backend"]
 
+    # Imported here, not at module scope: pages that never call a model must not
+    # need the SDK (pydantic, httpx, numpy) to be served.
+    import openai
+
     t0 = time.perf_counter()
     # The known route's graph work -- seeded selection, the edges among the
     # selected nodes, and the evidence block -- is its traversal. It runs no
     # fetch, extraction or stitch stage, and those report 0.0 rather than
     # going missing, so a client can tell a cheap known request from a cold
     # start that skipped work.
-    with timer.stage("traversal"):
-        nodes, edges, tag_map, seed_ids = retrieve_financial_context(
-            kg, question, ticker=routing.ticker,
-            fiscal_year=routing.fiscal_year,
-            fiscal_quarter=routing.fiscal_quarter,
-            form_type=routing.form_type,
-        )
+    reports = ""
+    researched = mode == "agents" and bool(routing.ticker)
+    if researched:
+        try:
+            with timer.stage("traversal"):
+                research = agents.run_research(
+                    kg, question, routing.ticker, model=_agent_turn,
+                    note=lambda line: detail("traversal", line),
+                    filters={name: value for name, value in (
+                        ("fiscal_year", fiscal_year), ("fiscal_quarter", fiscal_quarter),
+                        ("form_type", form_type)) if value is not None})
+        except openai.OpenAIError as exc:
+            # The model failed, not the graph: say so, with no verdict.
+            log.error("research agents failed (%s): %s", state["model"], exc)
+            explained = llm_client.explain_api_error(exc, state)
+            return answer_outcome(
+                question, explained, route="KNOWN", ticker=routing.ticker, timer=timer,
+                used_tags=[], answer="", status="error", error=explained)
+        evidence, nodes, edges = research.evidence, research.nodes, research.edges
+        tag_map = {ev.tag: ev.source.node_id for ev in evidence}
+        seed_ids = [n["id"] for n in nodes if n.get("type") == "Company"]
+        reports = "".join(f"\n\nRESEARCH REPORT ({name}):\n{text}"
+                          for name, text in research.reports.items())
+    else:
+        with timer.stage("traversal"):
+            nodes, edges, tag_map, seed_ids = retrieve_financial_context(
+                kg, question, ticker=routing.ticker,
+                fiscal_year=routing.fiscal_year,
+                fiscal_quarter=routing.fiscal_quarter,
+                form_type=routing.form_type,
+            )
 
-    # Provenance is resolved here, by code, before the model is called: every
-    # retrieved node gets a tag and a Source, and the tags that will be legal to
-    # cite are fixed at this moment. The model can reference a tag; it can never
-    # create one, which is the whole point -- a fabricated figure must not be
-    # able to label itself STATED.
-    evidence = build_evidence(nodes, kg, tag_map, edges, scope_ticker=routing.ticker)
-    # Pre-synthesis isolation check: another issuer's evidence never reaches the prompt.
-    evidence, _blocked = scope_evidence(evidence, routing.ticker)
+        # Provenance is resolved here, by code, before the model is called: every
+        # retrieved node gets a tag and a Source, and the tags that will be legal to
+        # cite are fixed at this moment. The model can reference a tag; it can never
+        # create one, which is the whole point -- a fabricated figure must not be
+        # able to label itself STATED.
+        evidence = build_evidence(nodes, kg, tag_map, edges, scope_ticker=routing.ticker)
+        # Pre-synthesis isolation check: another issuer's evidence never reaches the prompt.
+        evidence, _blocked = scope_evidence(evidence, routing.ticker)
     evidence_refs = [EvidenceRef.from_evidence(ev) for ev in evidence]
     evidence_block = serialise_evidence_refs(
         evidence_refs, line_chars=llm_client.RAG_EVIDENCE_LINE_CHARS or None)
@@ -1306,15 +1348,8 @@ def ask_rag(
     # SDK already retries only what is safe to retry (connection failures, 408,
     # 409, 429 and 5xx) and leaves a 400 or 401 alone, because a rejected key
     # will be rejected again just as surely. Set RAG_RETRIES=0 to opt out.
-    #
-    # Imported here, not at module scope: the graph explorer, the canned
-    # reports and the stats panel never construct a client, and a top-level
-    # import made the whole SDK -- pydantic, httpx, numpy -- a precondition for
-    # serving a page that needs none of it.
-    from openai import OpenAI
-
     api_key, base_url = llm_client.get_backends().credentials(backend)
-    client = OpenAI(
+    client = openai.OpenAI(
         base_url=base_url,
         api_key=api_key,
         timeout=llm_client.RAG_TIMEOUT,
@@ -1324,10 +1359,10 @@ def ask_rag(
     request: dict[str, Any] = {
         "model": state["model"],
         "messages": [
-            {"role": "system", "content": ANSWER_SYSTEM},
+            {"role": "system", "content": ANSWER_SYSTEM + (AGENTS_FORMAT if researched else "")},
             {
                 "role": "user",
-                "content": f"CONTEXT (retrieved knowledge graph):\n{evidence_block}\n\nQUESTION: {question}\n\nAnswer using only the evidence above, citing tags like [E1] that appear in it.",
+                "content": f"CONTEXT (retrieved knowledge graph):\n{evidence_block}{reports}\n\nQUESTION: {question}\n\nAnswer using only the evidence above, citing tags like [E1] that appear in it.",
             },
         ],
         "temperature": 0.2,
@@ -1446,6 +1481,7 @@ def ask_rag(
         latency_ms=round(elapsed * 1000, 2),
         rag_backend=backend,
         rag_model=state["model"],
+        **({"answered_by": "research_agents"} if researched else {}),
         stripped_sentences=stripped,
         graph_metrics=graph_metrics(
             max_hop_depth=_hop_depth_from_seeds(seed_ids, graph_payload_edges),

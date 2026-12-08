@@ -1062,3 +1062,21 @@ class TestSignedSumArithmetic(unittest.TestCase):
         g = self._grade("X's net cash was $23.848 billion: cash $35.873 billion [E1] + securities "
                         "$45.719 billion [E2] − debt $58.744 billion [E3] = $23.848 billion [E1][E2][E3].")
         self.assertNotEqual(g.verdict, "SUPPORTED")
+
+
+class TestCitedExternalEvidence(unittest.TestCase):
+    """The tag on the evidence decides, not the words the model chose (ADR-0013)."""
+
+    def _quote(self):
+        source = Source(node_id="yahoo:AAPL:quote", label="quote", ticker="AAPL")
+        return Evidence(tag="E1", text="AAPL share price 90.00 USD as of 2026-12-08",
+                        source=source, provenance=EXTERNAL, kind="Market data")
+
+    def test_a_sentence_citing_it_is_external_however_it_is_worded(self):
+        graded = grade_answer("The share price was 90.00 USD [E1].", [self._quote()])
+        self.assertEqual([v.provenance for v in graded.verdicts], [EXTERNAL])
+        self.assertEqual(graded.verdict, QUALIFIED)
+
+    def test_a_made_up_figure_beside_it_is_still_refused(self):
+        graded = grade_answer("The share price was 950.00 USD [E1].", [self._quote()])
+        self.assertEqual(graded.verdict, REFUSED)
