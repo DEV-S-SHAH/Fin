@@ -1,2 +1,5 @@
 psycopg[binary]>=3.2
+pixeltable-pgserver>=0.7   # PostgreSQL + pgvector installed by pip: no Docker
 fastembed>=0.9
+pypdf>=6                   # internal documents
+python-docx>=1.2

@@ -30,6 +30,8 @@ class Filing:
     filed: date
     path: str
     html: str
+    source: str = "sec"  # or "private"
+    url: str = ""
 
 
 def _cover_fact(html: str, name: str) -> str:
@@ -83,8 +85,9 @@ def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder) 
         )
         conn.execute("DELETE FROM filing WHERE cik = %s AND document = %s", (filing.cik, document))
         filing_id = conn.execute(
-            "INSERT INTO filing (cik, form, filed, document, fingerprint) VALUES (%s, %s, %s, %s, %s) RETURNING id",
-            (filing.cik, filing.form, filing.filed, document, fingerprint),
+            "INSERT INTO filing (cik, form, filed, document, fingerprint, source, url) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (filing.cik, filing.form, filing.filed, document, fingerprint, filing.source, filing.url),
         ).fetchone()[0]
         with conn.cursor() as cursor:
             cursor.executemany(
@@ -94,3 +97,11 @@ def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder) 
                  for seq, (c, v) in enumerate(zip(chunks, vectors, strict=True))],
             )
     return len(chunks)
+
+
+def is_stored(conn: psycopg.Connection, cik: str, document: str, embedder: Embedder) -> bool:
+    """True when this filing is loaded by the current pipeline, so it need not be downloaded again."""
+    return conn.execute(
+        "SELECT 1 FROM filing WHERE cik = %s AND document = %s AND starts_with(fingerprint, %s)",
+        (cik, document, f"{PIPELINE_VERSION}:{embedder.name}:"),
+    ).fetchone() is not None

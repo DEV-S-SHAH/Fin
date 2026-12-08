@@ -25,4 +25,18 @@ Upgrading in place was recommended and the owner chose the rebuild.
 - These AGENTS.md invariants bind `app/` too: retrieval assigns provenance, a retrieval names one
   company, writes are idempotent, a failed read is an error and not "no data", fiscal calendars are
   per company, and live SEC fetches have a 2.5 s budget.
-- Running `app/` needs Docker (or a PostgreSQL with `pgvector`) and a one-time model download.
+- Running `app/` needs a one-time model download (see the amendment for the database).
+
+## Amendment (2026-12-08): one self-creating database, fetched on demand
+
+Asked for by the owner:
+
+- PostgreSQL is installed by pip (`pixeltable-pgserver`) and created on first use. Docker is not
+  needed. `FINRAG_DSN` selects another server.
+- No daily job. A question fetches what it needs from SEC; a topic is rechecked after a day.
+- The graph is two tables (`node`, `edge`) in the same database, built from Forms 3, 4 and 5.
+- The owner's own documents are stored as `private` and labelled `EXTERNAL`.
+- LadybugDB is removed only after this has been tested and the web app runs on it.
+
+First-time fetching of a company is ingestion and takes longer than the 2.5 s live-answer budget.
+That budget is not yet enforced anywhere in `app/` and must be before it serves the web app.

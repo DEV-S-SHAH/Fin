@@ -14,8 +14,13 @@ CREATE TABLE IF NOT EXISTS filing (
     document  text NOT NULL,
     -- Content hash plus pipeline and model version: unchanged means nothing to redo.
     fingerprint text NOT NULL,
+    -- "sec": filed with the SEC. "private": a file the user added, never leaves this database.
+    source    text NOT NULL DEFAULT 'sec' CHECK (source IN ('sec', 'private')),
+    url       text NOT NULL DEFAULT '',
     UNIQUE (cik, document)
 );
+ALTER TABLE filing ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'sec';
+ALTER TABLE filing ADD COLUMN IF NOT EXISTS url text NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS chunk (
     id        bigserial PRIMARY KEY,
@@ -34,3 +39,29 @@ CREATE TABLE IF NOT EXISTS chunk (
 -- which an index filtered after the fact cannot guarantee.
 CREATE INDEX IF NOT EXISTS chunk_cik ON chunk (cik);
 CREATE INDEX IF NOT EXISTS chunk_words ON chunk USING gin (words);
+
+-- The graph. Companies, people and funds are all identified by their SEC CIK.
+CREATE TABLE IF NOT EXISTS node (
+    cik  text PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('company', 'person', 'entity')),
+    name text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS edge (
+    src      text NOT NULL REFERENCES node,
+    dst      text NOT NULL REFERENCES node,
+    relation text NOT NULL,
+    title    text NOT NULL DEFAULT '',
+    filed    date NOT NULL,  -- the latest filing that states this link
+    url      text NOT NULL,
+    PRIMARY KEY (src, dst, relation)
+);
+CREATE INDEX IF NOT EXISTS edge_dst ON edge (dst);
+
+-- When each company topic was last checked at SEC, so nothing needs a daily job.
+CREATE TABLE IF NOT EXISTS checked (
+    cik   text NOT NULL,
+    topic text NOT NULL,
+    at    timestamptz NOT NULL,
+    PRIMARY KEY (cik, topic)
+);

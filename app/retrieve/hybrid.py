@@ -25,7 +25,7 @@ SELECT id FROM chunk WHERE cik = %(cik)s
 ORDER BY embedding <=> %(vector)s::public.vector, id LIMIT %(pool)s
 """
 _ROWS = """
-SELECT c.id, c.cik, co.ticker, f.form, f.filed, f.document, c.section, c.kind, c.text
+SELECT c.id, c.cik, co.ticker, f.form, f.filed, f.document, c.section, c.kind, c.text, f.url, f.source
 FROM chunk c JOIN filing f ON f.id = c.filing_id JOIN company co ON co.cik = c.cik
 WHERE c.cik = %(cik)s AND c.id = ANY(%(ids)s)
 """
@@ -44,10 +44,16 @@ class Hit:
     section: str
     kind: str
     text: str
+    url: str
+    source: str
     score: float
     matched_by: tuple[str, ...]
     tag: str
-    provenance: str = "STATED"  # quoted from the company's own filing
+
+    @property
+    def provenance(self) -> str:
+        """Quoted from an SEC filing, or from outside that record (a file the user added)."""
+        return "EXTERNAL" if self.source == "private" else "STATED"
 
 
 def search(conn: psycopg.Connection, cik: str, query: str, *, embedder: Embedder, k: int = 5) -> list[Hit]:

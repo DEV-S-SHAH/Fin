@@ -1,6 +1,6 @@
 """Rebuild, boundary 4: ingest filings into PostgreSQL, retrieve evidence for one company.
 
-Needs the database from ``app/compose.yaml``; skipped without it. The embedder is
+Uses ``FINRAG_DSN`` or the private database; skipped if neither can start. The embedder is
 a small fake, so no model download is needed.
 """
 
