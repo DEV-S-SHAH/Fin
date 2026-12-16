@@ -182,12 +182,27 @@ def fetch_ipo_year_month(sec: Optional[dict[str, Any]], *, fetch: Optional[Calla
 
 _EXCHANGE_NAMES = {
     "NYSE": "the New York Stock Exchange (NYSE)",
-    "NASDAQ": "the Nasdaq Stock Market (Nasdaq)",
+    "NASDAQ": "the Nasdaq Stock Market",
     "NYSE AMERICAN": "NYSE American",
     "NYSE ARCA": "NYSE Arca",
     "CBOE": "Cboe BZX Exchange",
     "OTC": "the over-the-counter market (OTC)",
 }
+
+
+_NAME_SUFFIXES = {"INC": "Inc.", "CORP": "Corp.", "CO": "Co.", "LTD": "Ltd.", "PLC": "plc",
+                  "LLC": "LLC", "LP": "LP", "NV": "N.V.", "SA": "S.A.", "AG": "AG"}
+
+
+def _readable_name(name: str) -> str:
+    """SEC registers "NETFLIX INC"; a reader writes "Netflix Inc." Mixed-case names are left alone."""
+    if not name.isupper():
+        return name
+    words = []
+    for word in name.split():
+        key = word.strip(".,").upper()
+        words.append(_NAME_SUFFIXES.get(key) or (word.capitalize() if word.isalpha() and len(word) > 3 else word))
+    return " ".join(words)
 
 
 def _exchange_phrase(exchange: str) -> str:
@@ -254,7 +269,7 @@ def build_profile_payload(
     """
     fetch_sec = fetch_sec or fetch_sec_submissions
     fetch_summary = fetch_summary or fetch_web_summary
-    name = _STATE_SUFFIX.sub("", record.name)
+    name = _readable_name(_STATE_SUFFIX.sub("", record.name))
     ticker = record.ticker or ""
     listed = record.kind == KIND_LISTED and bool(ticker)
 
@@ -329,8 +344,7 @@ def build_profile_payload(
     if listed and not focused:
         lines += ["", f"Ask about {name}'s financials, such as its revenue or net income, and FinGraph "
                       f"will fetch its latest filing from SEC EDGAR and start building its graph."]
-    lines += ["", "> Profile details come from SEC EDGAR and public web sources, not from the filings "
-                  "in this corpus."]
+    lines += ["", "> Source: SEC EDGAR and public web data. This is a company profile, not a reading of its filings."]
     text = "\n".join(lines)
 
     graded = _external_grade(text, claims, reason="SEC registry or public web source, not the filed corpus")

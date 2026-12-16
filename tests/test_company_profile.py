@@ -246,3 +246,24 @@ class TestFocusedAnswer(unittest.TestCase):
         text = build_profile_payload("Is Rivian listed?", rec, fetch_sec=lambda c: None,
                                      fetch_summary=lambda t: {"exchange": "Nasdaq"}, fetch_ipo=lambda n: {})["text"]
         self.assertIn("Rivian Automotive, Inc. is", text)
+
+
+class TestReadableProfile(unittest.TestCase):
+    NFLX = CompanyRecord(cik="0001065280", name="NETFLIX INC", tickers=("NFLX",), kind=KIND_LISTED)
+
+    def _text(self):
+        return build_profile_payload(
+            "Is Netflix listed, and on which exchange?", self.NFLX,
+            fetch_sec=lambda cik: {"exchanges": ["Nasdaq"], "tickers": ["NFLX"]},
+            fetch_summary=lambda t: {"exchange": "NASDAQ"}, fetch_ipo=lambda name: "")["text"]
+
+    def test_a_registry_name_in_capitals_reads_as_a_name(self):
+        text = self._text()
+        self.assertIn("Netflix Inc. is publicly listed on the Nasdaq Stock Market under the ticker NFLX.", text)
+        self.assertNotIn("NETFLIX", text)
+
+    def test_no_redundant_acronym_and_no_corpus_jargon(self):
+        text = self._text()
+        self.assertNotIn("(Nasdaq)", text)
+        self.assertNotIn("corpus", text)
+        self.assertIn("not a reading of its filings", text)
