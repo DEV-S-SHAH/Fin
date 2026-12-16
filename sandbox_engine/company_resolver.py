@@ -297,6 +297,14 @@ _IS_LISTED_RE = re.compile(
     r"\bis\s+(?:the\s+)?(?P<name>[a-z][a-z0-9&\-]{2,})\s+(?:a\s+)?"
     r"(?:listed|public|publicly|traded)\b"
 )
+#: Plural role nouns that SEC also uses as the first word of a name ("Investors
+#: Title Co"). "who are the investors in apple" asks about Apple's investors; the
+#: profile cue must not read the noun itself as the company.
+_ROLE_NOUNS = frozenset({
+    "investors", "shareholders", "stockholders", "holders", "owners", "competitors",
+    "customers", "suppliers", "partners", "executives", "directors", "officers",
+    "employees", "subsidiaries", "analysts", "lenders", "underwriters", "insiders",
+})
 _COMPANY_WORDS = frozenset({"company", "firm", "issuer", "corporation", "corp", "startup",
                             "business", "stock", "shares", "ticker"})
 
@@ -330,6 +338,8 @@ def _typo_distance(a: str, b: str) -> int:
 #: "invest in X", "buy X stock", "X shares": the sentence treats X as a company.
 _INVEST_CUE_RE = re.compile(
     r"\b(?:invest(?:ing)?\s+in|buy(?:ing)?|sell(?:ing)?)\s+(?P<name>[a-z][a-z0-9&\-]{2,})\b"
+    r"|\b(?:investors?|shareholders?|stockholders?|holders?|owners?)\s+(?:in|of)\s+(?:the\s+)?"
+    r"(?P<of>[a-z][a-z0-9&\-]{2,})\b"
     r"|\b(?P<held>[a-z][a-z0-9&\-]{2,})\s+(?:stock|shares)\b"
 )
 #: Kinds of stock and things people invest in that are also words in SEC names.
@@ -662,7 +672,8 @@ class CompanyIndex:
         """
         words = [(m.group(0), m.start(), m.end()) for m in _CUE_WORD_RE.finditer(text)]
         for i, (word, _start, end) in enumerate(words):
-            if not word.islower() or len(word) < 3 or word.upper() in FINANCIAL_STOP_WORDS:
+            if (not word.islower() or len(word) < 3 or word.upper() in FINANCIAL_STOP_WORDS
+                    or word in _ROLE_NOUNS):
                 continue
             possessive = bool(_POSSESSIVE_RE.match(text, end))
             before = [w for w, _, _ in words[max(0, i - 2):i] if w.lower() not in ("the", "a", "an")]
@@ -689,7 +700,7 @@ class CompanyIndex:
     def _invested(self, word: str, text: str) -> Optional[Resolution]:
         """The prominent issuer an investment phrase names by *word*, if exactly one."""
         if word in _NOT_A_HOLDING or not any(
-                word in (m.group("name"), m.group("held")) for m in _INVEST_CUE_RE.finditer(text)):
+                word in (m.group("name"), m.group("held"), m.group("of")) for m in _INVEST_CUE_RE.finditer(text)):
             return None
         norm = normalize_name(word)
         records = [r for r in (self._exact.get(norm) or self._prefix.get(norm) or [])

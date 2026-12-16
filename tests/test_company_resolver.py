@@ -644,3 +644,17 @@ def test_an_investment_phrase_names_a_lowercase_company(question):
 ])
 def test_an_investment_phrase_about_no_company_names_none(question):
     assert _seed_index().find_in_text(question).ticker is None
+
+
+@pytest.mark.parametrize("question", [
+    "who are the investors in apple",
+    "investors in apple",
+    "who are the shareholders of apple",
+])
+def test_a_role_noun_is_not_a_company_name(question):
+    """"investors" is the first word of Investors Title Co; the question is about Apple."""
+    assert _seed_index().find_in_text(question).ticker == "AAPL"
+
+
+def test_a_role_noun_alone_names_no_company():
+    assert _seed_index().find_in_text("who are the investors").ticker is None
