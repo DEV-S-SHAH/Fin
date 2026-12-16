@@ -33,7 +33,7 @@ class Capture:
 
 
 def graph_ask(db_path: Path, scope_ticker: Optional[str] = None) -> Ask:
-    """The shipped in-process path: ``query_ui.ask_rag`` over the LadybugDB file.
+    """The shipped in-process path: ``query_ui.ask_rag`` over the built graph.
 
     ``scope_ticker`` pins the subject company, the way a chat session that has
     selected an issuer does; omit it to ask each question cold.

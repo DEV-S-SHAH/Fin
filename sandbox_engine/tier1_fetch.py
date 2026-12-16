@@ -34,7 +34,9 @@ from .observability import (
     record_rate_limit_rejection,
     new_span_id,
 )
+from .cache_budget import DiskCache
 from .ssrf import DEFAULT_CONFIG, safe_urlopen, validate_url
+from .config import env_number
 
 log = logging.getLogger("graphrag.sec")
 
@@ -111,13 +113,13 @@ MAX_SOCKET_TIMEOUT_SECONDS = 2.0
 #: but every section the cold start slices sits near the front (Anthropic's
 #: Prospectus Summary body starts at byte 232,431), so the stream is read to
 #: this size and closed. Override with TIER1_MAX_DOCUMENT_BYTES.
-MAX_DOCUMENT_BYTES = int(os.environ.get("TIER1_MAX_DOCUMENT_BYTES", "4000000"))
+MAX_DOCUMENT_BYTES = env_number("TIER1_MAX_DOCUMENT_BYTES", 4000000)
 _READ_CHUNK = 64 * 1024
 
 #: How long a cached submissions index is trusted. It changes when the issuer
 #: files something new; a filing document never changes once filed, so it is
 #: cached without expiry. Override with TIER1_SUBMISSIONS_TTL.
-SUBMISSIONS_TTL_SECONDS = float(os.environ.get("TIER1_SUBMISSIONS_TTL", "900"))
+SUBMISSIONS_TTL_SECONDS = env_number("TIER1_SUBMISSIONS_TTL", 900.0)
 #: SEC's ticker list changes daily at most.
 TICKER_LIST_TTL_SECONDS = 24 * 60 * 60
 
@@ -158,14 +160,16 @@ class SECRuntimeFetcher:
         total_budget: float = MAX_TOTAL_BUDGET_SECONDS,
         socket_timeout: float = MAX_SOCKET_TIMEOUT_SECONDS,
     ) -> None:
-        self.user_agent = user_agent or os.environ.get(
-            "SEC_USER_AGENT", DEFAULT_SEC_USER_AGENT
-        )
+        # A blank ``SEC_USER_AGENT=`` in .env counts as unset: SEC refuses an empty User-Agent.
+        self.user_agent = (user_agent or os.environ.get("SEC_USER_AGENT", "").strip()
+                           or DEFAULT_SEC_USER_AGENT)
         self._cik_cache: dict[str, str] = dict(DEFAULT_TICKER_CIK)
         self.max_document_bytes = max_document_bytes
         #: Opt-in disk cache. ``None`` (the default, and every test) writes
         #: nothing; the query server passes a directory.
         self.cache_dir = Path(cache_dir) if cache_dir else None
+        #: Keeps the folder under FINGRAPH_CACHE_MAX_MB, evicting what was used longest ago.
+        self._budget = DiskCache(self.cache_dir) if self.cache_dir else None
         self.submissions_ttl = submissions_ttl
         #: The Tier-1 SLA by default. Only a background cache warm-up -- which
         #: no reader waits on -- constructs a fetcher with a larger budget.
@@ -185,7 +189,9 @@ class SECRuntimeFetcher:
         try:
             if ttl is not None and time.time() - path.stat().st_mtime > ttl:
                 return None
-            return path.read_bytes()
+            data = path.read_bytes()
+            os.utime(path)  # a read is a use, for the cache's least-recently-used eviction
+            return data
         except OSError:
             return None
 
@@ -241,6 +247,9 @@ class SECRuntimeFetcher:
                 tmp.unlink()
             except OSError:
                 pass
+            return
+        if self._budget is not None:
+            self._budget.enforce()
 
     def _resolve_cik(self, ticker: str, timeout: float, start_time: float) -> str:
         """Resolve ticker to a 10-digit zero-padded CIK string."""

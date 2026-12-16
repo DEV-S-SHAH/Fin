@@ -18,11 +18,14 @@ import {
 class GraphExplorerApp {
   entityTerm: any;
   graph: any;
+  dockTab = "props";
+  dockTerm = "";
   constructor() {
     this.graph = new GraphView($("graph-canvas"), {
       onSelect: (node) => {
         set({ selected: node?.id || null });
         this.#renderEntities();
+        this.#syncDock(node);
       },
       tooltip: $("graph-tooltip"),
       tooltipHost: $("graph-panel"),
@@ -69,7 +72,7 @@ class GraphExplorerApp {
     if (stats.schema) {
       chip.hidden = false;
       chip.textContent = stats.schema;
-      chip.title = `LadybugDB schema: ${stats.schema}`;
+      chip.title = `Graph schema: ${stats.schema}`;
     }
     this.#renderLegend();
   }
@@ -89,6 +92,7 @@ class GraphExplorerApp {
     setCollection("hiddenTypes", hidden);
     this.graph.setHiddenTypes(hidden);
     this.#syncTypeControls();
+    this.#renderDockList();
   }
 
   #syncTypeControls() {
@@ -177,7 +181,7 @@ class GraphExplorerApp {
       const payload = await fetchGraph({ hops: state.hops, limit: Number(state.graphLimit) });
       set({ graph: payload, selected: null });
       const counts = this.graph.setData(payload, { fresh: true });
-      $("graph-count").textContent = `${fmtNumber(counts.nodes)} nodes · ${fmtNumber(counts.links)} links`;
+      this.#setCounts(counts.nodes, counts.links);
     } catch (error) {
       toast(`graph query failed: ${error.message}`, "bad");
     } finally {
@@ -192,7 +196,7 @@ class GraphExplorerApp {
       const payload = await fetchGraph({ seed: id, hops: state.hops, limit: Number(state.graphLimit) });
       set({ graph: payload });
       const counts = this.graph.setData(payload, { fresh: true });
-      $("graph-count").textContent = `${fmtNumber(counts.nodes)} nodes · ${fmtNumber(counts.links)} links`;
+      this.#setCounts(counts.nodes, counts.links);
     } catch (error) {
       toast(`graph query failed: ${error.message}`, "bad");
     }
@@ -208,11 +212,73 @@ class GraphExplorerApp {
     }
   }
 
+  #setCounts(nodes, links) {
+    const text = nodes
+      ? `${fmtNumber(nodes)} nodes · ${fmtNumber(links)} links`
+      : "0 nodes";
+    $("graph-count").textContent = text;
+    const hops = state.hops === 1 ? "1 hop" : `${state.hops} hops`;
+    $("status-main").textContent = `${text} · ${hops} · limit ${fmtNumber(Number(state.graphLimit))}`;
+    const total = state.stats?.nodes;
+    $("status-total").textContent = total ? `${fmtNumber(total)} nodes in the graph` : "";
+    $("dock-node-count").textContent = fmtNumber(nodes || 0);
+  }
+
+  /** Show the selected node's properties in the dock, or the hint when nothing is selected. */
+  #syncDock(node) {
+    $("dock-empty").hidden = !!node;
+    if (node) this.#selectDockTab("props");
+    this.#renderDockList();
+  }
+
+  #selectDockTab(tab) {
+    this.dockTab = tab;
+    for (const button of document.querySelectorAll<HTMLElement>(".dock__tab")) {
+      const on = button.dataset.tab === tab;
+      button.setAttribute("aria-selected", on ? "true" : "false");
+      button.tabIndex = on ? 0 : -1;
+    }
+    $("dock-props").hidden = tab !== "props";
+    $("dock-nodes").hidden = tab !== "nodes";
+  }
+
+  #renderDockList() {
+    const host = clear($("dock-list"));
+    const term = this.dockTerm;
+    const rows = (state.graph?.nodes || [])
+      .filter((n) => !state.hiddenTypes.has(String(n.entity_type || "").toLowerCase()))
+      .filter((n) => !term || `${n.name} ${n.entity_type}`.toLowerCase().includes(term));
+    const shown = rows.slice(0, 300);
+    const fragment = document.createDocumentFragment();
+    for (const n of shown) {
+      const current = state.selected === n.id;
+      fragment.append(el("li", {}, el("button", {
+        class: "dock__row",
+        type: "button",
+        "aria-current": current ? "true" : "false",
+        title: n.description || n.name,
+        onclick: () => {
+          if (!this.graph.focus(n.id)) this.focusEntity(n.id);
+          this.graph.selectNode?.(n.id);
+        },
+      }, [
+        el("span", { class: "dock__dot", style: `background:${typeColor(n.entity_type || "")}` }),
+        el("span", { class: "dock__name", text: n.name }),
+        el("span", { class: "dock__type", text: prettyType(n.entity_type || "") }),
+      ])));
+    }
+    host.append(fragment);
+    if (rows.length > shown.length) {
+      host.append(el("li", { class: "dock__more", text: `Showing ${shown.length} of ${fmtNumber(rows.length)} — filter to narrow` }));
+    } else if (!rows.length) {
+      host.append(el("li", { class: "dock__more", text: term ? "No matching nodes" : "No nodes loaded" }));
+    }
+  }
+
   #renderGraphState() {
     const count = state.graph?.nodes?.length ?? 0;
-    $("graph-count").textContent = count
-      ? `${fmtNumber(count)} nodes · ${fmtNumber(state.graph?.edges?.length ?? 0)} links`
-      : "0 nodes";
+    this.#setCounts(count, state.graph?.edges?.length ?? 0);
+    this.#renderDockList();
 
     // Show empty state when no nodes are rendered
     const empty = $("graph-empty");
@@ -306,6 +372,21 @@ class GraphExplorerApp {
       if (state.selected) this.focusEntity(state.selected);
       else this.showWholeGraph();
     });
+
+    for (const tab of document.querySelectorAll<HTMLElement>(".dock__tab")) {
+      tab.addEventListener("click", () => this.#selectDockTab(tab.dataset.tab));
+      tab.addEventListener("keydown", (event: any) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const next = this.dockTab === "props" ? "nodes" : "props";
+        this.#selectDockTab(next);
+        $(`dock-tab-${next}`).focus();
+      });
+    }
+    $("dock-filter").addEventListener("input", debounce((event) => {
+      this.dockTerm = event.target.value.trim().toLowerCase();
+      this.#renderDockList();
+    }, 120));
 
     $("g-relayout")?.addEventListener("click", () => this.graph.relayout());
     $("g-fit")?.addEventListener("click", () => this.graph.fit());

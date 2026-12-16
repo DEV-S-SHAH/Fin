@@ -1,6 +1,6 @@
 # The rebuilt platform (in progress)
 
-One PostgreSQL database holds text, vectors and the graph. No Docker, and no daily update job.
+HydraDB stores text, vectors and the graph (`./run_hydradb.sh`, needs Docker). No daily update job.
 The current web app (`ui/`, `sandbox_engine/`) does not use this code yet.
 
 ## Install and use
@@ -8,7 +8,7 @@ The current web app (`ui/`, `sandbox_engine/`) does not use this code yet.
 ```bash
 pip install -r app/requirements.txt
 echo "SEC_USER_AGENT=YourAppName you@example.com" >> .env   # SEC requires a contact
-python -m app setup                      # creates the database in ~/.finrag, downloads the models
+python -m app setup                      # checks the database, downloads the models
 python -m app ask TSLA "How many board meetings were held?"
 python -m app find TSLA "impact report"                     # find openly published PDFs and store them
 python -m app ask TSLA "What are the emissions goals?" --find
@@ -16,7 +16,6 @@ python -m app add TSLA ~/Documents/minutes.pdf              # your own files, or
 python -m app ingest                                        # the filings saved in this repo
 ```
 
-To use a hosted PostgreSQL (with `pgvector`) instead, set `FINRAG_DSN`.
 
 ## How a question is handled
 
@@ -59,5 +58,4 @@ trading on it may be illegal.
 ## Not yet
 
 Written answers, reported figures (XBRL), router beyond the two topics, reranker, 8-K exhibits,
-graph links from your own documents, web UI. LadybugDB is removed once this has been tested and
-the web app uses it.
+graph links from your own documents, web UI.

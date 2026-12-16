@@ -80,6 +80,7 @@ async function describeTransportFailure(path) {
 export const fetchStats = () => get("/api/stats");
 export const fetchCompanies = () => get("/api/companies");
 export const fetchRagState = () => get("/api/rag");
+export const fetchRelated = (ticker) => get(`/api/related?ticker=${encodeURIComponent(ticker)}`);
 export const fetchReports = (ticker) => get(`/api/reports${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`);
 export const fetchReport = (id, ticker) => get(`/api/reports/${encodeURIComponent(id)}${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`);
 export const fetchFinancialSummary = (ticker) => get(`/api/financial-summary?ticker=${encodeURIComponent(ticker)}`);

@@ -22,7 +22,7 @@ FinGraph is GraphRAG for Financial Insights — it turns SEC filings into a quer
 
 ## Quick Start
 
-**Requires:** Python 3.13, no Node.js, no Docker, no database server.
+**Requires:** Python 3.13 and Docker (for HydraDB; the tests do not need it). No Node.js. Run `./install.sh`.
 
 ```bash
 git clone https://github.com/DEV-S-SHAH/Fin.git
@@ -50,15 +50,15 @@ python -m ui.fingraph --port 9100 --no-browser
 
 | Path | Owns |
 |------|------|
-| `sandbox_engine/` | SEC-specific, deterministic HTML parsing → Arrow/Parquet → LadybugDB; traversal, provenance, graph-only answering. `sandbox_engine/data/` holds the committed filings (the ingestion input). |
+| `sandbox_engine/` | SEC-specific, deterministic HTML parsing → Arrow/Parquet → HydraDB; traversal, provenance, graph-only answering. `sandbox_engine/data/` holds the committed filings (the ingestion input). |
 | `ui/fingraph/` | The single web UI (port 9100): landing, studio, auth, compare, graph and provenance views. Presentation and routing only — it must not bypass domain boundaries. |
 | `ingestion/` | Company registry (fiscal calendars) and SEC filing acquisition. |
 | `tests/` | The test suite and its fixtures. |
 | `benchmarks/` | Load-test, 50-query and answer-quality harnesses (output in `benchmarks/results/` is generated). |
 | `tools/` | Operator scripts (staging drain, event-code repair, dev server). |
-| `data/` | **Runtime data, gitignored**: the built `sandbox.lbug`, staging spill, concept registry and checkpoints. Rebuild with `python -m sandbox_engine --reset`. |
+| `data/` | **Runtime data, gitignored**: the HydraDB store, staging spill, concept registry and checkpoints. Rebuild with `python -m sandbox_engine --reset`. |
 
-There is **one pipeline**: `sandbox_engine` parses SEC filings deterministically into one canonical LadybugDB schema (see ADR-0007).
+There is **one pipeline**: `sandbox_engine` parses SEC filings deterministically into one canonical graph schema (see ADR-0007).
 
 ---
 
@@ -70,8 +70,8 @@ These come from AGENTS.md. A change that weakens one needs explicit maintainer s
 - **Company isolation**: retrieval scopes to one issuer. A sentence that credits issuer X but cites evidence filed by Y is a `GAP`.
 - **Fiscal calendars**: never assume a universal fiscal year-end — AAPL → Sep 30, MSFT → Jun 30, TSLA → Dec 31.
 - **Idempotency**: writes are idempotent at every layer (`MERGE` on `(id)` and `(from_id, to_id, rel_type)`, `ConceptRegistry`, `.tmp → os.replace` checkpoints).
-- **Tier-1 SLA**: the runtime SEC fetch has a 2.5 s hard budget (`MAX_TOTAL_BUDGET_SECONDS`). Do not raise timeouts without review.
-- **LadybugDB**: single writer, exclusive write lock. No `ALTER TABLE ADD COLUMN` — node drift means rename/recreate/copy/drop; relationship drift is a `SchemaDriftError`. `ensure_schema()` introspects every table because `CREATE IF NOT EXISTS` accepts drifted tables silently.
+- **Speed**: answer as fast as possible. Live SEC fetches keep their network limits.
+- **Graph storage**: HydraDB stores, the server answers from an in-memory copy (`memory_graph.py`). HydraDB has no multi-statement transactions; a load is safe to run again.
 - **Graph, not just vectors**: keep graph neighbourhood traversal and company-aware seed protection; do not replace it with vector-only retrieval.
 
 ---

@@ -295,18 +295,16 @@ class SourcesTests(unittest.TestCase):
 
 
 def _live_kg():
-    from pathlib import Path
+    from tests.support import real_graph
 
-    db = Path(__file__).resolve().parents[1] / "data" / "sandbox.lbug"
-    if not db.exists():
-        return None
+    db = real_graph.path()
     try:
         return graph_store.KnowledgeGraph(db)
     except Exception:
         return None
 
 
-@unittest.skipUnless(_live_kg() is not None, "data/sandbox.lbug or ladybug unavailable")
+@unittest.skipUnless(_live_kg() is not None, "no built graph")
 class LivePayloadTests(unittest.TestCase):
     """Against the real graph, whose rows carry ``date`` objects a stub never does."""
 

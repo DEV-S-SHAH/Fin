@@ -47,6 +47,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import contextvars
 import logging
 import os
 import secrets
@@ -54,6 +55,7 @@ import threading
 import time
 import webbrowser
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -67,7 +69,7 @@ from sandbox_engine import answering
 from sandbox_engine import coldstart_flow
 from sandbox_engine import env_settings
 from sandbox_engine import llm_client
-from sandbox_engine.graph_store import KnowledgeGraph, resolve_db_path
+from sandbox_engine.graph_store import GraphError, KnowledgeGraph, open_graph
 from sandbox_engine.query_ui import _int_param, _listeners, parse_ports
 from sandbox_engine.company_resolver import get_default_resolver
 from sandbox_engine.scope import normalise_scope
@@ -240,6 +242,7 @@ _ASSETS: dict[str, str] = {
     "thinking.js": "text/javascript; charset=utf-8",
     "followups.js": "text/javascript; charset=utf-8",
     "sources.js": "text/javascript; charset=utf-8",
+    "proof.js": "text/javascript; charset=utf-8",
     "samples.js": "text/javascript; charset=utf-8",
     "process.js": "text/javascript; charset=utf-8",
     "reports.js": "text/javascript; charset=utf-8",
@@ -353,9 +356,7 @@ def _loaded_tickers(kg: Any) -> frozenset[str]:
     cached = _loaded_tickers_cache.get(key)
     if cached is not None:
         return cached
-    tickers = catalogue.loaded_tickers(kg)
-    if tickers is None:
-        return frozenset()  # not cached: retry on the next request
+    tickers = catalogue.loaded_tickers(kg)  # raises, so a failure is never cached
     _loaded_tickers_cache.set(key, tickers)
     return tickers
 
@@ -420,8 +421,6 @@ def markets() -> list[dict[str, Any]]:
 
     rows: list[dict[str, Any]] = []
     try:
-        from concurrent.futures import ThreadPoolExecutor
-
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(yahoo.quote, MARKET_TICKERS))
         rows = [_tape_row(r) for r in results if r is not None]
@@ -686,27 +685,30 @@ def company_detail(ticker: str, kg: Any = None) -> dict[str, Any] | None:
     """Get comprehensive company data with caching."""
     ticker = ticker.upper().strip()
 
-    # Check quote cache (short TTL)
-    quote = _company_quote_cache.get(ticker)
-    if quote is None:
-        raw = yahoo.quote(ticker)
-        quote = {**_tape_row(raw), **{k: raw[k] for k in ("currency", "exchange", "market_state")}} if raw else None
-        if quote:
-            _company_quote_cache.set(ticker, quote)
+    quote = _company_quote_cache.get(ticker)  # short TTL
+    detail_cached = _company_detail_cache.get(ticker)  # longer TTL
 
-    # Check detail cache (longer TTL)
-    detail_cached = _company_detail_cache.get(ticker)
-    if detail_cached is None:
-        detail_raw = yahoo.quote_summary(ticker)
-        if detail_raw:
-            fundamentals = _extract_fundamentals(detail_raw)
-            detail_cached = {"fundamentals": fundamentals, "raw": detail_raw}
-            _company_detail_cache.set(ticker, detail_cached)
+    # Asked for together, so a slow feed costs its time limit once and not once
+    # per call.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        def start(fn: Any, *args: Any) -> Any:
+            return pool.submit(contextvars.copy_context().run, fn, *args)
 
-    # Fetch chart data for technicals (1mo, 1d interval)
-    chart_1mo = yahoo.chart(ticker, "1mo", "1d")
-    chart_3mo = yahoo.chart(ticker, "3mo", "1d")
-    chart_1y = yahoo.chart(ticker, "1y", "1d")
+        raw_quote = start(yahoo.quote, ticker) if quote is None else None
+        raw_detail = start(yahoo.quote_summary, ticker) if detail_cached is None else None
+        # Charts for technicals: 1mo, and longer ones for the moving averages.
+        charts = [start(yahoo.chart, ticker, span, "1d") for span in ("1mo", "3mo", "1y")]
+        headlines = start(yahoo.news, ticker)
+
+    raw = raw_quote.result() if raw_quote else None
+    if raw:
+        quote = {**_tape_row(raw), **{k: raw[k] for k in ("currency", "exchange", "market_state")}}
+        _company_quote_cache.set(ticker, quote)
+    detail_raw = raw_detail.result() if raw_detail else None
+    if detail_raw:
+        detail_cached = {"fundamentals": _extract_fundamentals(detail_raw), "raw": detail_raw}
+        _company_detail_cache.set(ticker, detail_cached)
+    chart_1mo, chart_3mo, chart_1y = (c.result() for c in charts)
 
     technicals = _compute_technicals(chart_1mo) if chart_1mo else {}
 
@@ -720,14 +722,20 @@ def company_detail(ticker: str, kg: Any = None) -> dict[str, Any] | None:
             technicals["sma_50"] = tech_1y["sma_50"]
             technicals["price_vs_sma50"] = tech_1y["price_vs_sma50"]
 
-    # Fetch news
-    news = yahoo.news(ticker)
+    news = headlines.result()
 
     # Filings come from the caller's graph handle; opening a second one would
-    # contend for LadybugDB's lock.
-    filings = catalogue.recent_filings(kg, ticker) if kg is not None else None
-    graph_info = ({"filings": filings, "in_graph": bool(filings)} if filings is not None
-                  else {"in_graph": False})
+    # open a second connection.
+    graph_info: dict[str, Any] = {"in_graph": False}
+    if kg is not None:
+        # The market data above does not depend on the graph, so a failed read
+        # fails the filings panel only.
+        try:
+            filings = catalogue.recent_filings(kg, ticker)
+            graph_info = {"filings": filings, "in_graph": bool(filings)}
+        except Exception:
+            log.exception("filings unavailable for %s", ticker)
+            graph_info["error"] = "The knowledge graph could not be read."
 
     # Build response and serialize everything for JSON
     now = time.monotonic()
@@ -1238,10 +1246,7 @@ class _NextHandler(_legacy._Handler):
             if not ticker or not ticker.replace(".", "").replace("-", "").isalnum() or len(ticker) > 12:
                 return self._err(400, "ticker is required")
             from .financial_summary import build_summary
-            try:
-                summary = build_summary(self.kg, ticker)
-            except Exception as exc:  # a graph error is reported, not raised
-                return self._err(500, f"summary failed: {exc}")
+            summary = build_summary(self.kg, ticker)
             if summary is None:
                 return self._err(404, f"company not found: {ticker}")
             return self._json(summary)
@@ -1282,19 +1287,16 @@ class _NextHandler(_legacy._Handler):
         
         cypher, params = catalogue.scope_to_company(rpt["cypher"], ticker)
         
-        try:
-            rows = self.kg.execute(cypher, params)
-            return {
-                "id": rpt["id"],
-                "title": rpt["title"],
-                "description": rpt["description"],
-                "columns": rpt["columns"],
-                "rows": rows,
-                "row_count": len(rows),
-                "ticker": ticker,
-            }
-        except Exception as exc:
-            return {"error": str(exc), "id": report_id}
+        rows = self.kg.execute(cypher, params)
+        return {
+            "id": rpt["id"],
+            "title": rpt["title"],
+            "description": rpt["description"],
+            "columns": rpt["columns"],
+            "rows": rows,
+            "row_count": len(rows),
+            "ticker": ticker,
+        }
 
     # -- cookies ---------------------------------------------------------------
 
@@ -1417,8 +1419,8 @@ def serve(host: str = "127.0.0.1",
     load_env_file()
     _legacy._configure_logging()
     ports = parse_ports(default_ui_port() if port is None else port)
-    db_path = db_path or resolve_db_path()
-    if db_path is None:
+    kg = open_graph(db_path, read_only=read_only)
+    if kg is None:
         log.error(
             "No graph database found. Build one first:\n"
             "  python -m sandbox_engine --reset\n"
@@ -1430,7 +1432,7 @@ def serve(host: str = "127.0.0.1",
     # rather than a hang on the first question.
     llm_client.get_backends()
 
-    kg = KnowledgeGraph(db_path, read_only=read_only)
+    db_path = kg.path
     # Fetch SEC's company list in the background if today's copy is missing;
     # until it lands the resolver answers from the shipped snapshot.
     get_default_resolver().refresh()
@@ -1438,9 +1440,11 @@ def serve(host: str = "127.0.0.1",
     servers: list[ThreadingHTTPServer] = _listeners(host, ports, handler)
 
     primary = f"http://{host}:{ports[0]}/"
-    stats = kg.stats()
-    tickers = ", ".join(c["ticker"] for c in companies(kg)) or "none"
-    where = {"nvidia": "NVIDIA NIM", "ollama": "local Ollama"}.get(stats["rag_backend"], "unavailable")
+    try:
+        stats = kg.stats()
+        issuers = [c["ticker"] for c in companies(kg)]
+    except GraphError as exc:
+        stats, issuers, problem = None, [], str(exc)
 
     bar = "=" * 74
     print(f"\n{bar}")
@@ -1450,20 +1454,24 @@ def serve(host: str = "127.0.0.1",
         print(f"  Landing      : http://{host}:{number}/")
         print(f"  Studio       : http://{host}:{number}/app")
     print(f"  Database     : {db_path}")
-    print(f"  Schema       : {stats['schema']}")
-    print(f"  Graph        : {stats['nodes']} entities · {stats['edges']} relationships")
-    print(f"  Issuers      : {tickers}")
-    print(f"  RAG Model    : {stats['rag_model'] or 'none'} via {where}")
-    if stats["rag_backend"] == "none":
-        print("  Answers      : DISABLED. Paste a key in the browser, or run `ollama serve`.")
+    if stats is None:
+        print(f"  Graph        : UNAVAILABLE. {problem}")
+    else:
+        where = {"nvidia": "NVIDIA NIM", "ollama": "local Ollama"}.get(stats["rag_backend"], "unavailable")
+        print(f"  Schema       : {stats['schema']}")
+        print(f"  Graph        : {stats['nodes']} entities · {stats['edges']} relationships")
+        print(f"  Issuers      : {', '.join(issuers) or 'none'}")
+        print(f"  RAG Model    : {stats['rag_model'] or 'none'} via {where}")
+        if stats["rag_backend"] == "none":
+            print("  Answers      : DISABLED. Paste a key in the browser, or run `ollama serve`.")
     ua_advice = user_agent_advice(os.environ.get("SEC_USER_AGENT"))
     if ua_advice:
         print(f"  SEC access   : WARNING. {ua_advice}")
-    if os.environ.get("FINGRAPH_PREWARM_FILINGS", "1").strip().lower() not in {"0", "false", "no", "off"}:
+    if stats is not None and os.environ.get("FINGRAPH_PREWARM_FILINGS", "1").strip().lower() not in {"0", "false", "no", "off"}:
         # The starter chips ask about companies the graph does not hold. Their
         # filings are fetched now, off the request path, so the first click is
         # answered from the cache instead of racing EDGAR's 2.5 s budget.
-        warm = coldstart_flow.sample_coldstart_tickers({c["ticker"] for c in companies(kg)})
+        warm = coldstart_flow.sample_coldstart_tickers(set(issuers))
         if coldstart_flow.prewarm_filing_cache(warm):
             print(f"  Filing cache : warming {', '.join(warm)} in the background")
     print("  Press Ctrl-C to stop")

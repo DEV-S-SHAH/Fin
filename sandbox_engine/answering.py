@@ -9,7 +9,7 @@ import contextvars
 import functools
 import html
 import time
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, NamedTuple, Sequence
 from .provenance import (
     REFUSED,
     issuer_forms,
@@ -40,7 +40,8 @@ from .general_answer import (
     classify_fallback,
 )
 from . import sec_facts
-from .company_profile import build_profile_payload, is_profile_question
+from .company_profile import build_profile_payload, is_listing_question, is_profile_question
+from .latest_filing import build_latest_filing_payload, is_latest_filing_question
 from .answer_outcome import (
     answer_outcome, cited_tags, graph_metrics,
 )
@@ -55,6 +56,9 @@ from .observability import (
 )
 from . import agents
 from . import coldstart_flow
+from . import coldstart_sources
+from . import market_data
+from . import deadline
 from . import env_settings
 from . import extractive
 from . import graph_store
@@ -254,6 +258,10 @@ def unresolved_response(question: str, routing: Any, resolver: "Resolver | None"
             log.warning("unregistered-company lookup failed: %s", exc)
             unregistered = None
         if unregistered is not None:
+            if is_listing_question(question) and timer is not None:
+                # "Is Stripe listed?" has an answer: no. Say so, rather than a GAP about missing filings.
+                return _profile_response(question, unregistered.company.ticker or "", timer,
+                                         record=unregistered.company)
             return unregistered_response(question, unregistered, timer)
     unmatched = None
     if not routing.candidates:
@@ -268,20 +276,16 @@ def unresolved_response(question: str, routing: Any, resolver: "Resolver | None"
 
 #: A concept explanation is a short answer; it should never wait as long as a
 #: graph answer over 60k characters of evidence may.
-GENERAL_TIMEOUT = float(env_settings.setting("GENERAL_TIMEOUT", "60"))
+GENERAL_TIMEOUT = env_settings.number("GENERAL_TIMEOUT", 60.0)
 
 
 def _companies_in_graph(kg: Any) -> list[tuple[str, str, int]]:
     """``(ticker, name, filings)`` for every company in the graph, by filings."""
-    try:
-        rows = kg.execute(
-            "MATCH (c:Company) OPTIONAL MATCH (c)-[:SUBMITTED]->(f:Filing) "
-            "RETURN c.ticker, c.name, count(f) ORDER BY c.ticker",
-            {},
-        )
-    except Exception as exc:
-        log.warning("company catalogue query failed: %s", exc)
-        return []
+    rows = kg.execute(
+        "MATCH (c:Company) OPTIONAL MATCH (c)-[:SUBMITTED]->(f:Filing) "
+        "RETURN c.ticker, c.name, count(f) ORDER BY c.ticker",
+        {},
+    )
     out = [(str(t), str(n or t), int(k or 0)) for t, n, k in rows if t]
     return sorted(out, key=lambda r: (-r[2], r[0]))
 
@@ -293,10 +297,10 @@ def _corpus_issuer_named(kg: Any) -> "Callable[[str], str | None]":
     rule the grader uses for misattribution, so "Apple" is caught and the word
     "apple" in prose about fruit is not.
     """
-    companies = _companies_in_graph(kg)
-
     def named(text: str) -> "str | None":
-        for ticker, name, _n in companies:
+        # Read only when a model wrote an answer to check: a greeting must not
+        # depend on the graph.
+        for ticker, name, _n in _companies_in_graph(kg):
             for form in issuer_forms(name) + [ticker]:
                 if len(form) < 3:
                     continue
@@ -325,7 +329,7 @@ def general_llm(question: str) -> "tuple[str, str] | None":
 #: Suggestions are a second, short model call. On the stream they are sent
 #: after ``done``, so they never hold the answer; this bounds how long the
 #: stream stays open for them, and how long the JSON route waits.
-FOLLOWUP_TIMEOUT = float(env_settings.setting("FOLLOWUP_TIMEOUT", "8"))
+FOLLOWUP_TIMEOUT = env_settings.number("FOLLOWUP_TIMEOUT", 8.0)
 #: Replies that are not answers get no suggestions: a failed call, a retry, a
 #: "which company?" prompt.
 _NO_FOLLOWUPS = frozenset({"error", "retry", "ambiguous", "unregistered", "truncated", "not_found"})
@@ -463,6 +467,11 @@ def route_scope(question: str, kg: Any, scope_ticker: "str | None" = None, *,
         # business section; a company already in the graph answers from the graph.
         intent = Intent("profile", ticker=routing.ticker,
                         reason="who the company is, answered from SEC's registry and the web")
+    elif (routing.route in (EntityRoute.KNOWN, EntityRoute.COLD_START) and routing.ticker
+          and len(decision.companies) <= 1 and is_latest_filing_question(question)):
+        # "When did X file its latest 10-K?" is about now: SEC's filing list is current, the graph may not be.
+        intent = Intent("latest_filing", ticker=routing.ticker,
+                        reason="the newest filing, read from SEC's filing list rather than the graph")
     return decision._replace(intent=intent)
 
 
@@ -525,14 +534,46 @@ def _corpus_scope_response(kg: Any, question: str, timer: Any) -> dict[str, Any]
     return payload
 
 
-def _profile_response(question: str, ticker: str, timer: Any) -> dict[str, Any]:
-    """The profile payload for *ticker*, with the stage telemetry the wire expects."""
+def _start_source_pack(ticker: str, routing: Any) -> Any:
+    """Begin gathering the cold-start source pack; never raises."""
+    from .company_resolver import get_default_resolver
+
+    try:
+        record = get_default_resolver().index.lookup_ticker(ticker)
+        name = (record.name if record else None) or routing.entity_name or ""
+        cik = str(record.cik) if record and record.cik else ""
+    except Exception:
+        name, cik = routing.entity_name or "", ""
+    return coldstart_sources.start(ticker, name, cik)
+
+
+def _profile_response(question: str, ticker: str, timer: Any, record: Any = None) -> dict[str, Any]:
+    """The profile payload for *ticker* (or for *record*), with the stage telemetry the wire expects."""
+    from .company_resolver import CompanyRecord, get_default_resolver
+
+    record = record or get_default_resolver().index.lookup_ticker(ticker) or CompanyRecord(
+        cik=None, name=ticker, tickers=(ticker,))
+    with timer.stage("synthesis"):
+        payload = build_profile_payload(question, record)
+    raw = getattr(timer, "elapsed_ms", 0.0)
+    elapsed_ms = float(raw() if callable(raw) else raw)
+    payload.update(
+        stage_latencies_ms=timer.as_wire(),
+        graph_metrics=graph_metrics(max_hop_depth=0, node_count=0, edge_count=0),
+        latency_ms=round(elapsed_ms, 2),
+        elapsed_sec=round(elapsed_ms / 1000.0, 3),
+    )
+    return payload
+
+
+def _latest_filing_response(question: str, ticker: str, timer: Any) -> dict[str, Any]:
+    """The latest-filing payload for *ticker*, with the stage telemetry the wire expects."""
     from .company_resolver import CompanyRecord, get_default_resolver
 
     record = get_default_resolver().index.lookup_ticker(ticker) or CompanyRecord(
         cik=None, name=ticker, tickers=(ticker,))
     with timer.stage("synthesis"):
-        payload = build_profile_payload(question, record)
+        payload = build_latest_filing_payload(question, record)
     raw = getattr(timer, "elapsed_ms", 0.0)
     elapsed_ms = float(raw() if callable(raw) else raw)
     payload.update(
@@ -655,6 +696,8 @@ def direct_response(kg: Any, question: str, intent: Intent, timer: Any) -> dict[
     """The full payload for a question answered without graph analysis."""
     if intent.kind == "profile":
         return _profile_response(question, intent.ticker, timer)
+    if intent.kind == "latest_filing":
+        return _latest_filing_response(question, intent.ticker, timer)
     if intent.kind == "corpus_scope":
         return _corpus_scope_response(kg, question, timer)
     with timer.stage("synthesis"):
@@ -785,12 +828,20 @@ def resolved_payload(
     nodes = merge_nodes(resolved.nodes)
     edges = merge_edges([e for e in resolved.edges if e["source"] != e["target"]])
     seeds = [n["id"] for n in nodes]
+    # Quoted and calendar answers resolve no facts; say what they did read.
+    if from_graph:
+        title, found = "graph query", f"Read {len(resolved.nodes)} filing node(s) of {ticker}"
+    elif resolved.facts:
+        title = "structured fact resolution"
+        found = f"Resolved {len(resolved.facts)} reported fact(s) from {ticker}'s own filings"
+    else:
+        title = "evidence quotes" if resolved.operation == "quote" else "filing evidence"
+        found = f"Retrieved {len(resolved.evidence_refs)} evidence line(s) from {ticker}'s own filings"
     flow = "\n".join([
-        "FLOW (graph query):" if from_graph else "FLOW (structured fact resolution):",
+        f"FLOW ({title}):",
         f"  Question: {question}",
         f"  ├─ Operation: {resolved.operation}",
-        (f"  ├─ Read {len(resolved.nodes)} filing node(s) of {ticker}" if from_graph
-         else f"  ├─ Resolved {len(resolved.facts)} reported fact(s) from {ticker}'s own filings"),
+        f"  ├─ {found}",
         f"  └─ Answer citing: {', '.join(f'[{t}]' for t in used_tags) or 'none'}",
     ])
     # ``elapsed_ms`` is a property on the observability StageTimer and a
@@ -942,230 +993,201 @@ def with_question_type(fn: "Callable[..., dict[str, Any]]") -> "Callable[..., di
     return wrapper
 
 
-@with_question_type
-def ask_rag(
-    kg: graph_store.KnowledgeGraph,
-    question: str,
-    on_stage: "Callable[[str], None] | None" = None,
-    on_stage_exit: "Callable[[str, float], None] | None" = None,
-    fiscal_year: int | None = None,
-    fiscal_quarter: str | None = None,
-    form_type: str | None = None,
-    request_id: str | None = None,
-    on_detail: "Callable[[str, dict[str, Any]], None] | None" = None,
-    scope_ticker: str | None = None,
-    resolver: "Resolver | None" = None,
-    on_route: "Callable[[dict[str, Any]], None] | None" = None,
-) -> dict[str, Any]:
-    """Answer *question*: every route, refusals and direct answers included.
+class _Run(NamedTuple):
+    """One question in flight: what every route is given."""
 
-    The one entry point both transports use. ``resolver`` is the company
-    directory routing uses; ``None`` means the process default (what the server
-    passes). ``on_route`` is called once, as soon as routing finishes, with
-    :func:`route_summary` plus the ``stages`` the run is expected to cross; an
-    exception from it ends the run.
-    """
-    timer = StageTimer(on_enter=on_stage, on_exit=on_stage_exit, request_id=request_id)
+    kg: "graph_store.KnowledgeGraph"
+    question: str
+    timer: StageTimer
+    on_detail: "Callable[[str, dict[str, Any]], None] | None"
 
-    def detail(stage: str, *lines: str) -> None:
+    def detail(self, stage: str, *lines: str) -> None:
         """What a stage found, for the live progress view. Never fails a request."""
-        if on_detail is None:
-            return
-        try:
-            on_detail(stage, {"lines": [_clip(x, 160) for x in lines if x]})
-        except Exception:
-            log.debug("progress detail for %s was not delivered", stage, exc_info=True)
+        self._send(stage, {"lines": [_clip(x, 160) for x in lines if x]})
 
-    def progress(stage: str, text: str) -> None:
+    def progress(self, stage: str, text: str) -> None:
         """A live status line for a running stage, replaced by the next one."""
-        if on_detail is None:
+        self._send(stage, {"progress": _clip(text, 160)})
+
+    def _send(self, stage: str, payload: dict[str, Any]) -> None:
+        if self.on_detail is None:
             return
         try:
-            on_detail(stage, {"progress": _clip(text, 160)})
+            self.on_detail(stage, payload)
         except Exception:
             log.debug("progress for %s was not delivered", stage, exc_info=True)
 
-    with timer.stage("routing"):
-        scope = route_scope(question, kg, scope_ticker, resolver=resolver)
-        intent, routing = scope.intent, scope.routing
 
-    if on_route is not None:
-        summary = route_summary(scope)
-        summary["stages"] = list(ROUTE_PLAN.get(summary["route"], ("routing",)))
-        on_route(summary)
+# ── The routes ───────────────────────────────────────────────────────────────
 
-    # A question that needs no graph analysis -- conversation, the catalogue, a
-    # finance concept with no issuer in it -- is answered directly, tagged
-    # EXTERNAL by code. Company questions never reach this branch.
-    if intent is not None:
-        detail("routing", f"GENERAL · {intent.reason}",
-               "The question names no company; each company in the graph is queried on its own"
-               if intent.kind == "corpus_scope" else
-               "No company, period or filed figure in the question, so the graph is not searched")
-        result = direct_response(kg, question, intent, timer)
-        found = [f"{s.get('label', '')}: {s.get('detail', '')}".rstrip(": ")
-                 for s in result.get("sources") or []]
-        detail("synthesis", *([f"Answered by: {result.get('answered_by')}"] + found)[:5])
-        return result
+def _direct_route(run: _Run, intent: Intent) -> dict[str, Any]:
+    """No graph analysis: conversation, the catalogue, a concept."""
+    kg, question, timer, detail = run.kg, run.question, run.timer, run.detail
+    detail("routing", f"GENERAL · {intent.reason}",
+           "The question names no company; each company in the graph is queried on its own"
+           if intent.kind == "corpus_scope" else
+           "No company, period or filed figure in the question, so the graph is not searched")
+    result = direct_response(kg, question, intent, timer)
+    found = [f"{s.get('label', '')}: {s.get('detail', '')}".rstrip(": ")
+             for s in result.get("sources") or []]
+    detail("synthesis", *([f"Answered by: {result.get('answered_by')}"] + found)[:5])
+    return result
 
-    # A pinned subject is the one company this question is about; another name
-    # in it is context ("how does it compete with Google"), not a co-subject.
-    if scope.multi_company:
-        return multi_company_response(question, list(scope.companies), timer)
 
-    if routing.route == EntityRoute.COLD_START:
-        detail("routing",
-               f"COLD_START · {routing.ticker}" + (f" ({routing.entity_name})" if routing.entity_name else ""),
-               f"{routing.ticker} is not in the knowledge graph yet, so its filing is read live from SEC EDGAR")
-    if routing.route == EntityRoute.KNOWN:
-        detail("routing",
-               f"KNOWN · {routing.ticker}" + (f" ({routing.entity_name})" if routing.entity_name else ""),
-               f"{routing.ticker}'s filings are in the knowledge graph")
+def _cold_start_route(run: _Run, routing: Any) -> "dict[str, Any] | None":
+    """An issuer the graph does not hold, read live from SEC.
 
-    # Override routing temporal filters with explicit API parameters
-    if fiscal_year is not None:
-        routing = routing._replace(fiscal_year=fiscal_year)
-    if fiscal_quarter is not None:
-        routing = routing._replace(fiscal_quarter=fiscal_quarter)
-    if form_type is not None:
-        routing = routing._replace(form_type=form_type)
+    ``None`` means it could not be, and the graph routes should have a go.
+    """
+    kg, question, timer, detail = run.kg, run.question, run.timer, run.detail
+    facts = coldstart_flow.facts_cold_start_payload(question, routing, timer)
+    if facts is not None:
+        return facts
+    ticker = (routing.ticker or "").strip().upper()
+    t0 = time.perf_counter()
+    try:
+        # Sources a reader can open (filings, XBRL, Wikipedia) are gathered
+        # on workers while the filing is fetched, so they add no wait.
+        pack_pending = _start_source_pack(ticker, routing)
+        # Step 1: Fetch the issuer's most authoritative narrative filing --
+        # its 10-K, else a 20-F or 10-Q, else (just listed) its prospectus.
+        # ``fetching`` covers the EDGAR round trip and the slice written to
+        # the token budget together: the clean is what makes the bytes
+        # usable, and timing the socket alone would flatter a pipeline that
+        # spent its time in the HTML parser.
+        with timer.stage("fetching"):
+            fetcher = coldstart_flow.tier1_fetcher()
+            raw_html, _meta = fetcher.fetch_best_filing_html(ticker, timeout=2.0)
+            cleaned_text = coldstart_flow.clean_filing(raw_html, _meta)
+        detail("fetching",
+               f"{_meta.get('form') or 'filing'} · {_meta.get('accession_number') or ''}".rstrip(" ·"),
+               f"{len(cleaned_text):,} characters of narrative kept after cleaning",
+               str(_meta.get("url") or ""))
 
-    if routing.route == EntityRoute.COLD_START:
-        facts = coldstart_flow.facts_cold_start_payload(question, routing, timer)
-        if facts is not None:
-            return facts
-        ticker = (routing.ticker or "").strip().upper()
-        t0 = time.perf_counter()
-        try:
-            # Step 1: Fetch the issuer's most authoritative narrative filing --
-            # its 10-K, else a 20-F or 10-Q, else (just listed) its prospectus.
-            # ``fetching`` covers the EDGAR round trip and the slice written to
-            # the token budget together: the clean is what makes the bytes
-            # usable, and timing the socket alone would flatter a pipeline that
-            # spent its time in the HTML parser.
-            with timer.stage("fetching"):
-                fetcher = coldstart_flow.tier1_fetcher()
-                raw_html, _meta = fetcher.fetch_best_filing_html(ticker, timeout=2.0)
-                cleaned_text = coldstart_flow.clean_filing(raw_html, _meta)
-            detail("fetching",
-                   f"{_meta.get('form') or 'filing'} · {_meta.get('accession_number') or ''}".rstrip(" ·"),
-                   f"{len(cleaned_text):,} characters of narrative kept after cleaning",
-                   str(_meta.get("url") or ""))
+        # Step 3: Extract 15-30 financial triples
+        with timer.stage("extraction"):
+            extractor = ColdStartExtractor(verify_quotes=True)
+            # The instance method, not the ``extract`` classmethod: that one
+            # builds a fresh default extractor and would drop verify_quotes.
+            payload = extractor.extract_triples(cleaned_text, target_ticker=ticker)
+        entity_names = {e.id: e.name for e in payload.entities}
+        detail("extraction",
+               f"{len(payload.relationships)} relationships, {len(payload.entities)} entities"
+               + (f" ({payload.rejected_count} rejected)" if payload.rejected_count else ""),
+               *[f"{getattr(r.relation, 'value', r.relation)} → "
+                 f"{entity_names.get(r.target_id, r.target_id)}: “{r.evidence_quote}”"
+                 for r in payload.relationships[:3]])
 
-            # Step 3: Extract 15-30 financial triples
-            with timer.stage("extraction"):
-                extractor = ColdStartExtractor(verify_quotes=True)
-                # The instance method, not the ``extract`` classmethod: that one
-                # builds a fresh default extractor and would drop verify_quotes.
-                payload = extractor.extract_triples(cleaned_text, target_ticker=ticker)
-            entity_names = {e.id: e.name for e in payload.entities}
-            detail("extraction",
-                   f"{len(payload.relationships)} relationships, {len(payload.entities)} entities"
-                   + (f" ({payload.rejected_count} rejected)" if payload.rejected_count else ""),
-                   *[f"{getattr(r.relation, 'value', r.relation)} → "
-                     f"{entity_names.get(r.target_id, r.target_id)}: “{r.evidence_quote}”"
-                     for r in payload.relationships[:3]])
+        # Step 4: Stitch ephemeral overlay onto backbone
+        with timer.stage("stitching"):
+            overlay = InMemoryOverlayGraph(kg_connection=kg)
+            stitch_coldstart_payload(overlay, payload, target_ticker=ticker)
 
-            # Step 4: Stitch ephemeral overlay onto backbone
-            with timer.stage("stitching"):
-                overlay = InMemoryOverlayGraph(kg_connection=kg)
-                stitch_coldstart_payload(overlay, payload, target_ticker=ticker)
+        # Step 5: 2-hop hybrid traversal
+        with timer.stage("traversal"):
+            traverser = HybridGraphTraverser(overlay)
+            subgraph = traverser.traverse_neighborhood(ticker, max_hops=2)
 
-            # Step 5: 2-hop hybrid traversal
-            with timer.stage("traversal"):
-                traverser = HybridGraphTraverser(overlay)
-                subgraph = traverser.traverse_neighborhood(ticker, max_hops=2)
-
-            # Step 6: Build EvidenceRefs from retrieved subgraph nodes/edges
-            with timer.stage("evidence"):
-                evidence_refs, tag_map, evidence_edges = coldstart_flow.coldstart_evidence(
-                    kg, ticker, routing.entity_name, subgraph, cleaned_text, _meta,
-                    question=question, filing_html=raw_html,
-                )
-                evidence_block = serialise_evidence_refs(evidence_refs)
-            quoted = [r for r in evidence_refs if r.kind == "Business overview"]
-            detail("traversal",
-                   f"{len(subgraph.get('nodes', []))} nodes · "
-                   f"{len(subgraph.get('paths', []))} paths within 2 hops of {ticker}",
-                   *([f"{len(quoted)} sentence(s) quoted verbatim from the filing's "
-                      f"{quoted[0].source_section or 'business'} section"] if quoted else []))
-
-            # Step 7: Synthesize full 5-section investment analysis with EvidenceRefs
-            with timer.stage("synthesis"):
-                context = {
-                    "target_ticker": ticker,
-                    "company_name": routing.entity_name or ticker,
-                    "query": question,
-                    "paths": subgraph.get("paths", []),
-                    "filing_text": cleaned_text,
-                    "evidence_refs": evidence_refs,
-                }
-                answer_text, _cold_graded, _how = coldstart_flow.coldstart_answer(context, evidence_refs, question)
-            detail("synthesis", _how)
-
-            # Step 8: Grade the synthesis using SEC provenance rules
-            with timer.stage("grading"):
-                grader = SECGradingAdapter()
-                graded = grader.grade(answer_text, evidence_refs, question)
-
-            # Step 9: Kick off background full ingestion (non-blocking, fire-and-forget)
-            if ticker:
-                coldstart_flow.background_queue.enqueue_coldstart_sync(ticker)
-
-            latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-
-            # Step 10: Return structured response.
-            return answer_outcome(
-                question, answer_text, route="COLD_START", ticker=ticker, graded=graded,
-                evidence=evidence_refs, tag_map=tag_map, timer=timer,
-                graph={"nodes": subgraph.get("nodes", []), "edges": evidence_edges},
-                grounded=not graded.gap and bool(answer_text),
-                latency_ms=latency_ms,
-                graph_metrics=graph_metrics(
-                    max_hop_depth=_hop_depth_from_paths(subgraph.get("paths", [])),
-                    node_count=len(subgraph.get("nodes", [])),
-                    edge_count=len(evidence_edges),
-                ),
-                background_task_scheduled=True,
+        # Step 6: Build EvidenceRefs from retrieved subgraph nodes/edges
+        with timer.stage("evidence"):
+            evidence_refs, tag_map, evidence_edges = coldstart_flow.coldstart_evidence(
+                kg, ticker, routing.entity_name, subgraph, cleaned_text, _meta,
+                question=question, filing_html=raw_html,
             )
+        source_pack = coldstart_sources.collect(pack_pending, ticker)
+        evidence_refs = list(evidence_refs) + source_pack.evidence(len(tag_map) + 1)
+        with timer.stage("fetching"):
+            # The filing's text holds no figures, so a question that needs one (profit, cash, debt, a
+            # decision) would reach the model with none. SEC's reported figures and the live quote
+            # go in as tagged evidence, whatever the question.
+            evidence_refs += _snapshot_refs(ticker, routing.entity_name, start_tag=len(evidence_refs) + 1)
+        for ref in evidence_refs:
+            tag_map.setdefault(ref.tag, ref.source_node_id)
+        quoted = [r for r in evidence_refs if r.kind == "Business overview"]
+        detail("traversal",
+               f"{len(subgraph.get('nodes', []))} nodes · "
+               f"{len(subgraph.get('paths', []))} paths within 2 hops of {ticker}",
+               *([f"{len(quoted)} sentence(s) quoted verbatim from the filing's "
+                  f"{quoted[0].source_section or 'business'} section"] if quoted else []))
 
-        except Exception as exc:
-            # EDGAR was slow or busy: warm the filing in the background and say
-            # so. Falling through to graph QA answered nothing for an issuer
-            # the graph does not hold, which is every cold start.
-            failure = coldstart_flow.coldstart_failure(question, ticker, exc, timer)
-            if is_profile_question(question):
-                # The filing would not load, but "who is this company" does not
-                # need it: answer from SEC's registry and the web. The failure
-                # above has already warmed the filing for the next ask.
-                return _profile_response(question, ticker, timer)
-            if failure is not None:
-                log.warning("COLD_START for %s failed (%s: %s): %s",
-                            ticker, type(exc).__name__, exc, failure["status"])
-                return failure
-            # Fallback guard: log the failure and fall through to standard text QA.
-            # We NEVER return just a bare "Triggering JIT pipeline" message.
-            log.warning(
-                "COLD_START JIT pipeline failed for %s (%s: %s); "
-                "falling back to standard graph QA",
-                ticker,
-                type(exc).__name__,
-                exc,
-            )
-            # Fall through to the standard KNOWN path below, using whatever
-            # context the graph holds.  routing.ticker is already set correctly.
-            _COLDSTART_DEGRADED.set(True)
+        # Step 7: Synthesize full 5-section investment analysis with EvidenceRefs
+        with timer.stage("synthesis"):
+            context = {
+                "target_ticker": ticker,
+                "company_name": routing.entity_name or ticker,
+                "query": question,
+                "paths": subgraph.get("paths", []),
+                "filing_text": cleaned_text,
+                "evidence_refs": evidence_refs,
+            }
+            answer_text, _cold_graded, _how = coldstart_flow.coldstart_answer(context, evidence_refs, question)
+        detail("synthesis", _how)
 
-    if routing.route == EntityRoute.AMBIGUOUS:
-        return unresolved_response(question, routing, resolver, timer)
+        # Step 8: Grade the synthesis using SEC provenance rules
+        with timer.stage("grading"):
+            grader = SECGradingAdapter()
+            graded = grader.grade(answer_text, evidence_refs, question)
 
+        # Step 9: Kick off background full ingestion (non-blocking, fire-and-forget)
+        if ticker:
+            coldstart_flow.background_queue.enqueue_coldstart_sync(ticker)
+
+        latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+
+        # Step 10: Return structured response.
+        return answer_outcome(
+            question, answer_text, route="COLD_START", ticker=ticker, graded=graded,
+            evidence=evidence_refs, tag_map=tag_map, timer=timer,
+            graph={"nodes": subgraph.get("nodes", []), "edges": evidence_edges},
+            grounded=not graded.gap and bool(answer_text),
+            latency_ms=latency_ms,
+            graph_metrics=graph_metrics(
+                max_hop_depth=_hop_depth_from_paths(subgraph.get("paths", [])),
+                node_count=len(subgraph.get("nodes", [])),
+                edge_count=len(evidence_edges),
+            ),
+            background_task_scheduled=True,
+            source_pack=source_pack.items,
+        )
+
+    except Exception as exc:
+        # EDGAR was slow or busy: warm the filing in the background and say
+        # so. Falling through to graph QA answered nothing for an issuer
+        # the graph does not hold, which is every cold start.
+        failure = coldstart_flow.coldstart_failure(question, ticker, exc, timer)
+        if is_profile_question(question):
+            # The filing would not load, but "who is this company" does not
+            # need it: answer from SEC's registry and the web. The failure
+            # above has already warmed the filing for the next ask.
+            return _profile_response(question, ticker, timer)
+        if failure is not None:
+            log.warning("COLD_START for %s failed (%s: %s): %s",
+                        ticker, type(exc).__name__, exc, failure["status"])
+            return failure
+        # Fallback guard: log the failure and fall through to standard text QA.
+        # We NEVER return just a bare "Triggering JIT pipeline" message.
+        log.warning(
+            "COLD_START JIT pipeline failed for %s (%s: %s); "
+            "falling back to standard graph QA",
+            ticker,
+            type(exc).__name__,
+            exc,
+        )
+        # Fall through to the standard KNOWN path below, using whatever
+        # context the graph holds.  routing.ticker is already set correctly.
+        _COLDSTART_DEGRADED.set(True)
+    return None
+
+
+def _structured_route(run: _Run, routing: Any, mode: str) -> "dict[str, Any] | None":
+    """Figures, corpus counts and quotes, composed by code. ``None``: ask the model."""
+    kg, question, timer, detail = run.kg, run.question, run.timer, run.detail
     # Structured fact resolution first (RAG_ANSWER_MODE=hybrid, the default).
     # A quantitative question about one issuer is answered from its own
     # REPORTS_METRIC edges, with provenance from build_evidence and the rule
     # grader as the gate: the resolver returns nothing unless every sentence
     # grades STATED or DERIVED, so it can only add answers, never weaken one.
     # Anything it declines goes to the model path below, unchanged.
-    mode = llm_client.answer_mode()
     known_ask = (sec_facts.parse_fact_question(question)
                  if routing.route == EntityRoute.KNOWN and routing.ticker and mode != "llm" else None)
     # Questions about the corpus itself ("how many 8-Ks", "which 10-K item holds
@@ -1209,6 +1231,15 @@ def ask_rag(
                                 "most relevant filing evidence is quoted")
         return resolver_declined_payload(kg, question, routing.ticker, timer)
 
+    if routing.ticker and routing.route == EntityRoute.KNOWN and market_data.market_kind(question) == "forecast":
+        # A forecast, guidance or a future date is not in any filing. Quoting the last reported
+        # figure as if it answered ("revenue guidance for next quarter" -> last quarter's revenue)
+        # would mislead, so it is refused with the reason, as for an issuer outside the graph.
+        forecast = sec_step()
+        if forecast is not None:
+            detail("synthesis", "A forecast is not in any filing: stated as a GAP with the reason")
+            return forecast
+
     # Structured answerers first, in the order answer_order.answer_plan states
     # (RAG_ANSWER_MODE=hybrid, the default). Each is gated by the rule grader
     # and provenance from build_evidence, so a step can only add answers, never
@@ -1227,7 +1258,92 @@ def ask_rag(
     if mode != "llm" and routing.ticker:
         detail("traversal", "Fact resolver: no exact reported figure answers this, so the "
                             "evidence goes to the model")
+    return None
 
+
+def _snapshot_refs(ticker: str, entity_name: "str | None", *, start_tag: int) -> list:
+    """:func:`financial_snapshot.snapshot_evidence` for *ticker*, or nothing if it has no SEC CIK."""
+    from .company_resolver import get_default_resolver
+    from .coldstart_synthesis import display_name
+    from .financial_snapshot import snapshot_evidence
+
+    record = get_default_resolver().index.lookup_ticker(ticker)
+    if record is None or not record.cik:
+        return []
+    return snapshot_evidence(ticker, record.cik, display_name(entity_name or record.name), start_tag)
+
+
+class _Gathered(NamedTuple):
+    """The evidence a model answer is written from."""
+
+    evidence: list
+    nodes: list
+    edges: list
+    tag_map: dict
+    seed_ids: list
+    reports: str = ""
+
+
+def _research_evidence(
+    run: _Run, routing: Any, state: dict[str, Any], filters: dict[str, Any],
+) -> "_Gathered | dict[str, Any]":
+    """The research team's evidence, or the error payload when its model failed."""
+    import openai
+
+    kg, question, timer, detail = run.kg, run.question, run.timer, run.detail
+    try:
+        with timer.stage("traversal"):
+            research = agents.run_research(
+                kg, question, routing.ticker, model=_agent_turn,
+                note=lambda line: detail("traversal", line),
+                filters=filters)
+    except openai.OpenAIError as exc:
+        # The model failed, not the graph: say so, with no verdict.
+        log.error("research agents failed (%s): %s", state["model"], exc)
+        explained = llm_client.explain_api_error(exc, state)
+        return answer_outcome(
+            question, explained, route="KNOWN", ticker=routing.ticker, timer=timer,
+            used_tags=[], answer="", status="error", error=explained)
+    evidence, nodes, edges = research.evidence, research.nodes, research.edges
+    tag_map = {ev.tag: ev.source.node_id for ev in evidence}
+    seed_ids = [n["id"] for n in nodes if n.get("type") == "Company"]
+    reports = "".join(f"\n\nRESEARCH REPORT ({name}):\n{text}"
+                      for name, text in research.reports.items())
+    return _Gathered(evidence, nodes, edges, tag_map, seed_ids, reports)
+
+
+def _graph_evidence(run: _Run, routing: Any) -> _Gathered:
+    """The graph retriever's evidence, held to the one issuer."""
+    kg, question, timer = run.kg, run.question, run.timer
+    with timer.stage("traversal"):
+        nodes, edges, tag_map, seed_ids = retrieve_financial_context(
+            kg, question, ticker=routing.ticker,
+            fiscal_year=routing.fiscal_year,
+            fiscal_quarter=routing.fiscal_quarter,
+            form_type=routing.form_type,
+        )
+
+    # Provenance is resolved here, by code, before the model is called: every
+    # retrieved node gets a tag and a Source, and the tags that will be legal to
+    # cite are fixed at this moment. The model can reference a tag; it can never
+    # create one, which is the whole point -- a fabricated figure must not be
+    # able to label itself STATED.
+    evidence = build_evidence(nodes, kg, tag_map, edges, scope_ticker=routing.ticker)
+    # Pre-synthesis isolation check: another issuer's evidence never reaches the prompt.
+    evidence, _blocked = scope_evidence(evidence, routing.ticker)
+    return _Gathered(evidence, nodes, edges, tag_map, seed_ids)
+
+
+def _model_route(
+    run: _Run, routing: Any, mode: str, filters: dict[str, Any],
+) -> dict[str, Any]:
+    """The model writes from retrieved evidence; the rule grader has the last word.
+
+    *filters* are the period and form the caller asked for, if any.
+    """
+    kg, question, timer, detail = run.kg, run.question, run.timer, run.detail
+    progress = run.progress
+    fiscal_year = filters.get("fiscal_year")
     # An explicit period end ("six months ended July 26, 2026") names the
     # issuer's fiscal year through its own calendar; the router's first
     # four-digit year is right only for calendar-year filers.
@@ -1254,46 +1370,12 @@ def ask_rag(
     # fetch, extraction or stitch stage, and those report 0.0 rather than
     # going missing, so a client can tell a cheap known request from a cold
     # start that skipped work.
-    reports = ""
     researched = mode == "agents" and bool(routing.ticker)
-    if researched:
-        try:
-            with timer.stage("traversal"):
-                research = agents.run_research(
-                    kg, question, routing.ticker, model=_agent_turn,
-                    note=lambda line: detail("traversal", line),
-                    filters={name: value for name, value in (
-                        ("fiscal_year", fiscal_year), ("fiscal_quarter", fiscal_quarter),
-                        ("form_type", form_type)) if value is not None})
-        except openai.OpenAIError as exc:
-            # The model failed, not the graph: say so, with no verdict.
-            log.error("research agents failed (%s): %s", state["model"], exc)
-            explained = llm_client.explain_api_error(exc, state)
-            return answer_outcome(
-                question, explained, route="KNOWN", ticker=routing.ticker, timer=timer,
-                used_tags=[], answer="", status="error", error=explained)
-        evidence, nodes, edges = research.evidence, research.nodes, research.edges
-        tag_map = {ev.tag: ev.source.node_id for ev in evidence}
-        seed_ids = [n["id"] for n in nodes if n.get("type") == "Company"]
-        reports = "".join(f"\n\nRESEARCH REPORT ({name}):\n{text}"
-                          for name, text in research.reports.items())
-    else:
-        with timer.stage("traversal"):
-            nodes, edges, tag_map, seed_ids = retrieve_financial_context(
-                kg, question, ticker=routing.ticker,
-                fiscal_year=routing.fiscal_year,
-                fiscal_quarter=routing.fiscal_quarter,
-                form_type=routing.form_type,
-            )
-
-        # Provenance is resolved here, by code, before the model is called: every
-        # retrieved node gets a tag and a Source, and the tags that will be legal to
-        # cite are fixed at this moment. The model can reference a tag; it can never
-        # create one, which is the whole point -- a fabricated figure must not be
-        # able to label itself STATED.
-        evidence = build_evidence(nodes, kg, tag_map, edges, scope_ticker=routing.ticker)
-        # Pre-synthesis isolation check: another issuer's evidence never reaches the prompt.
-        evidence, _blocked = scope_evidence(evidence, routing.ticker)
+    gathered = (_research_evidence(run, routing, state, filters) if researched
+                else _graph_evidence(run, routing))
+    if isinstance(gathered, dict):
+        return gathered
+    evidence, nodes, edges, tag_map, seed_ids, reports = gathered
     evidence_refs = [EvidenceRef.from_evidence(ev) for ev in evidence]
     evidence_block = serialise_evidence_refs(
         evidence_refs, line_chars=llm_client.RAG_EVIDENCE_LINE_CHARS or None)
@@ -1349,11 +1431,12 @@ def ask_rag(
     # 409, 429 and 5xx) and leaves a 400 or 401 alone, because a rejected key
     # will be rejected again just as surely. Set RAG_RETRIES=0 to opt out.
     api_key, base_url = llm_client.get_backends().credentials(backend)
+    timeout, retries = llm_client.call_limits(backend, llm_client.RAG_TIMEOUT, llm_client.RAG_RETRIES)
     client = openai.OpenAI(
         base_url=base_url,
         api_key=api_key,
-        timeout=llm_client.RAG_TIMEOUT,
-        max_retries=llm_client.RAG_RETRIES,
+        timeout=timeout,
+        max_retries=retries,
     )
 
     request: dict[str, Any] = {
@@ -1489,3 +1572,90 @@ def ask_rag(
             edge_count=len(graph_payload_edges),
         ),
     )
+
+
+#: Seconds one question may spend, model and outside calls included.
+QUESTION_TIMEOUT = env_settings.number("QUESTION_TIMEOUT", llm_client.RAG_TIMEOUT)
+
+
+@deadline.within(QUESTION_TIMEOUT)
+@with_question_type
+def ask_rag(
+    kg: graph_store.KnowledgeGraph,
+    question: str,
+    on_stage: "Callable[[str], None] | None" = None,
+    on_stage_exit: "Callable[[str, float], None] | None" = None,
+    fiscal_year: int | None = None,
+    fiscal_quarter: str | None = None,
+    form_type: str | None = None,
+    request_id: str | None = None,
+    on_detail: "Callable[[str, dict[str, Any]], None] | None" = None,
+    scope_ticker: str | None = None,
+    resolver: "Resolver | None" = None,
+    on_route: "Callable[[dict[str, Any]], None] | None" = None,
+) -> dict[str, Any]:
+    """Answer *question*: every route, refusals and direct answers included.
+
+    The one entry point both transports use. ``resolver`` is the company
+    directory routing uses; ``None`` means the process default (what the server
+    passes). ``on_route`` is called once, as soon as routing finishes, with
+    :func:`route_summary` plus the ``stages`` the run is expected to cross; an
+    exception from it ends the run.
+    """
+    run = _Run(kg, question, StageTimer(on_enter=on_stage, on_exit=on_stage_exit,
+                                        request_id=request_id), on_detail)
+    timer, detail = run.timer, run.detail
+
+    with timer.stage("routing"):
+        scope = route_scope(question, kg, scope_ticker, resolver=resolver)
+        intent, routing = scope.intent, scope.routing
+
+    if on_route is not None:
+        summary = route_summary(scope)
+        summary["stages"] = list(ROUTE_PLAN.get(summary["route"], ("routing",)))
+        on_route(summary)
+
+    # A question that needs no graph analysis -- conversation, the catalogue, a
+    # finance concept with no issuer in it -- is answered directly, tagged
+    # EXTERNAL by code. Company questions never reach this branch.
+    if intent is not None:
+        return _direct_route(run, intent)
+
+    # A pinned subject is the one company this question is about; another name
+    # in it is context ("how does it compete with Google"), not a co-subject.
+    if scope.multi_company:
+        return multi_company_response(question, list(scope.companies), timer)
+
+    if routing.route == EntityRoute.COLD_START:
+        detail("routing",
+               f"COLD_START · {routing.ticker}" + (f" ({routing.entity_name})" if routing.entity_name else ""),
+               f"{routing.ticker} is not in the knowledge graph yet, so its filing is read live from SEC EDGAR")
+    if routing.route == EntityRoute.KNOWN:
+        detail("routing",
+               f"KNOWN · {routing.ticker}" + (f" ({routing.entity_name})" if routing.entity_name else ""),
+               f"{routing.ticker}'s filings are in the knowledge graph")
+
+    # Override routing temporal filters with explicit API parameters
+    if fiscal_year is not None:
+        routing = routing._replace(fiscal_year=fiscal_year)
+    if fiscal_quarter is not None:
+        routing = routing._replace(fiscal_quarter=fiscal_quarter)
+    if form_type is not None:
+        routing = routing._replace(form_type=form_type)
+
+    if routing.route == EntityRoute.COLD_START:
+        answered = _cold_start_route(run, routing)
+        if answered is not None:
+            return answered
+
+    if routing.route == EntityRoute.AMBIGUOUS:
+        return unresolved_response(question, routing, resolver, timer)
+
+    mode = llm_client.answer_mode()
+    answered = _structured_route(run, routing, mode)
+    if answered is not None:
+        return answered
+    filters = {name: value for name, value in (
+        ("fiscal_year", fiscal_year), ("fiscal_quarter", fiscal_quarter),
+        ("form_type", form_type)) if value is not None}
+    return _model_route(run, routing, mode, filters)

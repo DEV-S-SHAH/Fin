@@ -259,7 +259,7 @@ RESULT_NODE_SOURCES: tuple[tuple[str, str], ...] = (
 #: ``fiscal_year >= 0`` and the loader reports the count.
 FISCAL_YEAR_SENTINEL = -1
 
-#: Written when a filing's date could not be parsed. LadybugDB's ``DATE`` floor;
+#: Written when a filing's date could not be parsed. the ``DATE`` floor;
 #: distinguishable from a real filing date because no filing is dated 0001-01-01.
 DATE_FLOOR = datetime.date(1, 1, 1)
 

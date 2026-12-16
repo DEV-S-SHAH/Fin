@@ -394,7 +394,7 @@ function savePref(key, value) {
   }
 }
 const ICON_CLOSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
-function toast(message, kind = "") {
+function toast(message, kind = "", action = null) {
   const host = $("toasts");
   if (!host) return;
   const node = el("div", { class: `toast${kind ? ` toast--${kind}` : ""}`, text: message });
@@ -407,7 +407,16 @@ function toast(message, kind = "") {
     node.dataset.message = message;
     node.append(el("button", { type: "button", class: "toast__close", "aria-label": "Dismiss", html: ICON_CLOSE, onclick: leave }));
   } else {
-    setTimeout(leave, 3600);
+    setTimeout(leave, action ? 8e3 : 3600);
+  }
+  if (action) {
+    let used = false;
+    node.append(el("button", { type: "button", class: "btn btn--sm toast__action", text: action.label, onclick: () => {
+      if (used) return;
+      used = true;
+      action.run();
+      leave();
+    } }));
   }
   host.append(node);
 }

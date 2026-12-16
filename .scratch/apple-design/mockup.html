@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinGraph: proposed changes (mock-up)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0A0A0B; color: #EDEDEF; font: 14px/1.5 system-ui, sans-serif; padding: 32px 24px 72px; }
+  main { max-width: 1160px; margin: 0 auto; }
+  h1 { font-size: 24px; letter-spacing: -0.02em; margin-bottom: 4px; }
+  h2 { font-size: 17px; letter-spacing: -0.01em; margin: 48px 0 4px; }
+  p { color: #A1A1A8; margin-bottom: 16px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .pair { grid-template-columns: 1fr; } }
+  figure { min-width: 0; }
+  figcaption { color: #8C8C94; font-size: 13px; margin-bottom: 8px; }
+  .card { background: #111113; border: 1px solid rgba(255,255,255,.08); border-radius: 18px; overflow: hidden; }
+  .pad { padding: 24px; }
+  .btn { border: 1px solid rgba(255,255,255,.1); background: #151517; color: #EDEDEF; border-radius: 999px; height: 36px; padding: 0 16px; font: 600 13px system-ui; cursor: pointer; }
+  .btn:active, .seg button:active { scale: .97; }
+  .primary { background: #F36712; border-color: #F36712; color: #0A0A0B; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .price { font-size: 44px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; }
+  .up { color: #16C784; font-family: ui-monospace, monospace; }
+  .center { text-align: center; }
+  .center .row { justify-content: center; }
+  .box { border: 1px solid rgba(255,255,255,.08); padding: 4px 12px; color: #A1A1A8; }
+  .tag { display: inline-block; color: #F36712; background: #2a1a11; border: 1px solid #4a2815; padding: 6px 14px; font: 700 12px ui-monospace, monospace; letter-spacing: .16em; }
+  .square button { border: 1px solid rgba(255,255,255,.08); background: none; color: #A1A1A8; width: 42px; height: 32px; }
+  .square button[aria-pressed="true"] { color: #F36712; border-color: #F36712; background: #2a1a11; }
+  .seg { display: inline-flex; padding: 3px; gap: 2px; background: #17171A; border-radius: 999px; }
+  .seg button { border: 0; background: none; color: #A1A1A8; height: 30px; padding: 0 14px; border-radius: 999px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: #2b2b30; color: #EDEDEF; }
+  .split { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .chat { height: 300px; overflow: auto; position: relative; }
+  .head { position: sticky; top: 0; height: 44px; padding: 12px 20px; font-weight: 600; z-index: 1; }
+  .hard .head { background: #111113; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .soft .head { background: linear-gradient(rgba(17,17,19,.85), rgba(17,17,19,.55)); -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); }
+  .soft .head::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 20px; background: linear-gradient(rgba(17,17,19,.55), transparent); pointer-events: none; }
+  .msg { padding: 10px 20px; }
+  .q { margin-left: auto; width: fit-content; background: #2a1a11; border-radius: 20px; padding: 10px 16px; }
+  @media (prefers-reduced-transparency: reduce) { .soft .head { background: #111113; backdrop-filter: none; } }
+</style>
+<main>
+  <h1>Proposed changes to the look</h1>
+  <p>Same black and orange theme. Nothing here is built yet. Current on the left, proposed on the right.</p>
+
+  <h2>1. Company page header</h2>
+  <p>The ticker appears twice and the square chips differ from the pill controls elsewhere. One heading and one meta line bring the price higher.</p>
+  <div class="pair">
+    <figure><figcaption>Current</figcaption>
+      <div class="card pad center">
+        <span class="tag">AAPL</span>
+        <div style="font-size:44px;font-weight:700">AAPL</div>
+        <div class="row" style="margin-bottom:16px"><span class="box">NMS</span><span class="box">N/A</span><span class="box">USD</span></div>
+        <div class="row" style="margin-bottom:24px"><button class="btn">Pause live updates</button><button class="btn">Refresh</button></div>
+        <div style="text-align:left">
+          <div class="row square" style="gap:6px;margin-bottom:16px"><button aria-pressed="true">1D</button><button>1W</button><button>1M</button><button>3M</button><button>1Y</button><button>ALL</button></div>
+          <div class="price">$349.46</div><div class="up">+3.59 (+1.04%)</div>
+        </div>
+      </div>
+    </figure>
+    <figure><figcaption>Proposed</figcaption>
+      <div class="card pad">
+        <div class="split" style="margin-bottom:24px">
+          <div><div style="font-size:28px;font-weight:700;letter-spacing:-.02em">Apple Inc</div><div style="color:#A1A1A8">AAPL · NMS · USD · Sector n/a</div></div>
+          <div class="row"><button class="btn">Pause</button><button class="btn">Refresh</button></div>
+        </div>
+        <div class="price">$349.46</div><div class="up" style="margin-bottom:16px">+3.59 (+1.04%)</div>
+        <div class="seg"><button aria-pressed="true">1D</button><button>1W</button><button>1M</button><button>3M</button><button>1Y</button><button>All</button></div>
+      </div>
+    </figure>
+  </div>
+
+  <h2>2. One orange button per screen</h2>
+  <p>On Compare, "Ask" and "Run Comparison" compete. Only the action for this page stays orange.</p>
+  <div class="pair">
+    <figure><figcaption>Current</figcaption><div class="card pad split"><button class="btn primary">Run Comparison</button><div class="row"><button class="btn">Home</button><button class="btn primary">Ask</button></div></div></figure>
+    <figure><figcaption>Proposed</figcaption><div class="card pad split"><button class="btn primary">Run Comparison</button><div class="row"><button class="btn">Home</button><button class="btn">Ask</button></div></div></figure>
+  </div>
+
+  <h2>3. Frosted panel headers</h2>
+  <p>Scroll both. Content passes under the header and fades, in place of the hard divider line.</p>
+  <div class="pair">
+    <figure><figcaption>Current</figcaption><div class="card chat hard"></div></figure>
+    <figure><figcaption>Proposed</figcaption><div class="card chat soft"></div></figure>
+  </div>
+</main>
+<script>
+  const body = '<div class="head">Apple gross margin</div>' +
+    '<div class="msg"><div class="q">Why did gross margin change year over year?</div></div>' +
+    ['Apple Inc gross margin was 46.9% in FY2025, up from 46.2% in FY2024.',
+     'Net sales were 416,161 in FY2025, +6.4% on FY2024.']
+      .concat(Array(4).fill('Sample line to give the panel something to scroll.'))
+      .map(t => '<div class="msg">' + t + '</div>').join('');
+  document.querySelectorAll('.chat').forEach(el => { el.innerHTML = body; el.scrollTop = 40; });
+  document.querySelectorAll('.seg button, .square button').forEach(b => b.addEventListener('click', () => {
+    b.parentElement.querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', String(o === b)));
+  }));
+</script>
+</html>

@@ -1,6 +1,6 @@
 """Restart persistence tests for FinGraph.
 
-These tests verify that the authoritative LadybugDB, concept registry,
+These tests verify that the authoritative graph, concept registry,
 ingestion staging, and cache state survive process restarts correctly.
 
 Test pattern: START -> write data -> STOP -> START -> verify same data available.
@@ -54,7 +54,7 @@ class TestPersistentDataDirectory:
 
             paths = config.Paths.under("/tmp/some_root")
             # Use resolve() to handle macOS /private/var vs /var symlink
-            assert paths.db.resolve() == (persistent / "sandbox.lbug").resolve()
+            assert paths.db.resolve() == (persistent / "graph.db").resolve()
             assert paths.staging.resolve() == (persistent / "staging").resolve()
             assert paths.report.resolve() == (persistent / "report.json").resolve()
             assert paths.registry.resolve() == (persistent / "concepts.json").resolve()
@@ -73,7 +73,7 @@ class TestPersistentDataDirectory:
 
             # Create all files
             paths.db.write_text("fake db")
-            paths.db.with_name("sandbox.lbug.wal").write_text("fake wal")
+            paths.db.with_name("graph.db.wal").write_text("fake wal")
             paths.staging.mkdir(parents=True, exist_ok=True)
             (paths.staging / "test.parquet").write_text("data")
             paths.report.write_text("{}")
@@ -83,14 +83,14 @@ class TestPersistentDataDirectory:
             paths.reset()
 
             assert paths.db.exists(), "Database must survive reset"
-            assert paths.db.with_name("sandbox.lbug.wal").exists(), "WAL must survive reset"
+            assert paths.db.with_name("graph.db.wal").exists(), "WAL must survive reset"
             assert not paths.staging.exists() or not any(paths.staging.iterdir()), "Staging cleared"
             assert not paths.report.exists(), "Report cleared"
             assert not paths.registry.exists(), "Registry cleared"
 
 
-class TestLadybugDBPersistence:
-    """Tests that the LadybugDB survives restarts."""
+class TestGraphFilePersistence:
+    """Tests that the graph survives restarts."""
 
     def setup_method(self) -> None:
         """Create a temporary persistent directory for each test."""
@@ -112,18 +112,15 @@ class TestLadybugDBPersistence:
 
     def test_knowledge_graph_opens_existing_db(self) -> None:
         """KnowledgeGraph opens existing database without re-initializing."""
-        # Create a minimal LadybugDB with the expected schema
-        import ladybug as lb
+        # Create a minimal graph with the expected schema
+        from tests import graphfix as lb
 
         db = lb.Database(str(self.paths.db))
         conn = lb.Connection(db)
         try:
             # Create the schema that KnowledgeGraph expects
-            conn.execute("CREATE NODE TABLE IF NOT EXISTS Company (ticker STRING PRIMARY KEY, name STRING, sector STRING)")
-            conn.execute("CREATE NODE TABLE IF NOT EXISTS Filing (accession_number STRING PRIMARY KEY, form_type STRING)")
-            conn.execute("CREATE REL TABLE IF NOT EXISTS SUBMITTED (FROM Company TO Filing)")
             # Insert a test company
-            conn.execute("MERGE (c:Company {ticker: 'TEST'}) SET c.name = 'Test Corp', c.sector = 'Testing'")
+            conn.execute("CREATE (:Company {ticker: 'TEST', name: 'Test Corp', sector: 'Testing'})")
         finally:
             conn.close()
             db.close()
@@ -151,36 +148,6 @@ class TestLadybugDBPersistence:
 
         # Schema detection should be consistent
         assert schema1 == schema2
-
-    def test_knowledge_graph_read_write_isolation(self) -> None:
-        """Read-only handles don't conflict; read-write is single-slot."""
-        import ladybug as lb
-
-        db = lb.Database(str(self.paths.db))
-        conn = lb.Connection(db)
-        try:
-            conn.execute("CREATE NODE TABLE IF NOT EXISTS Company (ticker STRING PRIMARY KEY, name STRING)")
-        finally:
-            conn.close()
-            db.close()
-
-        # Multiple read-only handles should work
-        kg_ro1 = KnowledgeGraph(self.paths.db, read_only=True)
-        kg_ro2 = KnowledgeGraph(self.paths.db, read_only=True)
-        try:
-            kg_ro1.execute("MATCH (c:Company) RETURN count(c)")
-            kg_ro2.execute("MATCH (c:Company) RETURN count(c)")
-        finally:
-            kg_ro1.close()
-            kg_ro2.close()
-
-        # Read-write handle gets single slot
-        kg_rw = KnowledgeGraph(self.paths.db, read_only=False)
-        try:
-            assert kg_rw.pool.max_size == 1
-        finally:
-            kg_rw.close()
-
 
 class TestConceptRegistryPersistence:
     """Tests that the concept registry (dedup state) survives restarts."""
@@ -494,15 +461,14 @@ class TestEndToEndRestart:
 
     def test_full_restart_cycle(self) -> None:
         """Simulate full START -> STOP -> START cycle with data persistence."""
-        import ladybug as lb
+        from tests import graphfix as lb
 
         # === START 1: Create database and insert data ===
         db = lb.Database(str(self.paths.db))
         conn = lb.Connection(db)
         try:
-            conn.execute("CREATE NODE TABLE IF NOT EXISTS Company (ticker STRING PRIMARY KEY, name STRING)")
-            conn.execute("MERGE (c:Company {ticker: 'AAPL'}) SET c.name = 'Apple Inc.'")
-            conn.execute("MERGE (c:Company {ticker: 'MSFT'}) SET c.name = 'Microsoft Corp'")
+            conn.execute("CREATE (:Company {ticker: 'AAPL', name: 'Apple Inc.'})")
+            conn.execute("CREATE (:Company {ticker: 'MSFT', name: 'Microsoft Corp'})")
         finally:
             conn.close()
             db.close()

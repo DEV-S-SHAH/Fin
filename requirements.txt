@@ -3,11 +3,11 @@
 # Pinned to the versions this was built and verified against. Regenerate with:
 #   .venv/bin/python -m pip freeze > requirements.txt
 #
-# Python 3.13 (the LadybugDB and pandas wheels below are 3.13-built).
+# Python 3.13.
 
-# Graph store. LadybugDB is the embedded property-graph engine behind
-# sandbox_engine/ddl.py, loader.py and benchmarks.py.
-ladybug==0.20.4
+# Graph storage is HydraDB (a local Docker container, see run_hydradb.sh); this is
+# the Bolt driver that talks to it.
+neo4j>=6.0
 
 # Parse stage: pandas for table extraction, lxml for read_html flavor="lxml",
 # beautifulsoup4 for strip_markup()'s visibility-aware text extraction.
@@ -24,6 +24,8 @@ openai==3.19.2
 # Cold-start JIT Graph RAG: Pydantic schema validation and in-memory overlay graph.
 pydantic>=2.0.0
 networkx>=3.0
+
+numpy>=2.0  # ranks passages in search
 
 # Live market data for the landing page: lightweight Yahoo Finance API calls.
 requests>=2.31.0

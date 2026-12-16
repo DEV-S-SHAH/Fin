@@ -24,14 +24,14 @@
  * not drawn. Clearing the answer brings the full graph back.
  */
 
-import { svgEl, prettyType, escapeHtml, $, typeColor as utilTypeColor } from "./util.js";
+import { prettyType, escapeHtml, $, typeColor as utilTypeColor } from "./util.js";
 
 /** Which way a relationship points from the node being described. */
 const directionIcon = (outgoing) =>
   `<svg class="rel-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${outgoing ? "M5 12h14M13 6l6 6-6 6" : "M19 12H5M11 6l-6 6 6 6"}"/></svg><span class="sr-only">${outgoing ? "to" : "from"}</span>`;
 
 export const FLASH_MS = 1500;
-export const FLOW_MS = 2000;
+const HOP_MS = 900; // time the glow takes to travel one relationship of the answer path
 
 const EDGE_KEY = (l) => `${l.source?.id || l.source}|${l.target?.id || l.target}|${l.relation || ""}`;
 const BEND = 0.06;
@@ -82,6 +82,9 @@ const DRAG_CLEARANCE = 6;
  * The palette itself lives in util.js so the graph and every legend agree. */
 const ACCENT = "#F36712";
 
+/* The galaxy palette: one hue per company cluster, over a dark field. */
+const GALAXY = ["#ff8fd8", "#7fe3ff", "#b9a2ff", "#ffe27a", "#7affc8", "#8fb4ff", "#ffb38a"];
+
 function typeColor(nodeOrType) {
   const type = typeof nodeOrType === "string" ? nodeOrType : nodeOrType?.type;
   return utilTypeColor(type);
@@ -116,11 +119,13 @@ function getNodeBaseRadius(...__rest: any[]) {
 
 /** Radius from link count (sqrt, capped). A company is the anchor of its
  *  cluster, so it is always drawn larger than anything degree alone can reach
- *  (a busy 10-K hub tops out at base + 10). */
+ *  (a busy hub tops out at base + 10). */
 function nodeRadius(n, scale = 1) {
   const r = n.baseRadius + Math.min(10, Math.sqrt(n.degree || 0) * 1.5);
   return (n.isCompany ? Math.max(15, r + 3) : r) * scale;
 }
+
+const DOT_GRID = 22; // spacing of the canvas dots at 100% zoom
 
 /* Short, readable relationship distances. Kept in one place so the same
  * relation reads the same length everywhere in the graph. */
@@ -147,6 +152,7 @@ const LABEL_CHAR_W = 6.4;
 const LABEL_PAD = 10;
 
 function labelText(name) {
+  name = name.replace(/\s·\s[0-9a-f]{8,}$/i, ""); // internal fact ids mean nothing on screen
   return name.length > 26 ? `${name.slice(0, 25)}…` : name;
 }
 
@@ -156,12 +162,6 @@ function estimateLabelWidth(nodes) {
     widest = Math.max(widest, labelText(n.name).length * LABEL_CHAR_W + LABEL_PAD);
   }
   return widest;
-}
-
-/** Filings are squares, everything else a circle: shape tells document from
- *  fact before colour does. */
-function d3Shape(d) {
-  return svgEl(d.type === "Filing" ? "rect" : "circle");
 }
 
 /** Fiscal year ("2025") read from a node's name or description, or null. */
@@ -237,7 +237,8 @@ export class GraphView {
   fitted: any;
   flashTimer: any;
   flowLinks: any;
-  flowTimer: any;
+  flowHops: any;
+  flowStart: any;
   frame: any;
   fresh: any;
   handlers: any;
@@ -247,13 +248,14 @@ export class GraphView {
   hovered: any;
   inspectorEl: any;
   labelsMode: any;
-  layerCluster: any;
-  layerEdgeFlow: any;
-  layerEdgeGlow: any;
-  layerEdgeHit: any;
-  layerEdgeLabels: any;
-  layerEdges: any;
-  layerNodes: any;
+  ctx: any;
+  _raf: any;
+  _qt: any;
+  _qtDirty: any;
+  _hl: any;
+  _sprites: any;
+  _hoverEdge: any;
+  _font: any;
   linkScale: any;
   links: any;
   maxHops: any;
@@ -289,7 +291,18 @@ export class GraphView {
    * }} handlers
    */
   constructor(canvas, handlers = {}) {
+    // The renderer draws to an HTML canvas. Pages still ship an <svg id="graph-canvas">
+    // placeholder, so swap it in place and keep its id, classes and label.
+    if (String(canvas.tagName).toLowerCase() !== "canvas") canvas = GraphView.swapForCanvas(canvas);
     this.canvas = canvas;
+    this.ctx = null;
+    this._raf = 0;
+    this._qt = null;
+    this._qtDirty = true;
+    this._hl = null;
+    this._sprites = new Map();
+    this._hoverEdge = null;
+    this._font = "";
     this.handlers = handlers;
 
     // Master graph data — never mutated by filtering or by answer state.
@@ -339,8 +352,9 @@ export class GraphView {
     this.dragTravel = 0;
     this.dragOrigin = null;
     this.flashTimer = 0;
-    this.flowTimer = 0;
     this.flowLinks = null;
+    this.flowHops = null;
+    this.flowStart = 0;
     this.springFrame = null;
     this._entranceTimer = null;
     this.fitted = false;
@@ -372,55 +386,22 @@ export class GraphView {
     this.observer.observe(canvas);
   }
 
+  /** Replace the placeholder <svg> with a <canvas> that carries the same id and look. */
+  static swapForCanvas(svg) {
+    const el = document.createElement("canvas");
+    el.id = svg.id;
+    el.className = svg.getAttribute("class") || "";
+    el.setAttribute("role", "img");
+    el.setAttribute("aria-label", svg.getAttribute("aria-label") || "Knowledge graph");
+    svg.replaceWith(el);
+    return el;
+  }
+
   /* ── DOM Skeleton ──────────────────────────────────────────────────────── */
 
   #buildSkeleton() {
-    this.root = svgEl("g", { class: "g-root" });
-    this.layerCluster = d3.select(svgEl("g", { class: "g-clusters" }));
-    this.layerEdgeGlow = d3.select(svgEl("g", { class: "g-edge-glows" }));
-    this.layerEdges = d3.select(svgEl("g", { class: "g-edges" }));
-    this.layerEdgeFlow = d3.select(svgEl("g", { class: "g-edge-flows" }));
-    this.layerEdgeLabels = d3.select(svgEl("g", { class: "g-edge-labels" }));
-    this.layerEdgeHit = d3.select(svgEl("g", { class: "g-edge-hits" }));
-    this.layerNodes = d3.select(svgEl("g", { class: "g-nodes" }));
-
-    this.root.append(
-      this.layerCluster.node(),
-      this.layerEdgeGlow.node(),
-      this.layerEdges.node(),
-      this.layerEdgeFlow.node(),
-      this.layerEdgeLabels.node(),
-      this.layerEdgeHit.node(),
-      this.layerNodes.node(),
-    );
-    this.canvas.append(this.root);
-
-    const defs = svgEl("defs");
-    const markers = [
-      { id: "arrow", color: "var(--border-strong, #3a3f4d)", opacity: 0.55 },
-      { id: "arrow-hot", color: "currentColor", opacity: 0.95 },
-    ];
-
-    for (const m of markers) {
-      const marker = svgEl("marker", {
-        id: m.id,
-        viewBox: "0 0 10 10",
-        refX: 8,
-        refY: 5,
-        markerWidth: 4.5,
-        markerHeight: 4.5,
-        orient: "auto-start-reverse",
-        markerUnits: "userSpaceOnUse",
-      });
-      marker.append(svgEl("path", {
-        d: "M 0 1.5 L 9 5 L 0 8.5 z",
-        fill: m.color,
-        opacity: m.opacity,
-      }));
-      defs.append(marker);
-    }
-
-    this.canvas.insertBefore(defs, this.root);
+    this.ctx = this.canvas.getContext("2d");
+    this._font = getComputedStyle(this.canvas).fontFamily || "system-ui, sans-serif";
   }
 
   /* ── Interactive Behaviours ─────────────────────────────────────────────── */
@@ -428,7 +409,11 @@ export class GraphView {
   #buildBehaviours() {
     this.zoom = d3.zoom()
       .scaleExtent([0.1, 3])
-      .filter((event) => !this.nodeDragging && !event.button)
+      .filter((event) => {
+        if (event.button || this.nodeDragging) return false;
+        if (event.type === "wheel") return true;
+        return !this.#pickAt(event); // a press on a node belongs to the node drag
+      })
       .on("start", () => this.canvas.classList.add("dragging"))
       .on("zoom", (event) => {
         if (event.sourceEvent) this.autoFit = false; // the reader took over the camera
@@ -438,14 +423,8 @@ export class GraphView {
       })
       .on("end", () => this.canvas.classList.remove("dragging"));
 
-    d3.select(this.canvas)
-      .call(this.zoom)
-      .on("dblclick.zoom", null)
-      .on("click", (event) => {
-        if (event.target === this.canvas || event.target.tagName === "svg" || event.target.classList.contains("g-root")) {
-          this.clearSelection();
-        }
-      });
+    d3.select(this.canvas).call(this.zoom).on("dblclick.zoom", null);
+    this.#wirePointer();
 
     // Dragging moves one node and pulls its direct neighbours along with it,
     // giving the organic, "sticky" feel of Obsidian's graph. Connected nodes
@@ -454,12 +433,21 @@ export class GraphView {
     // The simulation stays warm while dragging and cools back down after release,
     // so the graph keeps settling naturally instead of freezing in place.
     this.drag = d3.drag()
-      .on("start", (event, d) => {
+      .container(this.canvas)
+      .subject((event) => {
+        const node = this.#pickAt(event.sourceEvent || event);
+        if (!node) return null;
+        const v = this.view;
+        return { x: node.x * v.k + v.x, y: node.y * v.k + v.y, node };
+      })
+      .on("start", (event) => {
+        const d = event.subject.node;
+        const w = this.#toWorld(event);
         this.nodeDragging = true;
         this._draggedNode = d;
         this.suppressClick = false;
         this.dragTravel = 0;
-        this.dragOrigin = { x: event.x, y: event.y };
+        this.dragOrigin = { x: w.x, y: w.y };
         d.fx = d.x;
         d.fy = d.y;
         // Keep the simulation warm for the whole gesture. `alphaTarget` holds
@@ -473,9 +461,11 @@ export class GraphView {
         // Pre-compute direct neighbours so we can pull them during the drag.
         this._rebuildNeighbourCache();
       })
-      .on("drag", (event, d) => {
-        let targetX = event.x;
-        let targetY = event.y;
+      .on("drag", (event) => {
+        const d = event.subject.node;
+        const w = this.#toWorld(event);
+        let targetX = w.x;
+        let targetY = w.y;
 
         // Collision prevention for Company nodes during drag
         if (d.type === "Company" && this.nodes) {
@@ -507,7 +497,7 @@ export class GraphView {
         }
         this.dragTravel = Math.max(
           this.dragTravel,
-          Math.hypot(event.x - this.dragOrigin.x, event.y - this.dragOrigin.y)
+          Math.hypot(w.x - this.dragOrigin.x, w.y - this.dragOrigin.y)
         );
         this.#reheat(0.4);
 
@@ -526,10 +516,12 @@ export class GraphView {
           nb.vy = 0;
         }
 
+        // Labels ride along with their nodes. Placing them again measures the
+        // text, so that is left to the render loop's every-eighth-frame pass.
         this.#updatePositions();
-        this.#computeLabelPlacements();
       })
-      .on("end", (event, d) => {
+      .on("end", (event) => {
+        const d = event.subject.node;
         if (this.simulation) this.simulation.alphaTarget(0);
         d.fx = null;
         d.fy = null;
@@ -598,6 +590,8 @@ export class GraphView {
           this.springFrame = requestAnimationFrame(spring);
         }
       });
+
+    d3.select(this.canvas).call(this.drag);
   }
 
   /**
@@ -1931,9 +1925,8 @@ export class GraphView {
   #updatePositions() {
     this.#constrainToBenches();
 
-    this.layerEdges.selectAll("path.g-edge").attr("d", (l) => this.#edgePath(l));
-    this.layerEdgeFlow.selectAll("path.g-edge-flow").attr("d", (l) => this.#edgePath(l));
-    this.layerNodes.selectAll("g.g-node").attr("transform", (d) => `translate(${d.x || 0},${d.y || 0})`);
+    this._qtDirty = true;
+    this.#scheduleRender();
 
     // Each bench is centred on its company, so keep that centre current for
     // answer framing. There is no ring drawn around the company any more, but
@@ -2019,207 +2012,14 @@ export class GraphView {
       }
     }
 
-    const hasFocus = !!highlightedNodes;
-    const answering = !!this.answerPathNodes?.size;
-
-    // Answer-path halo. Only these few edges get one — a blur filter across
-    // every edge is the single most expensive thing this canvas could do.
-    const glowLinks = this.answerPathEdges
-      ? this.links.filter((l) => this.answerPathEdges.has(EDGE_KEY(l)))
-      : [];
-
-    this.layerEdgeGlow.selectAll("path.g-edge-glow")
-      .data(glowLinks, EDGE_KEY)
-      .join(
-        (enter) => enter.append("path").attr("class", "g-edge-glow"),
-        (update) => update,
-        (exit) => exit.remove()
-      )
-      .attr("d", (l) => this.#edgePath(l))
-      .attr("stroke", (l) => l.source.companyColor || "currentColor");
-
-    // Edges.
-    this.layerEdges.selectAll("path.g-edge")
-      .data(this.links, EDGE_KEY)
-      .join(
-        (enter) => {
-          const path = enter.append("path").attr("class", "g-edge");
-          path.append("title");
-          return path;
-        },
-        (update) => update,
-        (exit) => exit.remove()
-      )
-      .attr("d", (l) => this.#edgePath(l))
-      .attr("class", (l) => {
-        const key = EDGE_KEY(l);
-        const isCited = this.cited.has(l.source.id) && this.cited.has(l.target.id);
-        return [
-          "g-edge",
-          `rel-${String(l.relation).toLowerCase()}`,
-          this.answerPathEdges?.has(key) ? "is-answer-path" : "",
-          this.selectedEdge && EDGE_KEY(this.selectedEdge) === key ? "is-selected" : "",
-          isCited ? "is-cited flow" : "",
-          hasFocus && highlightedEdges.has(key) ? "is-hot" : "",
-          hasFocus && !highlightedEdges.has(key) ? "is-dim" : "",
-          l.source.clusterId && l.source.clusterId === l.target.clusterId ? "is-company-edge" : "",
-        ].filter(Boolean).join(" ");
-      })
-      .attr("marker-end", (l) => {
-        if (!this.showArrows) return null;
-        if (hasFocus && !highlightedEdges.has(EDGE_KEY(l))) return null;
-        return answering ? "url(#arrow-hot)" : "url(#arrow)";
-      })
-      .style("stroke", (l) => {
-        if (this.answerPathEdges?.has(EDGE_KEY(l))) return l.source.companyColor || "currentColor";
-        if (this.cited.has(l.source.id) && this.cited.has(l.target.id)) return l.source.companyColor || "currentColor";
-        const sameCompany = l.source.clusterId && l.source.clusterId === l.target.clusterId;
-        return sameCompany ? (l.source.companyColor || "currentColor") : "currentColor";
-      })
-      .style("stroke-width", (l) => {
-        const px = this.answerPathEdges?.has(EDGE_KEY(l)) ? 1.5
-          : (l.relation === "SUBMITTED" || l.relation === "FILED") ? 0.8
-            : 0.6;
-        return `${px * this.linkScale}px`;
-      })
-      .style("opacity", (l) => {
-        if (this.answerPathEdges?.has(EDGE_KEY(l))) return 0.9;
-        if (hasFocus) return highlightedEdges.has(EDGE_KEY(l)) ? 0.85 : 0.22;
-        if (this.cited.has(l.source.id) && this.cited.has(l.target.id)) return 0.6;
-        return 0.38;
-      });
-
-    this.layerEdges.selectAll("path.g-edge > title").remove();
-
-    // Wide invisible stroke over each edge: a hairline is unhittable, and the
-    // hit target is what lets a relationship be hovered and clicked.
-    this.layerEdgeHit.selectAll("path.g-edge-hit")
-      .data(this.links, EDGE_KEY)
-      .join(
-        (enter) => enter.append("path").attr("class", "g-edge-hit")
-          .on("pointerenter", (event, l) => this.#showEdgeTooltip(event, l))
-          .on("pointermove", (event, l) => this.#showEdgeTooltip(event, l))
-          .on("pointerleave", () => this.#hideTooltip())
-          .on("click", (event, l) => {
-            event.stopPropagation();
-            this.selectEdge(l);
-          }),
-        (update) => update,
-        (exit) => exit.remove()
-      )
-      .attr("d", (l) => this.#edgePath(l));
-
-    // Edge labels only once the view is close enough for them to be readable,
-    // or on the focused path.
-    const showEdgeLabels = this.links.filter((l) => {
-      if (!l.source || !l.target) return false;
-      const dist = Math.hypot((l.target.x || 0) - (l.source.x || 0), (l.target.y || 0) - (l.source.y || 0));
-      if (dist < (l.source.r || 8) + (l.target.r || 8) + 42) return false;
-      // Obsidian shows no link captions; name the links of a focused node only.
-      return hasFocus && highlightedEdges.has(EDGE_KEY(l));
-    });
-
-    this.layerEdgeLabels.selectAll("text.g-edge-label")
-      .data(showEdgeLabels, EDGE_KEY)
-      .join(
-        (enter) => enter.append("text").attr("class", "g-edge-label").attr("text-anchor", "middle"),
-        (update) => update,
-        (exit) => exit.remove()
-      )
-      .attr("x", (l) => this.#edgePoint(l, 0.5).x)
-      .attr("y", (l) => this.#edgePoint(l, 0.5).y - 4)
-      .text((l) => l.relation.replace(/_/g, " ").toLowerCase());
-
-    // Nodes: one solid circle each.
-    const groups = this.layerNodes.selectAll("g.g-node")
-      .data(this.nodes, (d) => d.id)
-      .join(
-        (enter) => {
-          const g = enter.append("g").attr("class", "g-node");
-          g.append((d) => d3Shape(d)).attr("class", "core");
-          g.append("title");
-          g.append("text").attr("class", "g-node-label").attr("text-anchor", "middle");
-          g.call(this.drag);
-
-          // Mark entering nodes so the CSS entrance animation plays once.
-          enter.each(function (d) { d._entrance = true; });
-
-          g.on("pointerenter", (event, d) => {
-            this.hovered = d.id;
-            this.#showTooltip(event, d);
-            this.#draw();
-          })
-            .on("pointerleave", () => {
-              this.hovered = null;
-              this.#hideTooltip();
-              this.#draw();
-            })
-            .on("click", (event, d) => {
-              event.stopPropagation();
-              if (!this.suppressClick) this.selectNode(d.id === this.selected ? null : d.id);
-            });
-          return g;
-        },
-        (update) => update,
-        (exit) => exit.remove()
-      )
-      .attr("class", (d) => {
-        const isAnswerNode = this.answerPathNodes?.has(d.id);
-        const isDim = hasFocus && !highlightedNodes.has(d.id);
-        return [
-          "g-node",
-          `type-${String(d.type).toLowerCase()}`,
-          isAnswerNode ? "is-answer-path" : "",
-          d.id === this.selected ? "is-selected" : "",
-          d.id === this.searchPathTargetId && this.searchPathNodes ? "is-selected" : "",
-          d.id === this.hovered ? "is-hovered" : "",
-          this.seeds.has(d.id) ? "seed" : "",
-          this.cited.has(d.id) ? "cited" : "",
-          this.fresh.has(d.id) ? "is-fresh" : "",
-          d._entrance ? "is-fresh" : "",
-          isDim ? "dim" : "",
-          d.isCompany ? "is-root" : "",
-        ].filter(Boolean).join(" ");
-      })
-      .attr("transform", (d) => `translate(${d.x || 0},${d.y || 0})`);
-
-    groups.select(".core")
-      .attr("r", (d) => (d.type === "Filing" ? null : Math.max(3, d.r || 7)))
-      .attr("x", (d) => (d.type === "Filing" ? -Math.max(3, d.r || 7) : null))
-      .attr("y", (d) => (d.type === "Filing" ? -Math.max(3, d.r || 7) : null))
-      .attr("width", (d) => (d.type === "Filing" ? 2 * Math.max(3, d.r || 7) : null))
-      .attr("height", (d) => (d.type === "Filing" ? 2 * Math.max(3, d.r || 7) : null))
-      .attr("rx", (d) => (d.type === "Filing" ? 2.5 : null))
-      .attr("fill", (d) => d.nodeColor || typeColor(d.type))
-      .attr("stroke", (d) => {
-        // Base stroke is set via CSS (var(--bg)), only override for selected/hovered
-        if (d.id === this.selected || d.id === this.hovered) {
-          return "var(--text)";
-        }
-        return null; // Let CSS handle base stroke
-      })
-      .style("filter", "none"); // CSS handles cited glow via .cited class
-
-    groups.select("text.g-node-label")
-      .text((d) => (d.name.length > 26 ? `${d.name.slice(0, 25)}…` : d.name));
-
-    groups.select("title")
-      .text((d) => `${d.name} (${prettyType(d.type)})${d.description ? `: ${d.description}` : ""}`);
-
+    this._hl = {
+      nodes: highlightedNodes,
+      edges: highlightedEdges,
+      focus: !!highlightedNodes,
+      answering: !!this.answerPathNodes?.size,
+    };
+    this._qtDirty = true;
     this.#computeLabelPlacements();
-
-    // Clear entrance animation flags after they've played, so nodes settle
-    // into their normal styling. Scheduled once per batch of new nodes.
-    if (this.nodes.some((d) => d._entrance) && !this._entranceTimer) {
-      this._entranceTimer = setTimeout(() => {
-        this._entranceTimer = null;
-        let cleared = false;
-        for (const d of this.nodes) {
-          if (d._entrance) { delete d._entrance; cleared = true; }
-        }
-        if (cleared) this.#draw();
-      }, 600);
-    }
   }
 
   /* ── Label Placement ──────────────────────────────────────────────────── */
@@ -2301,6 +2101,8 @@ export class GraphView {
         rank = 5;
       }
 
+      if (d.type === "Filing") { d.labelVisible = false; continue; } // a filing is a bare dot; hover names it
+
       if (!mustShow) {
         if (mode === "none") { d.labelVisible = false; continue; }
 
@@ -2342,6 +2144,7 @@ export class GraphView {
       const rings = mustShow
         ? [r + 11, r + 22, r + 34, r + 48, r + 64]
         : [r + 11, r + 22, r + 34];
+      if (node.isCompany) rings.push(r + 84, r + 108); // step past a crowded ring
 
       for (const dist of rings) {
         for (let i = 0; i < 12; i++) {
@@ -2382,7 +2185,7 @@ export class GraphView {
           let penalty = 0;
 
           // Neighbouring node circles.
-          for (const other of nearby((boxX1 + boxX2) / 2, (boxY1 + boxY2) / 2)) {
+          for (const other of node.isCompany ? this.nodes : nearby((boxX1 + boxX2) / 2, (boxY1 + boxY2) / 2)) {
             if (other.id === node.id) continue;
             const ox = other.x || 0;
             const oy = other.y || 0;
@@ -2435,29 +2238,11 @@ export class GraphView {
       }
     }
 
-    this.layerNodes.selectAll("text.g-node-label")
-      .attr("x", (d) => d.labelX ?? 0)
-      .attr("y", (d) => d.labelY ?? ((d.r || 7) + 14))
-      .attr("text-anchor", (d) => d.labelAnchor ?? "middle")
-      // Fade rather than snap. The label stays in the DOM so the CSS opacity
-      // transition can run; pointer-events are already disabled.
-      .style("display", null)
-      .style("opacity", (d) => (d.labelVisible ? null : 0));
-
-    // A relationship caption gives way to a node name it would print over; the
-    // edge tooltip still names the relationship.
-    const taken = this.layerNodes.selectAll("text.g-node-label").nodes()
-      .filter((t: any) => t.style.opacity !== "0")
-      .map((t: any) => t.getBoundingClientRect());
-    this.layerEdgeLabels.selectAll("text.g-edge-label").style("opacity", function (this: any) {
-      const a = this.getBoundingClientRect();
-      const hit = taken.some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
-      return hit ? 0 : null;
-    });
+    this.#scheduleRender();
   }
 
   #applyView() {
-    this.root.setAttribute("transform", `translate(${this.view.x},${this.view.y}) scale(${this.view.k})`);
+    this.#scheduleRender();
   }
 
   /* ── Search & Path Highlighting ────────────────────────────────────────── */
@@ -3164,7 +2949,7 @@ export class GraphView {
     for (const node of this.nodes) {
       if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) continue;
       const r = (node.r || 8) + 6;
-      const labelled = node.isCompany || node.type === "Filing";
+      const labelled = node.isCompany;
       const lw = labelled ? Math.min(150, 6.1 * Math.min(26, (node.name || "").length)) : 0;
       minX = Math.min(minX, node.x - r - lw); maxX = Math.max(maxX, node.x + r + lw);
       minY = Math.min(minY, node.y - r - 14); maxY = Math.max(maxY, node.y + r + 14);
@@ -3302,40 +3087,416 @@ export class GraphView {
     }, FLASH_MS);
   }
 
+  /**
+   * Send a glow along the answer path for as long as the answer is on screen.
+   *
+   * Each relationship gets a hop number (its distance from the company), so the
+   * glow reads as one road: company, then filing, then fact.
+   */
   #startFlow(links) {
     this.#stopFlow();
     if (!links.length) return;
+    const depth = new Map();
+    const companies = links.flatMap((l) => [l.source, l.target]).filter((n) => n.isCompany);
+    let frontier = new Set(companies.map((n) => n.id));
+    for (const id of frontier) depth.set(id, 0);
+    for (let d = 1; frontier.size; d++) {
+      const next = new Set<any>();
+      for (const l of links) {
+        for (const [a, b] of [[l.source, l.target], [l.target, l.source]]) {
+          if (frontier.has(a.id) && !depth.has(b.id)) {
+            depth.set(b.id, d);
+            next.add(b.id);
+          }
+        }
+      }
+      frontier = next;
+    }
+    this.flowHops = new Map(links.map((l) => {
+      const a = depth.get(l.source.id) ?? 0;
+      const b = depth.get(l.target.id) ?? 0;
+      return [l, { hop: Math.min(a, b), reverse: b < a }];
+    }));
     this.flowLinks = links;
+    this.flowStart = performance.now();
     this.#drawFlow();
-    // Bounded on purpose: a flourish for a couple of seconds, not a loop that
-    // runs for the life of the page.
-    this.flowTimer = setTimeout(() => {
-      if (this.disposed) return;
-      this.#stopFlow();
-    }, FLOW_MS);
   }
 
   #drawFlow() {
-    const links = this.flowLinks;
-    if (!links || !links.length) return;
-    this.layerEdgeFlow
-      .selectAll("path.g-edge-flow")
-      .data(links, EDGE_KEY)
-      .join(
-        (enter) => enter.append("path").attr("class", "g-edge-flow"),
-        (update) => update,
-        (exit) => exit.remove(),
-      )
-      .attr("d", (l) => this.#edgePath(l))
-      .attr("stroke", (l) => l.source.companyColor || "currentColor")
-      .style("--flow-delay", (_, i) => `${(i % 6) * 90}ms`);
+    if (this.flowLinks?.length) this.#scheduleRender();
   }
 
   #stopFlow() {
-    clearTimeout(this.flowTimer);
-    this.flowTimer = 0;
     this.flowLinks = null;
-    if (!this.disposed) this.layerEdgeFlow.selectAll("path.g-edge-flow").remove();
+    this.flowHops = null;
+    if (!this.disposed) this.#scheduleRender();
+  }
+
+  /** Paint the travelling glow. Returns whether another frame is needed. */
+  #renderFlow(k) {
+    if (!this.flowLinks?.length) return false;
+    // With reduced motion the answer path keeps its static glow and nothing moves.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+    const ctx = this.ctx;
+    const hops = 1 + Math.max(...[...this.flowHops.values()].map((h: any) => h.hop));
+    // One extra beat of darkness between runs, so the start is easy to see.
+    const at = ((performance.now() - this.flowStart) / HOP_MS) % (hops + 1);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const l of this.flowLinks) {
+      const { hop, reverse } = this.flowHops.get(l);
+      const t = at - hop;
+      if (t < 0 || t > 1) continue;
+      const { u0, u1 } = this.#edgeGeometry(l);
+      const sprite = this.#sprite(l.source.companyColor || "#ff9a4a");
+      // A bright head with a fading tail behind it.
+      for (let i = 9; i >= 0; i--) {
+        const along = t - i * 0.035;
+        if (along < 0) continue;
+        const u = u0 + (u1 - u0) * (reverse ? 1 - along : along);
+        const p = this.#edgePoint(l, u);
+        const size = (22 - i * 1.6) / Math.sqrt(k);
+        ctx.globalAlpha = 1 - i * 0.09;
+        ctx.drawImage(sprite, p.x - size / 2, p.y - size / 2, size, size);
+        if (i === 0) {
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 2.2 / Math.sqrt(k), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+    return true;
+  }
+
+  /* ── Canvas renderer ───────────────────────────────────────────────────── */
+
+  /** Coalesce every change into one paint per animation frame. */
+  #scheduleRender() {
+    if (this._raf || this.disposed) return;
+    this._raf = requestAnimationFrame(() => {
+      this._raf = 0;
+      this.#render();
+    });
+  }
+
+  /** Pointer position inside the canvas, in CSS pixels. */
+  #local(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const e = event.touches?.[0] || event.changedTouches?.[0] || event;
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  /** A drag event's screen-space x/y back to graph space. */
+  #toWorld(event) {
+    const v = this.view;
+    return { x: (event.x - v.x) / v.k, y: (event.y - v.y) / v.k };
+  }
+
+  #worldAt(event) {
+    const p = this.#local(event);
+    const v = this.view;
+    return { x: (p.x - v.x) / v.k, y: (p.y - v.y) / v.k };
+  }
+
+  /** The tint a node glows with: brand orange for companies, one hue per company cluster otherwise. */
+  #tint(d) {
+    if (d._tint) return d._tint;
+    let c;
+    if (d.isCompany) c = ACCENT;
+    else if (d.type === "Filing") c = "#f4f4ff";
+    else c = GALAXY[Math.floor(hashUnit(String(d.clusterId || d.type)) * GALAXY.length) % GALAXY.length];
+    d._tint = c;
+    return c;
+  }
+
+  #dotRadius(d) {
+    return Math.max(1.8, (d.r || 7) * (d.isCompany ? 0.62 : 0.5));
+  }
+
+  /** A soft round glow, drawn once per colour and stamped per node. */
+  #sprite(color) {
+    let c = this._sprites.get(color);
+    if (c) return c;
+    c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    const rgb = hexToRgb(color);
+    grad.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},0.7)`);
+    grad.addColorStop(0.35, `rgba(${rgb.r},${rgb.g},${rgb.b},0.18)`);
+    grad.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    this._sprites.set(color, c);
+    return c;
+  }
+
+  /** The node under a pointer event, or null. Quadtree lookup, rebuilt only after nodes move. */
+  #pickAt(event) {
+    if (!this.nodes.length) return null;
+    if (this._qtDirty || !this._qt) {
+      this._qt = d3.quadtree().x((d) => d.x || 0).y((d) => d.y || 0).addAll(this.nodes);
+      this._qtDirty = false;
+    }
+    const w = this.#worldAt(event);
+    const k = this.view.k;
+    const hit = this._qt.find(w.x, w.y, 60);
+    if (!hit) return null;
+    const reach = Math.max(this.#dotRadius(hit), 3) + 5 / k;
+    return Math.hypot(hit.x - w.x, hit.y - w.y) <= reach ? hit : null;
+  }
+
+  /** The relationship under a pointer event, or null. */
+  #pickEdge(event) {
+    const w = this.#worldAt(event);
+    const tol = 5 / this.view.k + 0.5;
+    let best = null;
+    let bestD = tol;
+    const seg = (ax, ay, bx, by) => {
+      const dx = bx - ax, dy = by - ay;
+      const len2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((w.x - ax) * dx + (w.y - ay) * dy) / len2));
+      return Math.hypot(w.x - (ax + t * dx), w.y - (ay + t * dy));
+    };
+    for (const l of this.links) {
+      const s = l.source, t = l.target;
+      if (!s || !t) continue;
+      if (Math.min(s.x, t.x) - tol > w.x || Math.max(s.x, t.x) + tol < w.x) {
+        // the curve bows off the chord, so only skip the clearly distant ones
+        if (Math.abs(((s.x + t.x) / 2) - w.x) > 400) continue;
+      }
+      const m = this.#edgePoint(l, 0.5);
+      const d = Math.min(seg(s.x, s.y, m.x, m.y), seg(m.x, m.y, t.x, t.y));
+      if (d < bestD) { bestD = d; best = l; }
+    }
+    return best;
+  }
+
+  #wirePointer() {
+    const cv = this.canvas;
+    cv.addEventListener("pointermove", (event) => {
+      if (this.nodeDragging || event.buttons) return;
+      const node = this.#pickAt(event);
+      if (node) {
+        if (this.hovered !== node.id) {
+          this.hovered = node.id;
+          this._hoverEdge = null;
+          this.#showTooltip(event, node);
+          this.#draw();
+        }
+        cv.style.cursor = "pointer";
+        return;
+      }
+      if (this.hovered) {
+        this.hovered = null;
+        this.#hideTooltip();
+        this.#draw();
+      }
+      const edge = this.#pickEdge(event);
+      if (edge !== this._hoverEdge) {
+        this._hoverEdge = edge;
+        if (edge) this.#showEdgeTooltip(event, edge);
+        else this.#hideTooltip();
+      }
+      cv.style.cursor = edge ? "pointer" : "";
+    });
+    cv.addEventListener("pointerleave", () => {
+      this._hoverEdge = null;
+      cv.style.cursor = "";
+      this.#hideTooltip();
+      if (this.hovered) {
+        this.hovered = null;
+        this.#draw();
+      }
+    });
+    cv.addEventListener("click", (event) => {
+      if (this.suppressClick) return;
+      const node = this.#pickAt(event);
+      if (node) {
+        event.stopImmediatePropagation(); // a node click is not a click on empty canvas
+        this.selectNode(node.id === this.selected ? null : node.id);
+        return;
+      }
+      const edge = this.#pickEdge(event);
+      if (edge) {
+        event.stopImmediatePropagation();
+        this.selectEdge(edge);
+        return;
+      }
+      this.clearSelection();
+    });
+  }
+
+  /** The dotted background (CSS) follows the camera, so a drag visibly moves the canvas. */
+  #moveDotGrid() {
+    const { x, y, k } = this.view;
+    let step = DOT_GRID * k;
+    while (step < 16) step *= 2;
+    while (step > 32) step /= 2;
+    this.canvas.style.setProperty("--dot-size", `${step}px`);
+    this.canvas.style.setProperty("--dot-x", `${x}px`);
+    this.canvas.style.setProperty("--dot-y", `${y}px`);
+  }
+
+  #render() {
+    if (this.disposed) return;
+    const cv = this.canvas;
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const rect = cv.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.max(1, Math.round(rect.width * dpr));
+    const H = Math.max(1, Math.round(rect.height * dpr));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    this.#moveDotGrid();
+    if (!rect.width || !this.nodes.length) return;
+
+    const { x, y, k } = this.view;
+    ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * x, dpr * y);
+
+    const hl = this._hl || { nodes: null, edges: null, focus: false, answering: false };
+    const focus = hl.focus;
+    const hair = (px) => Math.max(px * this.linkScale, 0.7 / k);
+
+    // ── edges, batched into one stroke per style ──
+    const base = [], dim = [], hot = [], answer = [];
+    const answerMode = !!this.answerPathEdges?.size;
+    for (const l of this.links) {
+      if (!l.source || !l.target) continue;
+      const key = EDGE_KEY(l);
+      const d = this.#edgePath(l);
+      if (this.answerPathEdges?.has(key)) answer.push([l, d]);
+      // While an answer is showing, only its own path is lit; nothing else.
+      else if (!answerMode && focus && hl.edges.has(key)) hot.push([l, d]);
+      else if (!answerMode && this.cited.has(l.source.id) && this.cited.has(l.target.id)) hot.push([l, d]);
+      else if (focus && !answerMode) dim.push([l, d]);
+      else base.push([l, d]);
+    }
+    const stroke = (group, style, width) => {
+      if (!group.length) return;
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.stroke(new Path2D(group.map((g) => g[1]).join(" ")));
+    };
+    ctx.lineCap = "round";
+    stroke(base, "rgba(190,200,255,0.13)", hair(0.45));
+    stroke(dim, "rgba(190,200,255,0.04)", hair(0.6));
+    stroke(hot, "rgba(255,150,70,0.85)", hair(0.9));
+    if (answer.length) {
+      ctx.save();
+      ctx.shadowBlur = 6;
+      for (const [l, d] of answer) {
+        const c = l.source.companyColor || "#ff9a4a";
+        ctx.shadowColor = c;
+        ctx.strokeStyle = c;
+        ctx.lineWidth = hair(1.0);
+        ctx.stroke(new Path2D(d));
+      }
+      ctx.restore();
+    }
+
+    // Arrowheads only on the focused edges; a hairline mesh does not need them.
+    if (this.showArrows) {
+      ctx.fillStyle = "rgba(255,170,90,0.95)";
+      for (const [l] of [...hot, ...answer]) {
+        const { cx, cy, u1 } = this.#edgeGeometry(l);
+        const t = l.target, s = l.source;
+        const m = 1 - u1;
+        const px = m * m * s.x + 2 * m * u1 * cx + u1 * u1 * t.x;
+        const py = m * m * s.y + 2 * m * u1 * cy + u1 * u1 * t.y;
+        const tx = 2 * m * (cx - s.x) + 2 * u1 * (t.x - cx);
+        const ty = 2 * m * (cy - s.y) + 2 * u1 * (t.y - cy);
+        const a = Math.atan2(ty, tx);
+        const sz = 4 / Math.sqrt(k);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - Math.cos(a - 0.45) * sz * 1.6, py - Math.sin(a - 0.45) * sz * 1.6);
+        ctx.lineTo(px - Math.cos(a + 0.45) * sz * 1.6, py - Math.sin(a + 0.45) * sz * 1.6);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // ── nodes: additive glow first, then the solid dot ──
+    const alphaOf = (d) => (focus && !hl.nodes.has(d.id) ? 0.16 : 1);
+    ctx.globalCompositeOperation = "lighter";
+    for (const d of this.nodes) {
+      const r = this.#dotRadius(d);
+      const lit = this.cited.has(d.id) || this.answerPathNodes?.has(d.id) || d.id === this.hovered || d.id === this.selected;
+      const gr = r * (lit ? 7 : 4.2);
+      ctx.globalAlpha = alphaOf(d) * (lit ? 1 : 0.55);
+      ctx.drawImage(this.#sprite(this.#tint(d)), d.x - gr, d.y - gr, gr * 2, gr * 2);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    for (const d of this.nodes) {
+      const r = this.#dotRadius(d);
+      const on = d.id === this.hovered || d.id === this.selected || (d.id === this.searchPathTargetId && this.searchPathNodes);
+      ctx.globalAlpha = alphaOf(d);
+      ctx.fillStyle = on ? "#ffffff" : this.#tint(d);
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, on ? r * 1.25 : r, 0, Math.PI * 2);
+      ctx.fill();
+      if (this.cited.has(d.id) || this.answerPathNodes?.has(d.id)) {
+        ctx.strokeStyle = this.#tint(d);
+        ctx.lineWidth = 1.4 / Math.sqrt(k);
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, r * 2.1, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    const animating = this.#renderFlow(k);
+
+    // ── labels: where the placement pass decided there is room ──
+    ctx.textBaseline = "alphabetic";
+    ctx.lineJoin = "round";
+    const boxes = [];
+    for (const d of this.nodes) {
+      if (d.type === "Filing") continue;
+      const isActive = d.id === this.hovered || d.id === this.selected;
+      if (!d.labelVisible && !isActive) continue;
+      if (focus && !hl.nodes.has(d.id) && !isActive) continue;
+      const text = labelText(d.name);
+      const strong = d.isCompany || isActive;
+      ctx.font = `${strong ? 600 : 450} ${d.isCompany ? 12 : 11}px ${this._font}`;
+      ctx.textAlign = d.labelAnchor === "start" ? "left" : d.labelAnchor === "end" ? "right" : "center";
+      const lx = d.x + (d.labelX ?? 0);
+      const ly = d.y + (d.labelY ?? ((d.r || 7) + 14));
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(17,17,19,0.9)";
+      ctx.strokeText(text, lx, ly);
+      ctx.fillStyle = strong ? "#ffffff" : "rgba(205,210,230,0.82)";
+      ctx.fillText(text, lx, ly);
+      const w = ctx.measureText(text).width;
+      const x0 = ctx.textAlign === "left" ? lx : ctx.textAlign === "right" ? lx - w : lx - w / 2;
+      boxes.push([x0, ly - 12, x0 + w, ly + 3]);
+    }
+
+    // Relationship names on the focused edges, unless they would print over a node name.
+    if (focus && hl.edges) {
+      ctx.font = `450 10px ${this._font}`;
+      ctx.textAlign = "center";
+      for (const [l] of [...hot, ...answer]) {
+        const dist = Math.hypot(l.target.x - l.source.x, l.target.y - l.source.y);
+        if (dist < (l.source.r || 8) + (l.target.r || 8) + 42) continue;
+        const text = String(l.relation).replace(/_/g, " ").toLowerCase();
+        const m = this.#edgePoint(l, 0.5);
+        const w = ctx.measureText(text).width;
+        const bx = [m.x - w / 2, m.y - 16, m.x + w / 2, m.y - 2];
+        if (boxes.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(17,17,19,0.9)";
+        ctx.strokeText(text, m.x, m.y - 4);
+        ctx.fillStyle = "rgba(180,188,215,0.9)";
+        ctx.fillText(text, m.x, m.y - 4);
+      }
+    }
+
+    if (animating) this.#scheduleRender();
   }
 
   /* ── Tooltip ───────────────────────────────────────────────────────────── */
@@ -3427,11 +3588,10 @@ export class GraphView {
     if (this.frame) cancelAnimationFrame(this.frame);
     if (this.springFrame) cancelAnimationFrame(this.springFrame);
     clearTimeout(this.flashTimer);
-    clearTimeout(this.flowTimer);
     clearTimeout(this._entranceTimer);
     clearTimeout(this._resizeTimer);
     this._neighbourCache?.clear();
     this.observer?.disconnect();
-    this.root?.remove();
+    if (this._raf) cancelAnimationFrame(this._raf);
   }
 }

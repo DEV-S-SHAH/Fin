@@ -458,6 +458,8 @@ class Source:
     fiscal_period: str = ""
     ticker: str = ""
     cik: str = ""
+    #: A page a reader can open, for a source that is not an SEC filing (Wikipedia).
+    url: str = ""
 
     @property
     def short(self) -> str:
@@ -543,6 +545,7 @@ class EvidenceRef:
     source_fiscal_period: str
     source_ticker: str
     source_cik: str
+    source_url: str = ""
 
     @classmethod
     def from_evidence(cls, ev: Evidence) -> "EvidenceRef":
@@ -565,6 +568,7 @@ class EvidenceRef:
             source_fiscal_period=s.fiscal_period,
             source_ticker=s.ticker,
             source_cik=s.cik,
+            source_url=s.url,
         )
 
     def to_source(self) -> Source:
@@ -582,6 +586,7 @@ class EvidenceRef:
             fiscal_period=self.source_fiscal_period,
             ticker=self.source_ticker,
             cik=self.source_cik,
+            url=self.source_url,
         )
 
     def to_evidence(self) -> Evidence:
@@ -1397,7 +1402,8 @@ class SourceResolver:
                     out[nid] = Source(
                         node_id=nid,
                         label=label,
-                        ticker=label,
+                        # A graph Company is keyed by its ticker; a live-fetched one is not.
+                        ticker=nid if _TICKER_KEY.fullmatch(nid) else label,
                         form_type="",
                         section="",
                     )
@@ -1517,6 +1523,10 @@ def serialise_evidence(evidence: list[Evidence], max_chars: int = 60000) -> str:
 # The rule engine
 # ---------------------------------------------------------------------------
 
+_TICKER_KEY = re.compile(r"[A-Z][A-Z0-9.\-]{0,9}")
+_LIST_ITEM = re.compile(r"(?:[-*\u2022]|\d+\.)\s")
+
+
 def _split_sentences(text: str) -> list[str]:
     """Split prose into sentences without breaking on decimals or citations.
 
@@ -1527,7 +1537,10 @@ def _split_sentences(text: str) -> list[str]:
         return []
     protected = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", text)
     protected = re.sub(r"\b([A-Za-z])\.(?=\s|$)", r"\1<DOT>", protected)
-    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z\[*\"'(])", protected)
+    protected = re.sub(r"\b(vs)\.", r"\1<DOT>", protected)
+    # A list item after a cited one is a claim of its own, graded on its own citations. An
+    # uncited lead-in ("From the filing:") stays with the item it introduces.
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z\[*\"'(])|(?:(?<=\])|(?<=\]\.))\n+(?=\s*(?:[-*\u2022]|\d+\.)\s)", protected)
     out: list[str] = []
     for p in parts:
         p = p.replace("<DOT>", ".").strip()
@@ -1799,7 +1812,8 @@ def strip_ungrounded(graded: GradedAnswer) -> tuple[str, list[str]]:
             dropped.append(v.text)
         else:
             kept.append(v.text)
-    return " ".join(kept), dropped
+    text = "".join(("\n" if _LIST_ITEM.match(s) else " ") + s for s in kept)
+    return text.strip(), dropped
 
 
 @dataclass

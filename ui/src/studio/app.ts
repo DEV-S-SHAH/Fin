@@ -17,6 +17,7 @@ import { reaskDelay } from "./reask.js";
 import { ChatHistory } from "./history.js";
 import { rememberKey } from "./keygate.js";
 import { GraphView } from "./graph.js";
+import { ProofPanel } from "./proof.js";
 import { ReportsPanel } from "./reports.js";
 import { RunDetailsPanel } from "./runDetails.js";
 import { ThinkingView } from "./thinking.js";
@@ -54,6 +55,10 @@ const processPlan = (route) => PROCESS_PLANS[route] || PROCESS_PLANS.KNOWN;
  * "already running" when nothing was. */
 const ROUTE_PROBE_MS = 1000;
 
+const WIDE = "(min-width: 1180px)";
+const PANELS = ["history", "qa", "graph-panel"];
+const PANEL_NAMES = { history: "chat history", qa: "chat", "graph-panel": "graph" };
+
 class App {
   abort: any;
   answer: any;
@@ -65,6 +70,7 @@ class App {
   failedQuestion: any;
   finished: any;
   graph: any;
+  proof: any;
   graphStatus: any;
   heldFollowups: any;
   history: any;
@@ -92,7 +98,14 @@ class App {
       onStatus: (status) => this.#renderGraphStatus(status),
       onExpand: (id) => fetchGraph({ seed: id, hops: 1, limit: Number(state.graphLimit) }),
     });
+    // On a phone the graph is its own view, so the panel switches to it and back.
+    const narrow = () => window.matchMedia("(max-width: 859px)").matches;
+    this.proof = new ProofPanel($("graph-panel"), {
+      onOpen: () => { if (narrow()) this.setView("graph"); },
+      onClose: () => { if (narrow()) this.setView("ask"); },
+    });
     this.answer = new ChatView($("chat-scroll"), {
+      onProof: this.proof,
       onCite: (id) => this.focusCitation(id),
       onPick: (question) => {
         // Never overwrite a draft for a question that would be refused anyway.
@@ -104,6 +117,8 @@ class App {
     this.history = new ChatHistory($("history-list"), {
       onOpen: (chat) => this.#openChat(chat),
       onDelete: () => this.#resetChat(),
+      // Opening a chat stops a running question, so leave one alone.
+      onRestore: (chat) => { if (!state.busy) this.history.open(chat.id); },
       onNewChat: () => this.#resetChat(),
       onReveal: () => this.#setHistoryCollapsed(false),
     });
@@ -122,6 +137,7 @@ class App {
     stampLogos();
     this.#restorePreferences();
     this.#wireChrome();
+    this.#wirePanelOrder();
     this.#wireSplitters();
     this.#wireStore();
     this.answer.empty();
@@ -182,7 +198,7 @@ class App {
     if (stats.schema) {
       chip.hidden = false;
       chip.textContent = stats.schema;
-      chip.title = `LadybugDB schema: ${stats.schema}`;
+      chip.title = `Graph schema: ${stats.schema}`;
     }
     this.#renderLegend();
     this.applyRagState(stats);
@@ -291,6 +307,7 @@ class App {
   }
 
   openSearch() {
+    this.proof.close({ restore: false });
     this.graph?.openSidePanel?.();
     const results = $("entity-results");
     if (results) results.hidden = false;
@@ -373,6 +390,7 @@ class App {
   }
 
   async focusEntity(id) {
+    this.proof.close({ restore: false });
     set({ selected: id });
     this.#renderEntities();
     if (window.matchMedia("(max-width: 859px)").matches) this.setView("graph");
@@ -401,6 +419,7 @@ class App {
   /** Follow a citation. The node is usually already on screen, so this centres
    *  on it rather than refetching — and says so if it is not. */
   focusCitation(id) {
+    this.proof.close({ restore: false });
     if (this.graph.focus(id)) {
       set({ selected: id });
       this.#renderEntities();
@@ -477,7 +496,7 @@ class App {
         title: `Show or hide ${prettyType(type)}`,
         onclick: () => this.toggleType(key),
       }, [
-        el("span", { class: `legend-row__dot${type === "Filing" ? " is-square" : ""}` }),
+        el("span", { class: "legend-row__dot" }),
         el("span", { text: prettyType(type) }),
         el("span", { class: "legend-row__n", text: fmtNumber(state.stats.table_counts?.[type] ?? "") }),
       ]));
@@ -489,7 +508,7 @@ class App {
         el("span", { text: label }),
       ]));
     }
-    host.append(el("div", { class: "legend-note", text: "Squares are filings. Larger nodes have more connections. Arrows point from source to target." }));
+    host.append(el("div", { class: "legend-note", text: "Larger dots have more connections. After a question, the moving glow shows the route to the answer." }));
   }
 
   /* ── asking ──────────────────────────────────────────────────────────── */
@@ -519,6 +538,7 @@ class App {
       if (!again) toast("a question is already running", "bad");
       return;
     }
+    this.proof.close({ restore: false });
     clearTimeout(this.reaskTimer);
     this.reaskAttempt = again ? again.attempt : 0;
     if (!again) {
@@ -1095,10 +1115,8 @@ class App {
   /* ── chrome wiring ───────────────────────────────────────────────────── */
 
   #restorePreferences() {
-    const root = document.documentElement;
-
     const qaWidth = loadPref("qaWidth", null);
-    if (qaWidth) root.style.setProperty("--w-qa", `${qaWidth}px`);
+    if (qaWidth) $("workspace").style.setProperty("--w-qa", `${qaWidth}px`);
     // Below the three-column width the chat list is a drawer, closed on load;
     // on a wide screen it comes back the way the reader left it.
     if (this.#historyIsDrawer() || loadPref("historyCollapsed", false)) this.#setHistoryCollapsed(true);
@@ -1421,6 +1439,111 @@ class App {
     requestAnimationFrame(() => this.graph.fit());
   }
 
+  /* ── panel order (three-column widths only) ──────────────────────────── */
+
+  #panelOrder: string[] = [...PANELS];
+
+  /** 1 when the graph is to the right of the chat, -1 when it is to the left.
+   *  Below three columns the order is fixed, chat first. */
+  #chatSide() {
+    if (!window.matchMedia(WIDE).matches) return 1;
+    return this.#panelOrder.indexOf("qa") < this.#panelOrder.indexOf("graph-panel") ? 1 : -1;
+  }
+
+  /** Place the panels and the resize handle in grid columns. Cleared below
+   *  three columns, where the stylesheet owns the layout. */
+  #applyPanelOrder() {
+    const workspace = $("workspace");
+    const splitter = $("split-right");
+    const wide = window.matchMedia(WIDE).matches;
+    const order = this.#panelOrder;
+    const width = { history: "var(--col-history)", qa: "var(--w-qa)", "graph-panel": "minmax(0, 1fr)" };
+    workspace.style.gridTemplateColumns = wide ? order.map((id) => width[id]).join(" var(--deck-gap) ") : "";
+    for (const [index, id] of order.entries()) {
+      $(id).style.gridColumn = wide ? String(index * 2 + 1) : "";
+      $(id).style.gridRow = wide ? "1" : "";
+    }
+    // The handle sits in the gap beside the chat, on the graph's side.
+    const chat = order.indexOf("qa");
+    splitter.style.gridColumn = wide ? String(chat * 2 + 1 + this.#chatSide()) : "";
+    splitter.style.gridRow = wide ? "1" : "";
+  }
+
+  #movePanel(id: string, to: number) {
+    const order = this.#panelOrder.filter((other) => other !== id);
+    order.splice(Math.max(0, Math.min(order.length, to)), 0, id);
+    if (order.join() === this.#panelOrder.join()) return;
+    this.#panelOrder = order;
+    savePref("panelOrder", order);
+    this.#applyPanelOrder();
+    this.setPanelWidth("right", $("qa").getBoundingClientRect().width, true, false);
+    this.graph.fit();
+    announce(`${PANEL_NAMES[id]} panel is now number ${order.indexOf(id) + 1} of ${order.length}`);
+  }
+
+  /** A grip at the top of each panel: drag it, or use the arrow keys. */
+  #wirePanelOrder() {
+    const saved = loadPref("panelOrder", null);
+    if (Array.isArray(saved) && saved.length === PANELS.length && PANELS.every((id) => saved.includes(id))) {
+      this.#panelOrder = saved;
+    }
+    for (const id of PANELS) {
+      const panel = $(id);
+      const grip = el("button", {
+        class: "panel-grip", type: "button",
+        title: "Drag to move this panel",
+        "aria-label": `Move the ${PANEL_NAMES[id]} panel with the left and right arrow keys`,
+      }) as HTMLButtonElement;
+      panel.append(grip);
+
+      let startX: number | null = null;
+      let target = 0;
+      const others = () => this.#panelOrder.filter((other) => other !== id);
+      const finish = (drop: boolean) => {
+        if (startX === null) return;
+        startX = null;
+        panel.classList.remove("is-moving");
+        panel.style.transform = "";
+        for (const other of PANELS) $(other).classList.remove("is-drop-target");
+        if (drop) this.#movePanel(id, target);
+      };
+      grip.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        grip.setPointerCapture(event.pointerId);
+        startX = event.clientX;
+        target = this.#panelOrder.indexOf(id);
+        panel.classList.add("is-moving");
+      });
+      grip.addEventListener("pointermove", (event) => {
+        if (startX === null) return;
+        panel.style.transform = `translateX(${event.clientX - startX}px)`;
+        // The new place is after every other panel whose middle the pointer has passed.
+        target = others().filter((other) => {
+          const rect = $(other).getBoundingClientRect();
+          return event.clientX > rect.left + rect.width / 2;
+        }).length;
+        const from = this.#panelOrder.indexOf(id);
+        for (const other of PANELS) {
+          $(other).classList.toggle("is-drop-target", target !== from && other === this.#panelOrder[target]);
+        }
+      });
+      grip.addEventListener("pointerup", () => finish(true));
+      grip.addEventListener("pointercancel", () => finish(false));
+      grip.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") return finish(false);
+        const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.#movePanel(id, this.#panelOrder.indexOf(id) + step);
+        grip.focus();
+      });
+    }
+    window.matchMedia(WIDE).addEventListener("change", () => this.#applyPanelOrder());
+    this.#applyPanelOrder();
+  }
+
   /* ── splitters ───────────────────────────────────────────────────────── */
 
   /** Nudge the answer panel's width, in pixels. The splitter is a 1px target on
@@ -1454,6 +1577,8 @@ class App {
    *  and it comes out of the same row as the graph, so leaving it out of the
    *  budget is what put the canvas a couple of pixels under its floor. */
   #splitGutter() {
+    // Wide: the backdrop's padding (10px each side) and two 10px gaps.
+    if (window.matchMedia(WIDE).matches) return 40;
     return $("split-right").offsetParent === null ? 0 : 1;
   }
 
@@ -1490,11 +1615,12 @@ class App {
   /** The one place the panel width is set: clamped to the shared budget, written
    *  to the grid variable, remembered, and reflected in the splitter's ARIA
    *  values so a screen reader announces the new size. */
-  setPanelWidth(_which, width, fair = false) {
+  setPanelWidth(_which, width, fair = false, remember = true) {
     const clamped = this.#fitPanel(width, fair);
     if (clamped === null) return null;
-    document.documentElement.style.setProperty("--w-qa", `${clamped}px`);
-    savePref("qaWidth", clamped);
+    // Set on the grid, not the root: a root variable restyles the whole page.
+    $("workspace").style.setProperty("--w-qa", `${clamped}px`);
+    if (remember) savePref("qaWidth", clamped);
     const element = $("split-right");
     element.setAttribute("aria-valuemin", String(Math.min(320, clamped)));
     element.setAttribute("aria-valuemax", String(clamped));
@@ -1529,13 +1655,25 @@ class App {
       startWidth = rect.width;
     });
 
+    // One layout per frame, however often the pointer reports. The width is
+    // saved once, when the drag ends.
+    let dragged = null;
+    let frame = 0;
     element.addEventListener("pointermove", (event) => {
       if (!element.hasPointerCapture(event.pointerId)) return;
-      // The chat is to the left of the handle, so dragging right widens it.
-      apply(startWidth + (event.clientX - startX));
+      // Dragging the handle away from the chat widens it, on whichever side it is.
+      dragged = startWidth + (event.clientX - startX) * this.#chatSide();
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        this.setPanelWidth("right", dragged, false, false);
+      });
     });
 
     const end = (event) => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (dragged !== null) apply(dragged);
+      dragged = null;
       element.classList.remove("is-dragging");
       try { element.releasePointerCapture(event.pointerId); } catch { /* already released */ }
       this.graph.fit();
@@ -1550,8 +1688,8 @@ class App {
       const step = event.shiftKey ? 64 : 16;
       const current = pane().getBoundingClientRect().width;
       let next = null;
-      if (event.key === "ArrowRight") next = current + step;
-      else if (event.key === "ArrowLeft") next = current - step;
+      if (event.key === "ArrowRight") next = current + step * this.#chatSide();
+      else if (event.key === "ArrowLeft") next = current - step * this.#chatSide();
       else if (event.key === "Home" || event.key === "Enter" || event.key === " ") next = DEFAULT;
       if (next === null) return;
       event.preventDefault();
@@ -1634,10 +1772,8 @@ class Palette {
     this.lastFocus = document.activeElement;
     this.root.hidden = false;
     this.scrim.hidden = false;
-    requestAnimationFrame(() => {
-      this.root.classList.add("is-open");
-      this.scrim.classList.add("is-open");
-    });
+    this.root.classList.add("is-open");
+    this.scrim.classList.add("is-open");
     this.input.value = prefill;
     this.#render(prefill);
     this.input.focus();
@@ -1646,10 +1782,8 @@ class Palette {
   close() {
     this.root.classList.remove("is-open");
     this.scrim.classList.remove("is-open");
-    setTimeout(() => {
-      this.root.hidden = true;
-      this.scrim.hidden = true;
-    }, 160);
+    this.root.hidden = true;
+    this.scrim.hidden = true;
     this.lastFocus?.focus?.();
   }
 

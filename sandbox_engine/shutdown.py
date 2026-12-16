@@ -228,7 +228,7 @@ class ShutdownCoordinator:
         Idempotent, and it has to be: two signals arriving together is ordinary
         (a supervisor escalating, then a user pressing Ctrl-C), and a second
         ``server.shutdown()`` on a closed socket or a second ``kg.close()`` on a
-        closed LadybugDB handle is exactly the corruption the double signal
+        closed graph handle is exactly the corruption the double signal
         path must not cause.
         """
         with self._cond:

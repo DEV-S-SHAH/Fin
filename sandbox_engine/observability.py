@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
+from .config import env_number
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Request ID context propagation
@@ -401,8 +402,8 @@ class LogVolumeLimiter:
 
 # Global log volume limiter (configurable via env)
 _LOG_LIMITER = LogVolumeLimiter(
-    max_per_second=float(os.environ.get("GRAPHRAG_LOG_MAX_PER_SECOND", "100")),
-    burst=int(os.environ.get("GRAPHRAG_LOG_BURST", "50")),
+    max_per_second=env_number("GRAPHRAG_LOG_MAX_PER_SECOND", 100.0),
+    burst=env_number("GRAPHRAG_LOG_BURST", 50),
 )
 
 

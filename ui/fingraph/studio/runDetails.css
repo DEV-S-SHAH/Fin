@@ -199,12 +199,31 @@
 .run-details-step.is-active .run-details-step__dot {
   background: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-soft), 0 0 12px var(--accent-ring);
+  position: relative;
   animation: step-pulse 1.5s ease-in-out infinite;
 }
 
+/* The wider halo is its own layer, faded and scaled, so the shadow is not
+   repainted every frame. */
+.run-details-step.is-active .run-details-step__dot::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--primary-soft), 0 0 16px var(--accent-ring);
+  opacity: 0;
+  pointer-events: none;
+  animation: step-halo 1.5s ease-in-out infinite;
+}
+
 @keyframes step-pulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 0 3px var(--primary-soft), 0 0 12px var(--accent-ring); }
-  50% { transform: scale(1.1); box-shadow: 0 0 0 6px var(--primary-soft), 0 0 16px var(--accent-ring); }
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+
+@keyframes step-halo {
+  0%, 100% { transform: scale(1); opacity: 0; }
+  50% { transform: scale(1.23); opacity: 1; }
 }
 
 .run-details-step.is-done .run-details-step__dot {

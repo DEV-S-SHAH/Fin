@@ -93,3 +93,24 @@ class TestColdStartFallsBackToTheProfile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_is_x_listed_for_an_unlisted_filer_answers_no_not_a_gap():
+    """"Is Stripe listed?" has an answer. It must not come back as a GAP about missing filings."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from sandbox_engine import answering
+    from sandbox_engine.company_resolver import KIND_UNLISTED_FILER, CompanyRecord
+
+    record = CompanyRecord(cik="1691342", name="Stripe, Inc.", tickers=(), kind=KIND_UNLISTED_FILER)
+    timer = SimpleNamespace(stage=lambda name: __import__("contextlib").nullcontext(),
+                            as_wire=lambda: {}, elapsed_ms=0.0)
+    routing = SimpleNamespace(candidates=[])
+    with patch.object(answering, "find_unregistered_company", return_value=SimpleNamespace(company=record)):
+        out = answering.unresolved_response("Is Stripe publicly listed?", routing, None, timer)
+        assert out["text"].startswith("No. Stripe, Inc.") and "not publicly traded" in out["text"]
+        assert out["route"] == "PROFILE"
+        # A figure question about the same company stays a GAP.
+        gap = answering.unresolved_response("What was Stripe's net income in fiscal 2023?", routing, None, timer)
+        assert "GAP" in gap["text"]

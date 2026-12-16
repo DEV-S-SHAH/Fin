@@ -717,7 +717,7 @@ CAUSAL_RELATION_TYPES: tuple[str, ...] = (
     "OFFSETS",
 )
 
-#: The seven narrative entity types, each with a LadybugDB node table. The spec
+#: The seven narrative entity types, each with its own node table. The spec
 #: caps this at seven on purpose: more fragments the graph, fewer loses
 #: discriminative power.
 ENTITY_TYPES: tuple[str, ...] = (

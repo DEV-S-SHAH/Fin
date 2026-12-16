@@ -21,7 +21,7 @@ POLL_SECONDS = 0.7
 DEBOUNCE_SECONDS = 0.5
 RESTART_RETRIES = 5
 RETRY_DELAY_SECONDS = 2
-STOP_GRACE_SECONDS = 15  # server's own SIGINT grace period; let it close LadybugDB
+STOP_GRACE_SECONDS = 15  # server's own SIGINT grace period; let it close the graph
 
 
 def snapshot() -> dict[str, float]:

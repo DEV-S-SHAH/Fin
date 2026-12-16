@@ -52,59 +52,34 @@ const PROVIDERS = {
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* ------------------------------- starfield ---------------------------------- */
-/* A quiet field of stars: slow drift, gentle twinkle. Purely decorative —
-   pointer-events are off and it sits behind everything. */
+/* A quiet field of stars, drawn once: the sign-in card blurs whatever is behind
+   it, so a moving field would redo that blur on every frame. */
 function initStars() {
   const canvas: any = document.getElementById("stars");
   if (!canvas || reduced) return;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  let stars = [];
-  let raf = 0;
-  let w = 0;
-  let h = 0;
-
-  function resize() {
+  function draw() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    w = canvas.clientWidth;
-    h = canvas.clientHeight;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#e8e8ec";
     const count = Math.round((w * h) / 9000);
-    stars = Array.from({ length: count }, () => ({
-      x: Math.random() * w,
-      y: Math.random() * h,
-      r: Math.random() * 1.1 + 0.3,
-      base: Math.random() * 0.5 + 0.15,
-      amp: Math.random() * 0.3,
-      speed: Math.random() * 0.9 + 0.25,
-      phase: Math.random() * Math.PI * 2,
-      drift: Math.random() * 0.008 + 0.002,
-    }));
-  }
-
-  function frame(t) {
-    ctx.clearRect(0, 0, w, h);
-    for (const s of stars) {
-      const twinkle = s.base + s.amp * Math.sin(s.phase + t * 0.001 * s.speed);
-      ctx.globalAlpha = Math.max(0.05, Math.min(1, twinkle));
-      ctx.fillStyle = "#e8e8ec";
+    for (let n = 0; n < count; n += 1) {
+      ctx.globalAlpha = Math.random() * 0.5 + 0.15;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.arc(Math.random() * w, Math.random() * h, Math.random() * 1.1 + 0.3, 0, Math.PI * 2);
       ctx.fill();
-      s.y -= s.drift;
-      if (s.y < -2) s.y = h + 2;
     }
     ctx.globalAlpha = 1;
-    // Stop within five seconds: there is no pause control (WCAG 2.2.2).
-    if (t < 5000) raf = requestAnimationFrame(frame);
   }
 
-  resize();
-  window.addEventListener("resize", () => { resize(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); }, { passive: true });
-  raf = requestAnimationFrame(frame);
+  draw();
+  window.addEventListener("resize", draw, { passive: true });
 }
 
 /* --------------------------------- notices ---------------------------------- */
@@ -168,9 +143,11 @@ async function signInLocally() {
 }
 
 /* ----------------------------------- start ----------------------------------- */
-/* Local sign-in is paused for now. Set to true to show "Continue locally (development)"
-   again; the server route (/api/auth/local) and FINGRAPH_DEV_LOGIN are untouched. */
-const SHOW_LOCAL_LOGIN = false;
+/* Local sign-in is offered whenever no OAuth provider is configured. The page asks
+   /api/auth/local first and hides the button unless FINGRAPH_DEV_LOGIN=1 is set on the
+   server. Without a session the key gate cannot save an API key (POST /api/rag is
+   auth-protected), so hiding this left no way to add one. */
+const SHOW_LOCAL_LOGIN = true;
 
 async function start() {
   initStars();

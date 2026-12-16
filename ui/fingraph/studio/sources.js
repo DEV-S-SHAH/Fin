@@ -45,6 +45,44 @@ function periodOf(src) {
   if (fy) return fp && fp !== "FY" ? `${fp} FY${fy}` : `FY${fy}`;
   return src.period_end ? `Period ended ${src.period_end}` : "";
 }
+function chipName(card) {
+  const period = String(card.period || "").replace(/FY\d{2}(\d{2})/, "FY$1").replace("Period ended ", "");
+  return [card.title, period].filter(Boolean).join(" ");
+}
+const PUBLISHER_SITES = {
+  "associated press": "apnews.com",
+  afp: "www.afp.com",
+  barchart: "www.barchart.com",
+  "barrons.com": "www.barrons.com",
+  benzinga: "www.benzinga.com",
+  bloomberg: "www.bloomberg.com",
+  cnbc: "www.cnbc.com",
+  fortune: "fortune.com",
+  gurufocus: "www.gurufocus.com",
+  "insider monkey": "www.insidermonkey.com",
+  "investor's business daily": "www.investors.com",
+  marketbeat: "www.marketbeat.com",
+  marketwatch: "www.marketwatch.com",
+  "motley fool": "www.fool.com",
+  reuters: "www.reuters.com",
+  stocktwits: "stocktwits.com",
+  "the wall street journal": "www.wsj.com",
+  zacks: "www.zacks.com"
+};
+function relatedCard(link) {
+  const url = safeUrl(link?.url);
+  const hosted = link?.kind === "news" && hostOf(url) === "finance.yahoo.com";
+  const site = hosted ? PUBLISHER_SITES[String(link?.publisher || "").trim().toLowerCase()] : "";
+  const home = site ? `https://${site}/` : "";
+  return {
+    url,
+    title: String(link?.title || ""),
+    publisher: String(link?.publisher || ""),
+    meta: [link?.publisher, link?.date].filter(Boolean).join(" \xB7 "),
+    host: hosted ? hostOf(home) : hostOf(url),
+    icon: hosted ? iconFor(home) : iconFor(url)
+  };
+}
 function isReported(tag) {
   return !tag || String(tag).toUpperCase() === "STATED";
 }
@@ -147,9 +185,11 @@ function provenanceSummary(res, cards) {
 }
 export {
   KINDS,
+  chipName,
   formLabel,
   groupSources,
   hostOf,
   isReported,
-  provenanceSummary
+  provenanceSummary,
+  relatedCard
 };

@@ -18,11 +18,35 @@ class TestKind(unittest.TestCase):
         self.assertEqual(market_kind("What will Netflix's revenue be in fiscal 2027?"), "forecast")
         self.assertEqual(market_kind("What is the analyst price target for Amazon?"), "forecast")
 
+    def test_forward_looking_forms_are_forecasts(self):
+        for q in ("Will Tesla's stock go up next year?", "What is NVIDIA's revenue guidance for next quarter?",
+                  "When will Apple report its next earnings?", "What is Microsoft's next earnings date?"):
+            with self.subTest(q=q):
+                self.assertEqual(market_kind(q), "forecast")
+
+    def test_past_guidance_and_reported_results_are_not_forecasts(self):
+        for q in ("What did NVIDIA report in revenue last quarter?", "What was Apple's revenue guidance last year?"):
+            with self.subTest(q=q):
+                self.assertIsNone(market_kind(q))
+
     def test_filing_questions_are_not_market_questions(self):
         for q in ("What was Tesla's revenue in fiscal 2024?", "How much did the stock-based compensation cost?",
                   "What was Apple's share repurchase in fiscal 2025?"):
             with self.subTest(q=q):
                 self.assertIsNone(market_kind(q))
+
+
+class TestForecastWording(unittest.TestCase):
+    def test_guidance_is_called_a_projection_not_a_missing_filing(self):
+        a = answer_market_question("What is NVIDIA's revenue guidance for next quarter?", "NVDA", "NVIDIA")
+        self.assertTrue(a.gap)
+        self.assertIn("projection", a.text)
+        self.assertNotIn("revenue was", a.text)
+
+    def test_a_future_earnings_date_is_not_stated_as_fact(self):
+        a = answer_market_question("When will Apple report its next earnings?", "AAPL", "Apple")
+        self.assertTrue(a.gap)
+        self.assertIn("estimate", a.text)
 
 
 class TestAnswers(unittest.TestCase):
@@ -54,3 +78,4 @@ class TestAnswers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

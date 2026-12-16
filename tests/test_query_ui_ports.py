@@ -1,7 +1,7 @@
 """Serving the UI on more than one port, over one graph handle.
 
-LadybugDB takes an exclusive lock on the database file, so a second server means
-a second *copy* of a 2 GB graph that is stale the moment the first is rebuilt.
+A server copies the graph into memory, so a second server means
+a second *copy* of it that is stale the moment the first is rebuilt.
 The alternative is one process with a listener per port, sharing one handle, and
 that is what this pins -- including the two ways it can quietly go wrong: a
 second port that fails to bind while the first keeps listening, and a shutdown

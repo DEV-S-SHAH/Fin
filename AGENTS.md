@@ -8,7 +8,7 @@
 
 **FinGraph** — GraphRAG for Financial Insights. Retrieves, reasons over, and cites evidence from SEC filings. **Financial evidence integrity is a first-class requirement.**
 
-**One pipeline, one graph (ADR-0007):** `sandbox_engine` — SEC-specific, deterministic, zero-LLM HTML parsing → Arrow/Parquet staging → LadybugDB. US filers only (10-K, 10-Q, 8-K).
+**One pipeline, one graph (ADR-0007):** `sandbox_engine` — SEC-specific, deterministic, zero-LLM HTML parsing → Arrow/Parquet staging → HydraDB. US filers only (10-K, 10-Q, 8-K).
 
 The canonical schema is five node tables (`Company`, `Filing`, `FiscalPeriod`, `MetricFact`, `NarrativeChunk`) plus the supporting `Segment`, `Section`, `Event`, `RiskFactor` and `CausalRelation`, all defined in `sandbox_engine/buffer.py`. `NarrativeChunk` carries the HNSW and BM25 indexes (`sandbox_engine/indexes.py`).
 
@@ -33,7 +33,7 @@ Writes must be idempotent at every layer:
 - Exponential backoff with jitter, respecting `Retry-After`
 
 ### Company Isolation
-**Retrieval must scope to one issuer.** Single LadybugDB holds multiple companies.
+**Retrieval must scope to one issuer.** One graph holds multiple companies.
 - Graph traversal anchors on seed tickers
 - Cold-start overlays stitch via target ticker only
 - `CompanyScope` (`sandbox_engine/scope.py`) enforces `is_single_company / is_cross_company / is_global`
@@ -44,16 +44,14 @@ Writes must be idempotent at every layer:
 **Never assume universal fiscal year-end.** Use configured `FiscalCalendar`:
 - AAPL → Sep 30, MSFT → Jun 30, TSLA → Dec 31
 
-### Tier-1 SLA
-Runtime SEC fetch (`tier1_fetch.py`): **2.5s hard SLA** (`MAX_TOTAL_BUDGET_SECONDS = 2.5`, `MAX_SOCKET_TIMEOUT_SECONDS = 2.0`). Single jittered retry on 429 within budget. Do not increase timeouts without review.
+### Speed
+Answer as fast as possible; there is no fixed time target. Live SEC fetches (`tier1_fetch.py`) keep their network limits so a stuck request cannot hang an answer.
 
-### LadybugDB
-Embedded, file-based (`.lbug`). Respect:
-- Single writer — `drain_staging.py` checks port 9000, refuses if server holds DB
-- Exclusive write lock; concurrent readers OK
-- No `ALTER TABLE ADD COLUMN` — node drift = rename/recreate/copy/drop; rel drift = `SchemaDriftError`
-- `CREATE IF NOT EXISTS` accepts drifted tables silently — `ensure_schema()` introspects every table
-- WAL on hard kill = hard error with recovery instructions
+### Graph storage
+HydraDB stores the graph (`hydra_graph.py`); the server copies it into memory and queries that (`memory_graph.py`). Respect:
+- `drain_staging.py` refuses while a server port (9000, 9100, 9101) is in use: a running server does not see new rows until restarted
+- HydraDB keeps one relationship per (source, type, target); parallel arcs use numbered types
+- Never query HydraDB live to answer a question: each round trip takes 0.2-2 s
 
 ### Graph + Retrieval
 **Do not replace graph traversal with generic vector-only retrieval.** Architecture relies on:
@@ -134,7 +132,7 @@ Embedded, file-based (`.lbug`). Respect:
 | Security | `test_ssrf.py`, `test_http_concurrency.py` |
 
 **Benchmark-sensitive changes:** run relevant golden queries; preserve anti-leak, negative controls, minimum-hop requirements.
-The benchmark is `python -m benchmarks.hard_50` (50 hard US-company questions; ground truth pinned from SEC in `benchmarks/hard_50_truth.json`). Run it against a live server after any retrieval, routing or synthesis change.
+The benchmark is `python -m benchmarks.claude_parity` (52 questions across past, present and future; each has the answer Claude wrote for it in `benchmarks/claude_parity/questions.py`, with checks drawn from it; filed figures are pinned from SEC XBRL and live prices or filing dates are read at run time). Run it against a live server after any retrieval, routing or synthesis change. Do not edit a reference answer or its checks to make a run pass: fix the product, or say why the reference was wrong.
 
 ---
 
@@ -157,7 +155,7 @@ Every page (landing, auth, studio, answer, graph, provenance, compare, company) 
 - **Security changes require `test_ssrf.py` + `test_http_concurrency.py`**
 
 ### Performance
-- Tier-1 fetch: 2.5s SLA
+- Answer as fast as possible
 - Respect caching (checkpoints, disk cache, `_TTLCache`)
 - Bound graph traversal (`max_hops`), context (`max_context_nodes/edges`)
 - Seed-protection trimming preserved
@@ -217,7 +215,7 @@ Every page (landing, auth, studio, answer, graph, provenance, compare, company) 
 
 ## 12. PROJECT-SPECIFIC VS GLOBAL
 
-**FinGraph-specific:** provenance contract, dual pipelines, company isolation, fiscal calendars, 2.5s SLA, LadybugDB constraints, SEC deterministic ingestion, anti-leak benchmarks.
+**FinGraph-specific:** provenance contract, dual pipelines, company isolation, fiscal calendars, graph-storage constraints, SEC deterministic ingestion, anti-leak benchmarks.
 
 **Generic (reusable):** read AGENTS.md first, inspect before change, smallest correct change, run tests, report honestly, stop on conflicts.
 
@@ -235,7 +233,7 @@ Do not assume undocumented operational behavior. Verify deployment, backup/recov
 - [ ] One pipeline, one canonical schema preserved
 - [ ] Provenance explicit (retrieval-assigned)
 - [ ] Company isolation explicit
-- [ ] LadybugDB constraints explicit
+- [ ] Graph-storage constraints explicit
 - [ ] Testing requirements explicit
 - [ ] Security requirements explicit
 - [ ] No unsupported assumptions

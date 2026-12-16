@@ -25,6 +25,18 @@ function initTextLoop() {
   const fit = (text) => {
     root.style.width = `${measure(text)}px`;
   };
+  const movers = [root.parentElement?.querySelector(".hero__title-prefix"), root].filter(Boolean);
+  const refit = (text) => {
+    const before = movers.map((m) => m.getBoundingClientRect().left);
+    fit(text);
+    movers.forEach((m, i) => {
+      const dx = before[i] - m.getBoundingClientRect().left;
+      if (dx) m.animate(
+        [{ transform: `translateX(${dx}px)` }, { transform: "none" }],
+        { duration: 450, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+      );
+    });
+  };
   let index = 0;
   fit(WORDS[0]);
   document.fonts?.ready.then(() => fit(WORDS[index]));
@@ -36,7 +48,7 @@ function initTextLoop() {
     inner.style.opacity = "0";
     setTimeout(() => {
       word.textContent = text;
-      fit(text);
+      refit(text);
       inner.style.transition = "none";
       inner.style.transform = "translateY(100%)";
       inner.style.opacity = "0";

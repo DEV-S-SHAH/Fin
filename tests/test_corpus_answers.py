@@ -1,25 +1,24 @@
 """Exact graph answers for corpus/event and structural questions (ticket 14).
 
-Two issuers in one real LadybugDB, because the point is isolation: a question
+Two issuers in one real graph, because the point is isolation: a question
 about one issuer must never count, name or cite the other's filings.
 """
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from sandbox_engine import answering
 from sandbox_engine import graph_store
 from sandbox_engine.corpus_answers import (
     MAX_LISTED, corpus_scope_applies, resolve_corpus_answer, resolve_corpus_scope, unquoted)
-from sandbox_engine.ddl import ensure_schema
 
-lb = graph_store.lb
+from tests import graphfix as lb
 
 
 def _build(path: Path, extra: bool = True) -> None:
     db = lb.Database(str(path))
     c = lb.Connection(db)
-    ensure_schema(c)
     for t, n in (("AAA", "Alpha Corp"), ("BBB", "Beta Corp")):
         c.execute("CREATE (:Company {ticker:$t, name:$n, cik:$t})", {"t": t, "n": n})
 
@@ -72,7 +71,7 @@ class _Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        path = Path(cls.tmp.name) / "t.lbug"
+        path = Path(cls.tmp.name) / "t.db"
         _build(path)
         cls.kg = graph_store.KnowledgeGraph(path)
 
@@ -157,7 +156,7 @@ class CorpusScopeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        path = Path(cls.tmp.name) / "scope.lbug"
+        path = Path(cls.tmp.name) / "scope.db"
         _build(path, extra=False)
         cls.kg = graph_store.KnowledgeGraph(path)
 
@@ -272,7 +271,7 @@ class RoutedThroughAskRagTests(unittest.TestCase):
     def test_the_payload_says_it_came_from_a_graph_query(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "t.lbug"
+        path = Path(tmp.name) / "t.db"
         _build(path)
         kg = graph_store.KnowledgeGraph(path)
         a = resolve_corpus_answer(kg, "How many 8-K filings does Alpha have?", "AAA", "corpus_event")
@@ -289,6 +288,12 @@ class RoutedThroughAskRagTests(unittest.TestCase):
         self.assertEqual(payload["rag_model"], "deterministic")
         self.assertIn("graph query", payload["flow"])
         self.assertEqual(payload["verdict"], "SUPPORTED")
+
+        # An answer that quotes evidence resolves no facts; its trace must not say "0 facts".
+        quoted = replace(a, operation="quote", facts=[])
+        flow = answering.resolved_payload(quoted, "q", "AAA", T())["flow"]
+        self.assertIn(f"Retrieved {len(a.evidence_refs)} evidence line(s)", flow)
+        self.assertNotIn("Resolved 0", flow)
 
 
 if __name__ == "__main__":

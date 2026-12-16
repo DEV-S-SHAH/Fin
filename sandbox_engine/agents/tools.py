@@ -7,19 +7,23 @@ A failing graph read raises; it is never turned into "nothing found".
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
 from ..fact_resolver import resolve_fact_answer
+from ..graph_store import GraphError
 from ..hybrid_retrieval import scope_evidence
 from ..provenance import Evidence, build_evidence
 from ..retrieval import retriever_for
-from . import market
+from . import market, sources
 from .evidence import Ledger, lines
 
 #: The most evidence lines one call hands an agent.
 _MAX_LINES = 30
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -85,7 +89,15 @@ def _financials(ctx: Context, question: str) -> str:
 
 def _external(read: Callable[[Context], list[Evidence]]) -> Callable[[Context], str]:
     def run(ctx: Context) -> str:
-        return lines(ctx.ledger.add(read(ctx))) or "This market data is unavailable right now."
+        unavailable = "This source is unavailable right now."
+        try:
+            return lines(ctx.ledger.add(read(ctx))) or unavailable
+        except GraphError:
+            raise  # a failed graph read is never "no data"
+        except Exception:
+            # Outside sources are optional: an odd reply must not fail the answer.
+            log.warning("an outside source could not be read for %s", ctx.ticker, exc_info=True)
+            return unavailable
 
     return run
 
@@ -111,4 +123,16 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          _external(lambda c: market.backdrop())),
     Tool("news", "Recent headlines naming the company.",
          _external(lambda c: market.news(c.ticker, _company_name(c)))),
+    Tool("recent_filings", "The latest 10-K, 10-Q and 8-K filings listed by SEC, with dates.",
+         _external(lambda c: sources.recent_filings(c.ticker))),
+    Tool("ratios", "Price to earnings and net margin, computed from the price and filed figures.",
+         _external(lambda c: sources.ratios(c.kg, c.ticker))),
+    Tool("web_news", "Last month's headlines about the company from many publishers.",
+         _external(lambda c: sources.web_news(c.ticker, _company_name(c)))),
+    Tool("studies", "Published research that names the company, with abstracts.",
+         _external(lambda c: sources.studies(c.ticker, _company_name(c)))),
+    Tool("discussions", "Recent articles and blog posts about the company shared on Hacker News.",
+         _external(lambda c: sources.discussions(c.ticker, _company_name(c)))),
+    Tool("background", "Wikipedia's summary of what the company is.",
+         _external(lambda c: sources.background(c.ticker, _company_name(c)))),
 )}

@@ -41,13 +41,14 @@ Rules:
 #: default for the benchmark runner and its tests.
 ANSWER_SYSTEM_PROMPT = """You answer a question about a company using only a tagged evidence block taken from its latest SEC filing.
 
-Every evidence line carries a bracketed tag like [E1]. Lines marked "Business overview" or "Filing excerpt" are verbatim text from the filing.
+Every evidence line carries a bracketed tag like [E1]. Lines marked "Business overview" or "Filing excerpt" are verbatim text from the filing. Lines marked "Reported metric" are figures from the company's SEC filings; a "Market quote" is third-party data, not a filing.
 
 Rules:
 - Use only the supplied evidence. If it does not contain the answer, say so plainly and say what is missing.
 - You may ONLY cite tags that appear in the evidence. Cite every factual claim with its tag(s), e.g. [E3].
 - Never state a number that is not in the evidence you cite, and show any arithmetic you do.
 - Do not use outside knowledge, and do not mention any other company's figures.
+- If the question asks you to decide for the asker (buy, sell, hold, invest), your opening sentence must say plainly that you cannot make that call because it depends on their goals, time horizon and risk tolerance. Then give the cited figures that bear on it, say which way each moved, and name what the evidence lacks (forecasts, valuation). Never open with a list of figures alone.
 
 Format (each sentence is checked against the tags it cites):
 - Open with a one- or two-sentence direct answer, with citations. No preamble.

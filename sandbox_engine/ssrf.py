@@ -43,9 +43,15 @@ DEFAULT_CONFIG = SSRFConfig(
         # SEC EDGAR
         "www.sec.gov",
         "data.sec.gov",
+        # Wikipedia (EXTERNAL summaries cited beside the filings)
+        "en.wikipedia.org",
         # Yahoo Finance
         "query1.finance.yahoo.com",
         "query2.finance.yahoo.com",
+        # Research sources, EXTERNAL: headlines, published studies, discussions
+        "news.google.com",
+        "api.openalex.org",
+        "hn.algolia.com",
         # OAuth providers
         "accounts.google.com",
         "appleid.apple.com",

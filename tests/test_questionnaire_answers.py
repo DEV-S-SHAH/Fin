@@ -1,7 +1,6 @@
 """End-to-end answers (graph-only mode) for questionnaire failures, via ask_rag.
 
-Integration tests against data/sandbox.lbug, opened read-only; skipped when
-the file or the ladybug package is unavailable. Each asserts what a reader
+Integration tests against a graph built from the committed filings. Each asserts what a reader
 needs from the answer, not how it was produced.
 """
 
@@ -11,18 +10,20 @@ import os
 import unittest
 from pathlib import Path
 
+from tests.support import real_graph
+
 ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / "data" / "sandbox.lbug"
+DB = real_graph.path()
 
 try:
     from sandbox_engine import answering
     from sandbox_engine import graph_store
     _KG = graph_store.KnowledgeGraph(DB) if DB.exists() else None
-except Exception:  # noqa: BLE001 - missing ladybug, locked file
+except Exception:  # noqa: BLE001 - no built graph
     _KG = None
 
 
-@unittest.skipIf(_KG is None, "sandbox.lbug unavailable")
+@unittest.skipIf(_KG is None, "no built graph")
 class QuestionnaireAnswers(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

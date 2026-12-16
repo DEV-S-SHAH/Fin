@@ -4,7 +4,7 @@
 fiscal filters in; the nodes, edges, tags and seeds the prompt is built from
 out. The bugs ADR-0002 recorded (the fiscal filter comparing the wrong date,
 segments and events leaking across issuers) lived in how the helpers combine,
-so these tests run the whole retrieval over a real two-issuer ``.lbug`` built
+so these tests run the whole retrieval over a real two-issuer graph built
 from ``ddl.ensure_schema`` rather than over each helper.
 """
 
@@ -15,9 +15,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import ladybug as lb
+from tests import graphfix as lb
 
-from sandbox_engine import ddl
 from sandbox_engine.graph_store import KnowledgeGraph
 from sandbox_engine.retrieval import Retriever, retriever_for
 
@@ -29,11 +28,10 @@ _ISSUERS = (
 
 
 def _build_graph(tmp: str) -> KnowledgeGraph:
-    path = Path(tmp) / "g.lbug"
+    path = Path(tmp) / "g.db"
     db = lb.Database(str(path))
     conn = lb.Connection(db)
     try:
-        ddl.ensure_schema(conn)
         for tick, fid, fy, end, mid, value, segment, event in _ISSUERS:
             conn.execute("CREATE (:Company {ticker: $t, name: $n, cik: $c})",
                          {"t": tick, "n": f"{tick} Inc", "c": "0"})

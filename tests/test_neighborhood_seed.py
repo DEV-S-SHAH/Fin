@@ -21,7 +21,7 @@ class SeedProtectionTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory()
         root = Path(cls.tmp.name)
-        path = root / "g.lbug"
+        path = root / "g.db"
         load(path, stage(root, make_result("AAPL", "0000320193"),
                          make_result("MSFT", "0000789019")))
         cls.kg = KnowledgeGraph(path, read_only=True)

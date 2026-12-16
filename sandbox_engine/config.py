@@ -30,13 +30,14 @@ nodes.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 __all__ = [
     "ABSENT_YEAR",
-    "BUFFER_POOL_BYTES",
     "EMBEDDING_DIM",
     "MEMORY_BUDGET_BYTES",
     "COPY_THRESHOLD",
@@ -58,24 +59,39 @@ __all__ = [
 
 VERSION = "1.0.0"
 
-#: Engine buffer pool, in **bytes**. LadybugDB takes a plain int, not a
-#: quantity with a unit, so a literal ``256MB`` would silently mean 256 bytes
-#: and the database would spill on a 3-filing load. This is a byte count that
-#: bounds the engine's buffer manager; it is not an RSS ceiling.
-#:
-#: 256 MB is the floor for the committed 30-filing corpus: at 128 MB the bulk
-#: ``COPY`` into RawFact exhausts the pool ("buffer pool is full") and the
-#: load aborts. Override with ``LADYBUG_BUFFER_POOL_BYTES`` for larger corpora.
-BUFFER_POOL_BYTES = int(os.environ.get("LADYBUG_BUFFER_POOL_BYTES", 256 * 1024 * 1024))
+def parse_number(name: str, raw: str, default: Any) -> Any:
+    """*raw* as the type of *default*; the default when it is empty or unusable.
+
+    A typo in one setting must not stop the process.
+    """
+    raw = str(raw).strip()
+    if not raw:
+        return default
+    try:
+        value = type(default)(raw)
+        if not 0 <= value < float("inf"):
+            raise ValueError
+    except (ValueError, OverflowError):
+        logging.getLogger("fingraph.config").warning(
+            "%s=%r is not a usable number; using %s", name, raw, default)
+        return default
+    return value
+
+
+def env_number(name: str, default: Any) -> Any:
+    """A numeric setting from the process environment."""
+    return parse_number(name, os.environ.get(name, ""), default)
+
+
 
 #: Hard RAM budget for a staged load (ADR-0007): the engine buffer pool plus the
 #: Arrow batches the loader holds at once must fit in it. The loader derives its
 #: batch size from this, and caps the buffer pool at 60% of it.
-MEMORY_BUDGET_BYTES = int(os.environ.get("FINGRAPH_MEMORY_BUDGET_BYTES", 500 * 1024 * 1024))
+MEMORY_BUDGET_BYTES = env_number("FINGRAPH_MEMORY_BUDGET_BYTES", 500 * 1024 * 1024)
 
 #: Width of ``NarrativeChunk.embedding``. Fixed in the DDL, so changing it means
 #: rebuilding the graph. 256 matches the default hashing embedder.
-EMBEDDING_DIM = int(os.environ.get("FINGRAPH_EMBEDDING_DIM", 256))
+EMBEDDING_DIM = env_number("FINGRAPH_EMBEDDING_DIM", 256)
 
 #: Rows at or above which the loader uses ``COPY <table> FROM $arrow`` instead
 #: of a parameterised ``UNWIND ... CREATE``. Below this a parameterised insert
@@ -162,7 +178,7 @@ DATA_DIR = Path("sandbox_engine") / "data"
 
 #: Configurable persistent data directory. Defaults to a local ``data`` directory
 #: alongside the repository. Override with ``FINGRAPH_DATA_DIR`` environment
-#: variable to persist the LadybugDB, WAL, concept registry, staging spill,
+#: variable to persist the graph, concept registry, staging spill,
 #: and ingestion checkpoints across restarts.
 FINGRAPH_DATA_DIR = Path(os.environ.get("FINGRAPH_DATA_DIR", "data")).resolve()
 
@@ -227,13 +243,13 @@ class Paths:
         rediscovering them.
         """
         root = Path(root).resolve()
-        # Use FINGRAPH_DATA_DIR for persistent data (database, staging, registry)
-        # This ensures the authoritative LadybugDB survives restarts.
+        # Use FINGRAPH_DATA_DIR for persistent data (staging, registry, HydraDB
+        # store), so it survives restarts.
         persistent = FINGRAPH_DATA_DIR
         persistent.mkdir(parents=True, exist_ok=True)
         return cls(
             root=root,
-            db=persistent / "sandbox.lbug",
+            db=persistent / "graph.db",  # only when a graph file is asked for
             staging=persistent / "staging",
             report=persistent / "report.json",
             registry=persistent / "concepts.json",
@@ -248,8 +264,7 @@ class Paths:
     def reset(self) -> None:
         """Delete the staging spill, the report, and the concept registry.
 
-        The authoritative LadybugDB at :attr:`db` is NEVER deleted or reset.
-        It is the persistent source of truth and must survive restarts.
+        The graph is NEVER deleted or reset: it must survive restarts.
         A reset only clears the transient Parquet staging and run report.
         """
         import shutil

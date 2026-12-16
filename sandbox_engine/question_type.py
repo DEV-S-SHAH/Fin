@@ -90,9 +90,13 @@ _I = re.I
 _MARKET = re.compile(
     r"\b(stock|share) price\b|\bmarket (cap|capitali[sz]ation|share)\b|\bprice target\b"
     r"|\b(52|fifty)[- ]week\b|\bP/?E ratio\b|\bshould i (buy|sell|invest)\b|\bbuy or sell\b"
+    r"|\bgood (time|moment) to (buy|sell|invest)\b|\bgood (buy|investment)\b|\bworth (buying|investing)\b"
     r"|\b(will|going to) (the )?(stock|shares?|price|revenue|dividend|earnings)\b"
     r"|\bnext (year|quarter)'?s? (dividend|revenue|earnings|eps)\b|\bforecast\b|\bpredict"
     r"|\bwill\b[^?]*\bnext (fiscal )?(year|quarter|month)\b"
+    r"|\bwill\b[^?]*\b(stock|shares?|share price)\b[^?]*\b(go|rise|fall|drop|climb|increase|decrease|reach|hit|up|down)\b"
+    r"|\bguidance\b[^?]*\bnext (fiscal )?(year|quarter)\b|\bnext (fiscal )?(year|quarter)'?s? guidance\b"
+    r"|\bnext earnings\b|\bearnings date\b|\bwhen (will|is|does)\b[^?]*\breport\b[^?]*\bnext\b"
     r"|\banalyst(s)?\b|\bconsensus\b|\btrading at\b|\bundervalued\b|\bovervalued\b",
     _I,
 )
@@ -104,6 +108,7 @@ _CORPUS = re.compile(
     r"|\bwhich " + _OF_ISSUER + r"(8-?k|filing)s?\b|\bwhich form types\b|\bform types\b.*\b(present|in)\b"
     r"|\b(list|show) (all |the )?(8-?ks?|filings?|10-?[kq]s?)\b"
     r"|\bwhen (was|did) .*\b(8-?k|10-?[kq]|filing|proxy)\b.*\b(filed|file)\b"
+    r"|\bwhen (was|did|is)\b.*\b(file|filed)\b.*\b(8-?k|10-?[kq]|filing|proxy)\b"
     r"|\blatest (8-?k|10-?[kq]|filing|proxy)\b|\bfiled (an? )?8-?k\b",
     _I,
 )

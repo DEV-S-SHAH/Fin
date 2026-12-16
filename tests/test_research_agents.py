@@ -14,8 +14,9 @@ from sandbox_engine import agents, answering, llm_client, retrieval
 from sandbox_engine.agents import market
 from sandbox_engine.graph_store import KnowledgeGraph
 from sandbox_engine.provenance import (
-    Evidence, EvidenceRef, Source, grade_answer, serialise_evidence_refs,
+    Evidence, EvidenceRef, Source, grade_answer, serialise_evidence_refs, verify_answer,
 )
+from sandbox_engine.ssrf import DEFAULT_CONFIG, validate_url
 from tests.support import graph_fixture
 
 
@@ -24,8 +25,8 @@ def kg(tmp_path):
     buffer = graph_fixture.stage(
         tmp_path, graph_fixture.make_result("AAPL", "0000320193"),
         graph_fixture.make_result("MSFT", "0000789019"))
-    graph_fixture.load(tmp_path / "g.lbug", buffer)
-    graph = KnowledgeGraph(tmp_path / "g.lbug")
+    graph_fixture.load(tmp_path / "g.db", buffer)
+    graph = KnowledgeGraph(tmp_path / "g.db")
     yield graph
     graph.close()
 
@@ -270,3 +271,96 @@ def test_a_held_period_is_not_bypassed_and_broken_arguments_are_not_replayed(kg)
     replayed = [c["function"]["arguments"] for m in model.seen["main"][-1][0]
                 for c in m.get("tool_calls", [])]
     assert all(json.loads(a) is not None for a in replayed)
+
+
+def test_outside_sources_are_external_and_bound_to_the_routed_company(kg, monkeypatch):
+    asked = []
+
+    def submissions(cik, **kwargs):
+        asked.append(cik)
+        return {"cik": cik, "name": "Apple Inc.", "filings": {"recent": {
+            "form": ["8-K"], "accessionNumber": ["0000320193-26-000001"],
+            "filingDate": ["2026-11-01"], "reportDate": ["2026-10-30"]}}}
+
+    monkeypatch.setattr("sandbox_engine.edgar_submissions.fetch_submissions", submissions)
+    monkeypatch.setattr("sandbox_engine.wikipedia_source.fetch_summary",
+                        lambda name, **kwargs: {"title": "Apple Inc.", "extract": "A technology company."})
+    model = Scripted(
+        main=[call("brief", agent="equity", task="Value it"), say("done")],
+        equity=[agents.Reply("", [agents.ToolCall("2", "recent_filings", "{}"),
+                                  agents.ToolCall("3", "background", "{}")]), say("Read.")],
+    )
+
+    result = agents.run_research(kg, "Is Apple a good buy?", "AAPL", model=model)
+
+    assert [e.provenance for e in result.evidence] == ["EXTERNAL"] * 2
+    assert {e.source.ticker for e in result.evidence} == {"AAPL"}
+    assert "filed a 8-K on 2026-11-01" in result.evidence[0].text
+    assert "0000320193" in asked
+
+
+def test_news_studies_and_posts_keep_only_what_names_the_company_and_are_cached(tmp_path, monkeypatch):
+    from sandbox_engine.agents import sources
+    from sandbox_engine.cache_budget import DiskCache
+
+    rss = (b"<rss><channel><item><title>Apple raises dividend - Wire</title><source>Wire</source>"
+           b"<pubDate>Tue, 15 Dec 2026 10:00:00 GMT</pubDate></item>"
+           b"<item><title>How to bake an apple pie - Food</title><source>Food</source></item></channel></rss>")
+    replies = {
+        "news.google.com": rss,
+        "api.openalex.org": json.dumps({"results": [
+            {"title": "Pricing power at Apple", "publication_date": "2025-03-01",
+             "abstract_inverted_index": {"Margins": [0], "held.": [1]}},
+            {"title": "Orchard yields of apple trees"}]}).encode(),
+        "hn.algolia.com": json.dumps({"hits": [
+            {"title": "Apple's chip plans", "url": "https://blog.example/x",
+             "created_at": "2026-12-14T00:00:00Z", "objectID": "1"}]}).encode(),
+    }
+    asked = []
+
+    class Reply:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, limit):
+            return self.body
+
+    def urlopen(url, **kwargs):
+        asked.append(url)
+        return Reply(next(body for host, body in replies.items() if host in url))
+
+    monkeypatch.setattr(sources, "_cache", DiskCache(tmp_path))
+    monkeypatch.setattr(sources, "safe_urlopen", urlopen)
+    monkeypatch.setattr(sources, "validate_url", lambda url, config: (True, None))
+
+    for _ in range(2):
+        news = sources.web_news("AAPL", "Apple Inc.")
+        study = sources.studies("AAPL", "Apple Inc.")
+        posts = sources.discussions("AAPL", "Apple Inc.")
+
+    assert [e.text for e in news] == ["Headline from Wire on 2026-12-15: Apple raises dividend"]
+    assert len(study) == 1 and study[0].text.endswith("Pricing power at Apple. Margins held.")
+    assert len(posts) == 1 and "from blog.example" in posts[0].text
+    assert {e.provenance for e in news + study + posts} == {"EXTERNAL"}
+    assert len(asked) == 3, "the second round came from the cache"
+
+
+def test_each_bullet_is_graded_on_its_own_citations():
+    line = Evidence("E1", "AAPL net sales 416,161", Source(node_id="m", label="l", ticker="AAPL"), "STATED", "Metric")
+    answer = "Findings:\n- AAPL net sales were 416,161 [E1].\n- AAPL beta was 0.59 vs. SPY [E9]."
+
+    checked = verify_answer(answer, [line], "Apple")
+
+    assert "416,161" in checked.text and "0.59" not in checked.text
+
+
+def test_new_research_hosts_are_allowed_and_others_are_not():
+    for host in ("news.google.com", "api.openalex.org", "hn.algolia.com"):
+        assert host in DEFAULT_CONFIG.allowed_hosts
+    assert not validate_url("https://blog.example/x", DEFAULT_CONFIG)[0]

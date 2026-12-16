@@ -72,15 +72,13 @@ svg { display: block; }
   *::-webkit-scrollbar-thumb:hover { background-color: var(--text-faint); background-clip: content-box; }
 }
 
-@keyframes hmenu-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes hmenu-in { from { opacity: 0; } }
 
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 
 @keyframes spin { to { transform: translateY(-50%) rotate(360deg); } }
 
-@keyframes panel-in { from { opacity: 0; translate: 0 -4px; } }
-
-@keyframes chip-in { from { opacity: 0; translate: 0 6px; } }
+@keyframes chip-in { from { opacity: 0; } }
 
 @keyframes flowMove { to { stroke-dashoffset: -12; } }
 
@@ -98,10 +96,7 @@ svg { display: block; }
   100% { stroke-width: 2px; }
 }
 
-@keyframes inspector-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+@keyframes inspector-in { from { opacity: 0; } }
 
 @keyframes proc-spin { to { transform: rotate(360deg); } }
 
@@ -136,16 +131,6 @@ svg { display: block; }
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   } }
-
-@keyframes stream-drift {
-  from { background-position: 0 0; }
-  to   { background-position: 0 560px; }
-}
-
-@keyframes rise {
-  from { opacity: 0; transform: translateY(18px); }
-  to   { opacity: 1; transform: none; }
-}
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -199,7 +184,8 @@ svg { display: block; }
 
 @keyframes think-pop { 50% { transform: scale(1.18); } }
 
-@keyframes think-shimmer { to { background-position: -200% 0; } }
+@keyframes think-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes think-sweep-back { from { transform: translateX(100%); } to { transform: translateX(-100%); } }
 
 @keyframes history-in { from { transform: translateX(-16px); opacity: 0; } }
 
@@ -227,5 +213,21 @@ svg[viewBox="0 0 24 24"][stroke="currentColor"] * { vector-effect: non-scaling-s
 .btn { -webkit-tap-highlight-color: transparent; }
 
 @keyframes word-in { from { opacity: 0; filter: blur(4px); } }
+/* Streamed words: many at once, so opacity only. */
+@keyframes word-fade { from { opacity: 0; } }
 @keyframes pt-enter { from { opacity: 0; filter: blur(4px); transform: translateY(12px); } }
 @keyframes pt-card-in { from { opacity: 0; scale: 0.96; } }
+
+/* Touch platform layer: no tap flash, no double-tap delay, no long-press
+   selection on controls. :active replaces the feedback the flash gave. */
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+button, a, summary, [role="button"] { touch-action: manipulation; }
+button, summary, [role="button"] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+@media (pointer: coarse) {
+  :where(button, a, summary, [role="button"]):active { opacity: 0.7; }
+}
+
+/* Only the root element's overscroll-behavior reaches the viewport. */
+html { overscroll-behavior: none; }
+/* Landscape: keep content clear of the notch. */
+.app { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }

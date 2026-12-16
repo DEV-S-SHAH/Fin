@@ -5,7 +5,7 @@ disconnected clients, connection floods, and graceful shutdown while connections
 are active.
 
 Tests the canonical UI (``ui.fingraph``) which uses ``BoundedThreadingHTTPServer``.
-No test here opens ``sandbox_engine/_run/sandbox.lbug``: the fixture graph is
+No test here opens the live graph: the fixture graph is
 built in ``tmp_path``, so a regression cannot touch authoritative data.
 """
 

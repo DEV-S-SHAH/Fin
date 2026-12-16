@@ -1,18 +1,16 @@
-"""Rebuild, boundary 4: ingest filings into PostgreSQL, retrieve evidence for one company.
+"""Rebuild, boundary 4: ingest filings, retrieve evidence for one company.
 
-Uses ``FINRAG_DSN`` or the private database; skipped if neither can start. The embedder is
-a small fake, so no model download is needed.
+The store is kept in memory, so no HydraDB is needed. The embedder is a small fake,
+so no model download is needed.
 """
 
 from datetime import date
 
 import pytest
 
-pytest.importorskip("psycopg")
-
-from app.ingest.pipeline import Filing, ingest_filing  # noqa: E402
-from app.retrieve.hybrid import search  # noqa: E402
-from app.store import db  # noqa: E402
+from app.ingest.pipeline import Filing, ingest_filing
+from app.retrieve.hybrid import search
+from app.store import db
 
 AAPL, MSFT = "0000320193", "0000789019"
 CONCEPTS = [("revenue", "sales", "turnover"), ("tariff", "duty"), ("cloud", "azure"), ("employee", "staff")]
@@ -43,13 +41,8 @@ def filing(cik, ticker, name, body, path):
 
 @pytest.fixture()
 def conn():
-    try:
-        connection = db.connect(schema="finrag_test")
-    except db.Unavailable as exc:
-        pytest.skip(str(exc))
-    db.reset_schema(connection, "finrag_test")
-    yield connection
-    connection.close()
+    with db.Store() as store:
+        yield store
 
 
 @pytest.fixture()

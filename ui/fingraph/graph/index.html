@@ -36,7 +36,7 @@
   <!-- ── topbar ────────────────────────────────────────────────────────── -->
   <header class="topbar">
     <div class="brand">
-      <img class="brand__mark" aria-hidden="true" data-logo src="/static/fingraph-logo.png" alt="" width="30" height="30" style="border-radius: 6px;">
+      <img class="brand__mark" aria-hidden="true" data-logo src="/static/fingraph-logo.png" alt="" width="30" height="30">
       <span class="brand__name">FinGraph</span>
       <span class="brand__env" id="schema-chip" hidden></span>
     </div>
@@ -45,12 +45,12 @@
 
     <div class="topbar__actions">
       <a href="/" class="btn btn--ghost btn--sm" title="Back to landing">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="btn__label">Home</span>
       </a>
 
       <a href="/answer?q=What%20was%20Apple%27s%20total%20net%20sales%20in%20fiscal%202025%3F" class="btn btn--primary btn--sm" title="Ask a question">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
         <span class="btn__label">Ask</span>
       </a>
 
@@ -62,7 +62,7 @@
       </select>
 
       <button id="theme-btn" hidden class="btn btn--ghost btn--icon" title="Toggle light and dark">
-        <svg id="theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/></svg>
+        <svg id="theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 13.5A8 8 0 0 1 10.5 4a8.2 8.2 0 1 0 9.5 9.5Z" stroke-linejoin="round"/></svg>
         <span class="sr-only">Toggle light and dark theme</span>
       </button>
     </div>
@@ -91,7 +91,7 @@
 
       <!-- Empty state -->
       <div class="graph-empty" id="graph-empty" hidden>
-        <svg class="graph-empty__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <svg class="graph-empty__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <circle cx="12" cy="12" r="10"/><path d="M9.5 12.5c0 1.1 1.35 2 3 2s3-0.9 3-2-1.35-2-3-2-3 0.9-3 2Z"/><path d="M7.5 6.5h9M7.5 18.5h9M12 12l-3-3M12 12l3-3M12 12l-3 3M12 12l3 3"/>
         </svg>
         <h2 class="graph-empty__title">Explore the knowledge graph</h2>
@@ -113,9 +113,6 @@
           <span>Zoom</span>
         </div>
       </div>
-
-      <!-- Floating Node Details Inspector -->
-      <div class="graph-inspector" id="graph-inspector" hidden></div>
 
       <!-- Right-Side Floating Filter & Control Panel with Integrated Search -->
       <aside class="graph-side-panel is-collapsed" id="graph-side-panel" aria-label="Graph filters and controls" inert>
@@ -139,7 +136,7 @@
           <!-- Search & Focus Section inside Filters Panel -->
           <div class="side-panel-section side-panel-search" id="side-panel-search" hidden>
                         <div class="search search--compact side-search-wrap">
-              <svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
+              <svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5" stroke-linecap="round"/></svg>
               <input id="entity-search" class="input" type="search" placeholder="Search entities… (press / to focus)" autocomplete="off"
                 aria-label="Find an entity in the graph" role="combobox" aria-expanded="false"
                 aria-controls="entity-list" aria-autocomplete="list">
@@ -262,7 +259,30 @@
         <img class="graph-filter-fab__logo" src="/static/fingraph-logo.png" alt="" width="22" height="22">
       </button>
     </section>
+
+    <!-- Docked side panel: selected node properties and the node list -->
+    <aside class="dock" id="dock" aria-label="Graph details">
+      <div class="dock__tabs" role="tablist" aria-label="Details">
+        <button class="dock__tab" role="tab" id="dock-tab-props" aria-controls="dock-props" aria-selected="true" type="button" data-tab="props">Properties</button>
+        <button class="dock__tab" role="tab" id="dock-tab-nodes" aria-controls="dock-nodes" aria-selected="false" tabindex="-1" type="button" data-tab="nodes">Nodes <span class="dock__badge" id="dock-node-count">0</span></button>
+      </div>
+      <div class="dock__pane" id="dock-props" role="tabpanel" aria-labelledby="dock-tab-props">
+        <p class="dock__empty" id="dock-empty">Select a node to see its properties and relationships. Drag a node to move it.</p>
+        <div class="graph-inspector" id="graph-inspector" hidden></div>
+      </div>
+      <div class="dock__pane" id="dock-nodes" role="tabpanel" aria-labelledby="dock-tab-nodes" hidden>
+        <label class="sr-only" for="dock-filter">Filter nodes</label>
+        <input class="input dock__filter" id="dock-filter" type="search" placeholder="Filter nodes…" autocomplete="off" spellcheck="false">
+        <ul class="dock__list" id="dock-list"></ul>
+      </div>
+    </aside>
   </main>
+
+  <footer class="statusbar" id="statusbar" role="status" aria-live="off">
+    <span id="status-main">0 nodes · 0 links</span>
+    <span class="statusbar__spacer"></span>
+    <span id="status-total"></span>
+  </footer>
 </div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>

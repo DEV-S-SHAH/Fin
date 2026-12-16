@@ -34,6 +34,19 @@ export function initTextLoop() {
   };
   const fit = (text: string) => { (root as HTMLElement).style.width = `${measure(text)}px`; };
 
+  /* Animating the width would lay the headline out on every frame. Set it once,
+     then slide whatever it moved from its old place with a transform. */
+  const movers = [root.parentElement?.querySelector(".hero__title-prefix"), root].filter(Boolean) as HTMLElement[];
+  const refit = (text: string) => {
+    const before = movers.map((m) => m.getBoundingClientRect().left);
+    fit(text);
+    movers.forEach((m, i) => {
+      const dx = before[i] - m.getBoundingClientRect().left;
+      if (dx) m.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }],
+        { duration: 450, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    });
+  };
+
   let index = 0;
   fit(WORDS[0]);
   /* re-measure once the web fonts and the viewport settle */
@@ -50,7 +63,7 @@ export function initTextLoop() {
 
     setTimeout(() => {
       word.textContent = text;
-      fit(text);
+      refit(text);
       inner.style.transition = "none";
       inner.style.transform = "translateY(100%)";
       inner.style.opacity = "0";

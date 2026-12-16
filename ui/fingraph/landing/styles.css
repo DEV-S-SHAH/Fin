@@ -435,7 +435,6 @@ img, svg, canvas { display: block; }
       var(--stream-2) 79.5%,      transparent 82%,
       transparent 100%);
   background-size: 100% 560px;
-  animation: stream-drift 42s linear infinite;
 }
 
 .hero__content {
@@ -595,7 +594,6 @@ section { position: relative; }
     linear-gradient(90deg,        var(--grid) 1px, transparent 1px),
     linear-gradient(180deg,       var(--grid) 1px, transparent 1px);
   background-size: 100% 560px, 56px 56px, 56px 56px;
-  animation: stream-drift 44s linear infinite;
 }
 
 .intro::after {
@@ -607,11 +605,6 @@ section { position: relative; }
   background:
     radial-gradient(46% 40% at 50% 0%, rgba(243, 103, 18, 0.07), transparent 72%),
     transparent;
-}
-
-@keyframes stream-drift {
-  from { background-position: 0 0; }
-  to   { background-position: 0 560px; }
 }
 
 .intro__cards {
@@ -699,7 +692,6 @@ section { position: relative; }
     linear-gradient(90deg,        var(--grid) 1px, transparent 1px),
     linear-gradient(180deg,       var(--grid) 1px, transparent 1px);
   background-size: 100% 560px, 56px 56px, 56px 56px;
-  animation: stream-drift 44s linear infinite;
 }
 
 .about::after {
@@ -821,7 +813,6 @@ section { position: relative; }
     linear-gradient(90deg,        var(--grid) 1px, transparent 1px),
     linear-gradient(180deg,       var(--grid) 1px, transparent 1px);
   background-size: 100% 560px, 56px 56px, 56px 56px;
-  animation: stream-drift 44s linear infinite;
 }
 
 .features::after {
@@ -948,7 +939,6 @@ section { position: relative; }
     linear-gradient(90deg,        var(--grid) 1px, transparent 1px),
     linear-gradient(180deg,       var(--grid) 1px, transparent 1px);
   background-size: 100% 560px, 56px 56px, 56px 56px;
-  animation: stream-drift 44s linear infinite;
 }
 
 .how-it-works::after {
@@ -1066,7 +1056,6 @@ section { position: relative; }
     linear-gradient(90deg,        var(--grid) 1px, transparent 1px),
     linear-gradient(180deg,       var(--grid) 1px, transparent 1px);
   background-size: 100% 560px, 56px 56px, 56px 56px;
-  animation: stream-drift 44s linear infinite;
 }
 
 .insights::after {
@@ -1197,12 +1186,6 @@ section { position: relative; }
   background:
     radial-gradient(58% 44% at 50% 100%, rgba(243, 103, 18, 0.15), transparent 68%),
     radial-gradient(30% 26% at 84% 90%, rgba(255, 138, 61, 0.07), transparent 72%);
-  animation: footer-glow 12s var(--ease-out) infinite alternate;
-}
-
-@keyframes footer-glow {
-  from { opacity: 0.7; }
-  to   { opacity: 1; }
 }
 
 .footer__content {
@@ -1617,7 +1600,6 @@ section { position: relative; }
     linear-gradient(90deg,        var(--grid) 1px, transparent 1px),
     linear-gradient(180deg,       var(--grid) 1px, transparent 1px);
   background-size: 100% 560px, 56px 56px, 56px 56px;
-  animation: stream-drift 44s linear infinite;
 }
 
 .plans::after {
@@ -2248,7 +2230,7 @@ main { position: relative; z-index: 1; }
 .hero__cta { margin-top: 32px; }
 
 @keyframes heroIn { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
-@keyframes liveDot { 0%, 100% { box-shadow: 0 0 0 0 rgba(243, 103, 18, 0.55); } 60% { box-shadow: 0 0 0 7px rgba(243, 103, 18, 0); } }
+@keyframes liveDot { 0%, 100% { transform: none; opacity: 1; } 60% { transform: scale(3.33); opacity: 0; } }
 .hero--ready .hero__title-line,
 .hero--ready .hero__lede,
 .hero--ready .hero__cta,
@@ -2260,21 +2242,8 @@ main { position: relative; z-index: 1; }
 .hero--ready .demo-wrap { animation-delay: 380ms; animation-duration: 0.9s; }
 
 
-/* sheen sweeps across the primary button on hover */
-.btn--primary { position: relative; overflow: hidden; }
-.btn--primary::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.28) 50%, transparent 65%);
-  transform: translateX(-120%);
-}
-@media (hover: hover) {
-  .btn--primary:hover::after { transform: translateX(120%); transition: transform 0.7s ease; }
-}
 
 
-/* the loop word's slot animates to each word's own width, so the headline re-centres as words change */
-.text-loop { transition: width 450ms cubic-bezier(0.22, 1, 0.36, 1); }
-@media (prefers-reduced-motion: reduce) { .text-loop { transition: none; } }
 
 
 /*==========================================================================
@@ -2393,7 +2362,8 @@ main { position: relative; z-index: 1; }
 .demo__status { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; font-family: var(--mono); font-size: 0.6875rem; letter-spacing: 0.1em; text-transform: uppercase; color: #8c8c94; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); transition: color 0.3s, border-color 0.3s, background 0.3s; }
 .demo__status i { width: 6px; height: 6px; border-radius: 50%; background: #6f6f78; }
 .demo__status.is-live { color: #fff; border-color: rgba(243, 103, 18, 0.4); background: rgba(243, 103, 18, 0.1); }
-.demo__status.is-live i { background: var(--primary); box-shadow: 0 0 10px var(--primary); animation: liveDot 1.4s ease-out infinite; }
+.demo__status.is-live i { position: relative; background: var(--primary); }
+.demo__status.is-live i::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: rgba(243, 103, 18, 0.55); animation: liveDot 1.4s ease-out infinite; }
 .demo-wrap.is-done .demo__status i { background: #16C784; box-shadow: 0 0 10px #16C784; }
 .demo__pause { pointer-events: auto; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; cursor: pointer; border-radius: 999px; color: var(--text-2); background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); transition: color 0.2s, background 0.2s, border-color 0.2s; }
 @media (hover: hover) {
@@ -2474,7 +2444,6 @@ main { position: relative; z-index: 1; }
 @media (prefers-reduced-motion: reduce) {
   .g-node--c .g-ring, .demo__caret, .demo__status i, .g-node.is-on circle { animation: none; }
   @media (hover: hover) {
-    .btn--primary:hover::after { transition: none; }
   }
 }
 
@@ -2746,3 +2715,36 @@ svg[viewBox="0 0 24 24"][stroke="currentColor"] * { vector-effect: non-scaling-s
 .feature__link, .footer__nav a, .footer__nav-legal a, .footer__contact { display: inline-flex; align-items: center; min-height: 24px; }
 /* Status red is 4.2:1 as text on its own tint; this shade clears 4.5:1. */
 .chip--bad { color: #F4575F; }
+
+/* ── press feedback: shows on pointer-down ───────────────────────────────── */
+.btn:active, .nav__gh:active, .nav__toggle:active, .demo__pause:active { scale: 0.97; }
+.nav__link:active, .nav-panel__link:active, .feature__link:active, .faq__q:active { opacity: 0.7; }
+
+/* ── reduced transparency: solid surfaces, no blur ───────────────────────── */
+@media (prefers-reduced-transparency: reduce) {
+  *, *::before, *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .btn--ghost, .nav, .nav-panel, .nav__actions .btn, .nav__toggle, .nav__gh, .demo { background: #111113; }
+}
+
+@media (prefers-contrast: more) {
+  :root { --border: #4a5060; }
+  .nav, .nav-panel, .demo { background: #111113; border-color: #4a5060; }
+}
+
+/* Touch platform layer: no tap flash, no double-tap delay, no long-press
+   selection on controls. :active replaces the feedback the flash gave. */
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+button, a, summary, [role="button"] { touch-action: manipulation; }
+button, summary, [role="button"] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+@media (pointer: coarse) {
+  :where(button, a, summary, [role="button"]):active { opacity: 0.7; }
+}
+
+/* viewport-fit=cover is set, so pad the notch and home indicator back out. */
+body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.nav-wrap {
+  top: max(14px, env(safe-area-inset-top));
+  width: min(calc(100% - 28px - env(safe-area-inset-left) - env(safe-area-inset-right)), 780px);
+}
+.footer { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+@media (max-width: 640px) { .footer { padding-bottom: calc(20px + env(safe-area-inset-bottom)); } }

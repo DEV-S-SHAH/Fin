@@ -136,7 +136,7 @@ def extract_candidate_entity(
 
 
 def graph_has_company(kg_connection: Any, ticker: str) -> bool:
-    """Test entity presence in LadybugDB.
+    """Test entity presence in the graph.
 
     Raises RouterDatabaseError if database query fails.
     """
@@ -172,7 +172,7 @@ def route_query(
        name prefix, one-word names only when capitalised), plus a short
        brand-alias list for names SEC files differently (Google -> Alphabet).
     3. A bare upper-case word that is a real ticker.
-    4. LadybugDB presence decides KNOWN vs COLD_START for the resolved ticker.
+    4. Graph presence decides KNOWN vs COLD_START for the resolved ticker.
 
     Unresolved or contested queries are AMBIGUOUS and stop before the
     database; a contested one carries the pick list in ``candidates``. No

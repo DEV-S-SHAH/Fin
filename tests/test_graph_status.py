@@ -1,4 +1,4 @@
-"""Graph inspection: node counts, edge counts, indexes and indexed tickers."""
+"""Graph inspection: node counts, edge counts and tickers."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-import ladybug as lb
+from tests import graphfix as lb
 
 from sandbox_engine.__main__ import main
 from sandbox_engine.graph_store import KnowledgeGraph
@@ -26,7 +26,7 @@ class GraphStatusTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory()
         root = Path(cls.tmp.name)
-        cls.path = root / "g.lbug"
+        cls.path = root / "g.db"
         load(cls.path, stage(root, make_result("AAPL", "0000320193"),
                              make_result("MSFT", "0000789019")))
 
@@ -35,11 +35,9 @@ class GraphStatusTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def status(self) -> dict:
-        db = lb.Database(str(self.path), read_only=True)
+        db = lb.Database(str(self.path))
         try:
             conn = lb.Connection(db)
-            from sandbox_engine.indexes import load_extensions
-            load_extensions(conn)
             return graph_status(lambda q: conn.execute(q).get_all())
         finally:
             db.close()
@@ -64,12 +62,9 @@ class GraphStatusTest(unittest.TestCase):
         self.assertEqual(by_ticker["AAPL"]["metric_facts"], 2)
         self.assertTrue(by_ticker["AAPL"]["indexed"])
 
-    def test_index_state_is_reported(self) -> None:
-        self.assertEqual(self.status()["indexes"], {"bm25": True, "hnsw": True})
-
     def test_text_output_names_tickers_and_counts(self) -> None:
-        text = format_status(self.status(), "g.lbug")
-        for needle in ("canonical", "Company", "NarrativeChunk", "EXPLAINED_BY", "AAPL", "MSFT", "HNSW"):
+        text = format_status(self.status(), "g.db")
+        for needle in ("canonical", "Company", "NarrativeChunk", "EXPLAINED_BY", "AAPL", "MSFT"):
             self.assertIn(needle, text)
 
     def test_cli_inspect_prints_json(self) -> None:
@@ -82,7 +77,7 @@ class GraphStatusTest(unittest.TestCase):
     def test_cli_inspect_on_a_missing_database_fails_clearly(self) -> None:
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = main(["inspect", "--db", str(self.path.with_name("nope.lbug"))])
+            code = main(["inspect", "--db", str(self.path.with_name("nope.db"))])
         self.assertEqual(code, 2)
         self.assertIn("--reset", err.getvalue())
 
@@ -91,7 +86,7 @@ class StatusEndpointTest(unittest.TestCase):
     def test_api_status_serves_the_same_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "g.lbug"
+            path = root / "g.db"
             load(path, stage(root, make_result("AAPL", "0000320193")))
             kg = KnowledgeGraph(path, read_only=True)
             self.addCleanup(kg.close)

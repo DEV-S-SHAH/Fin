@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from sandbox_engine.buffer import StageBuffer
-from sandbox_engine.loader import BulkLoader
+from sandbox_engine import memory_graph
 from sandbox_engine.parser import ExtractionResult
 
 PROSE = {
@@ -69,6 +69,9 @@ def stage(tmp: Path, *results: ExtractionResult, name: str = "staging") -> Stage
 
 
 def load(path: Path, buffer: StageBuffer) -> dict[str, Any]:
-    with BulkLoader(path) as loader:
-        report = loader.load(buffer)
-        return {"report": report, "counts": loader.counts()}
+    report = memory_graph.load_file(buffer, path)
+    database = memory_graph.Database(path)
+    try:
+        return {"report": report, "counts": memory_graph.counts(database)}
+    finally:
+        database.close()

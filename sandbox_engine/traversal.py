@@ -1,4 +1,4 @@
-"""Multi-hop hybrid graph traversal across in-memory overlay and LadybugDB backbone.
+"""Multi-hop hybrid graph traversal across in-memory overlay and graph backbone.
 
 Navigates ephemeral cold-start relationships and stitches across the boundary into
 persistent canonical entities (e.g. suppliers, competitors, macro risks), preventing
@@ -29,7 +29,7 @@ class HybridGraphTraverser:
         """Traverse up to max_hops from start_entity_id.
 
         Hop 1: Immediate neighbors in the in-memory graph.
-        Hop 2: For canonical backbone neighbors (or overlay nodes), query LadybugDB connections.
+        Hop 2: For canonical backbone neighbors (or overlay nodes), query graph connections.
         Prevents cycles and returns a structured subgraph.
         """
         # Resolve start node
@@ -127,7 +127,7 @@ class HybridGraphTraverser:
                 }
                 paths.append([hop1_edge, hop2_edge])
 
-            # Hop 2B: Query LadybugDB backbone for connections from this neighbor
+            # Hop 2B: Query graph backbone for connections from this neighbor
             if self.overlay.kg is not None:
                 backbone_edges = self._query_backbone_connections(
                     neighbor_name, neighbor_id
@@ -159,7 +159,7 @@ class HybridGraphTraverser:
     def _query_backbone_connections(
         self, entity_name: str, entity_id: str
     ) -> list[dict[str, Any]]:
-        """Query LadybugDB backbone for 1-hop outgoing edges from a canonical entity."""
+        """Query graph backbone for 1-hop outgoing edges from a canonical entity."""
         if not hasattr(self.overlay.kg, "execute"):
             return []
 

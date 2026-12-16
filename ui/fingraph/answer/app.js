@@ -127,7 +127,7 @@ class AnswerApp {
     if (stats.schema) {
       chip.hidden = false;
       chip.textContent = stats.schema;
-      chip.title = `LadybugDB schema: ${stats.schema}`;
+      chip.title = `Graph schema: ${stats.schema}`;
     }
     this.#renderLegend();
     this.applyRagState(stats);
@@ -697,9 +697,8 @@ class AnswerApp {
     }
   }
   #restorePreferences() {
-    const root = document.documentElement;
     const qaWidth = loadPref("qaWidth", null);
-    if (qaWidth) root.style.setProperty("--w-qa", `${qaWidth}px`);
+    if (qaWidth) $("workspace").style.setProperty("--w-qa", `${qaWidth}px`);
     $("hops").value = String(state.hops);
     $("qa-input").value = state.lastQuestion || "";
     this.setView(state.view === "ask" ? "ask" : "graph");
@@ -917,11 +916,11 @@ class AnswerApp {
     }
     return mine;
   }
-  setPanelWidth(_which, width, fair = false) {
+  setPanelWidth(_which, width, fair = false, remember = true) {
     const clamped = this.#fitPanel(width, fair);
     if (clamped === null) return null;
-    document.documentElement.style.setProperty("--w-qa", `${clamped}px`);
-    savePref("qaWidth", clamped);
+    $("workspace").style.setProperty("--w-qa", `${clamped}px`);
+    if (remember) savePref("qaWidth", clamped);
     const element = $("split-right");
     element.setAttribute("aria-valuemin", String(Math.min(320, clamped)));
     element.setAttribute("aria-valuemax", String(clamped));
@@ -946,11 +945,21 @@ class AnswerApp {
       startX = event.clientX;
       startWidth = rect.width;
     });
+    let dragged = null;
+    let frame = 0;
     element.addEventListener("pointermove", (event) => {
       if (!element.hasPointerCapture(event.pointerId)) return;
-      apply(startWidth + (startX - event.clientX));
+      dragged = startWidth + (event.clientX - startX);
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        this.setPanelWidth("right", dragged, false, false);
+      });
     });
     const end = (event) => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (dragged !== null) apply(dragged);
+      dragged = null;
       element.classList.remove("is-dragging");
       try {
         element.releasePointerCapture(event.pointerId);

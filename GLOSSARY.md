@@ -1,6 +1,6 @@
 # FinGraph
 
-GraphRAG for US SEC filings. It parses 10-K, 10-Q and 8-K filings deterministically into one LadybugDB property graph, retrieves evidence by graph traversal plus text and vector search, and answers with provenance-tagged citations.
+GraphRAG for US SEC filings. It parses 10-K, 10-Q and 8-K filings deterministically into one property graph stored in HydraDB, retrieves evidence by graph traversal plus text and vector search, and answers with provenance-tagged citations.
 
 ## Language
 
@@ -60,6 +60,6 @@ _Avoid_: financial year close, accounting year end
 The Arrow/Parquet spill between parse and load. The loader reads it in bounded batches, so a load stays inside the RAM budget.
 _Avoid_: cache, buffer pool
 
-**Single writer**:
-At most one process writes a `.lbug` file at a time; enforced by an exclusive writer lock. Readers may run concurrently.
-_Avoid_: mutex, transaction lock
+**Graph copy**:
+The in-memory copy of the stored graph that a server takes at start and answers from.
+_Avoid_: cache, replica

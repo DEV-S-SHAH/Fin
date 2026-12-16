@@ -10,12 +10,11 @@ import re
 from datetime import date
 from pathlib import Path
 
-import psycopg
-
 from ..models.embed import Embedder
 from ..sources.sec import Company
 from .pdf import read_pdf
 from .pipeline import Filing, ingest_filing
+from ..store.db import Store
 
 SUFFIXES = (".pdf", ".docx", ".txt", ".md", ".htm", ".html")
 
@@ -43,9 +42,9 @@ def _as_html(path: Path) -> str:
     raise ValueError(f"unsupported file type {suffix}; use one of {', '.join(SUFFIXES)}")
 
 
-def add_document(conn: psycopg.Connection, company: Company, path: Path, embedder: Embedder) -> int:
+def add_document(store: Store, company: Company, path: Path, embedder: Embedder) -> int:
     """Chunks written; 0 if this file is already stored unchanged. Dated by the file's last change."""
     pages = tuple(read_pdf(path.read_bytes())[0]) if path.suffix.lower() == ".pdf" else ()
     filing = Filing(company.cik, company.ticker, company.name, "internal", date.fromtimestamp(path.stat().st_mtime),
                     f"private:{path.name}", "".join(pages) or _as_html(path), source="private", pages=pages)
-    return ingest_filing(conn, filing, embedder)
+    return ingest_filing(store, filing, embedder)

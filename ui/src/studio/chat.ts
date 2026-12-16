@@ -10,17 +10,16 @@
  *
  * Grading is not simplified away. Every answer is rendered by AnswerView, the
  * same renderer the answer and provenance pages use: violations, the verdict
- * and gap notices stay in the reading path. Sources, provenance and trace move
- * from global tabs to small buttons under each answer, so an old answer keeps
- * its own evidence instead of being overwritten by the next one.
+ * and gap notices stay in the reading path. Sources, provenance and trace open
+ * in the side panel from buttons under each answer, so an old answer keeps its
+ * own evidence instead of being overwritten by the next one.
  */
 
 import { AnswerView } from "./answer.js";
 import { ThinkingView } from "./thinking.js";
 import { el, clear, toast } from "./util.js";
 
-/* The sources live under the answer itself (logo cards), so they are not a
- * detail panel any more. */
+/* Sources have their own row under the answer; these two sit in the toolbar. */
 const DETAILS = [
   ["provenance", "Provenance", "Every sentence, and the rule that judged it"],
   ["trace", "Trace", "How the answer was retrieved: route, entities, citations"],
@@ -132,7 +131,8 @@ export class ChatView {
     const meta = el("span", { class: "msg__meta" });
 
     const view = new AnswerView({
-      onCite: this.handlers.onCite, onPick: this.handlers.onPick, panels, counts, compact: true,
+      onCite: this.handlers.onCite, onPick: this.handlers.onPick, onProof: this.handlers.onProof,
+      panels, counts, compact: true,
     });
 
     const turn = el("article", { class: "turn" }, [
@@ -141,12 +141,10 @@ export class ChatView {
         working,
         answerHost,
         actions,
-        panels.provenance,
-        panels.trace,
       ]),
     ]);
 
-    const t = { turn, view, panels, counts, actions, meta, working, question, text: "", open: null };
+    const t = { turn, view, panels, counts, actions, meta, working, question, text: "", res: null };
     this.#buildActions(t);
     this.current = t;
     this.thread.append(turn);
@@ -179,6 +177,7 @@ export class ChatView {
     const t = this.current;
     t.text = res.text || res.answer || "";
     t.view.render(res);
+    t.res = res;
     // A replayed turn (chat history) has no live panel; rebuild it, folded.
     if (!t.working.firstChild) ThinkingView.fromResult(t.working, { question: t.question, ...res });
 
@@ -198,12 +197,18 @@ export class ChatView {
   openDetail(name) {
     if (!this.current) return;
     if (name === "sources") {
+      const button = this.current.panels.answer.querySelector(".proofbtn");
+      if (button) {
+        if (button.getAttribute("aria-expanded") !== "true") button.click();
+        return;
+      }
       const foot = this.current.panels.answer.querySelector(".srcfoot");
       if (foot) foot.open = true;
       foot?.scrollIntoView({ block: "nearest" });
       return;
     }
-    this.#toggle(this.current, name, true);
+    const button = this.current.actions.querySelector(`[data-detail="${name}"]`);
+    if (button && !this.current.actions.hidden && button.getAttribute("aria-expanded") !== "true") button.click();
   }
 
   latestText() {
@@ -220,7 +225,7 @@ export class ChatView {
         label,
         t.counts[name] || null,
       ]);
-      btn.addEventListener("click", () => this.#toggle(t, name));
+      btn.addEventListener("click", () => t.view.openDetails(t.res, name, btn));
       t.actions.append(btn);
     }
     copy.addEventListener("click", async () => {
@@ -232,16 +237,6 @@ export class ChatView {
       }
     });
     t.actions.append(t.meta);
-  }
-
-  #toggle(t, name, forceOpen = false) {
-    const next = !forceOpen && t.open === name ? null : name;
-    t.open = next;
-    for (const [key] of DETAILS) t.panels[key].hidden = key !== next;
-    for (const btn of t.actions.querySelectorAll("[data-detail]")) {
-      btn.setAttribute("aria-expanded", btn.dataset.detail === next ? "true" : "false");
-    }
-    if (next) t.panels[next].scrollIntoView({ block: "nearest" });
   }
 
   /* The last turn is at least as tall as the panel (chat.css), so there is

@@ -1,6 +1,6 @@
 """In-memory overlay graph and backbone stitching for Tier 1 Cold Start.
 
-Maintains an ephemeral networkx.DiGraph layered on top of the read-only LadybugDB backbone.
+Maintains an ephemeral networkx.DiGraph layered on top of the read-only graph backbone.
 Resolves extracted entities into canonical nodes via ConceptRegistry and stable_id,
 bridges cold-start entities to persistent backbone nodes, and deduplicates arcs in memory.
 """
@@ -116,7 +116,7 @@ DEFAULT_COLDSTART_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 class InMemoryOverlayGraph:
-    """Ephemeral in-memory graph layered over the persistent read-only LadybugDB backbone."""
+    """Ephemeral in-memory graph layered over the persistent read-only graph backbone."""
 
     def __init__(self, kg_connection: Any = None) -> None:
         self.kg = kg_connection
@@ -131,7 +131,7 @@ class InMemoryOverlayGraph:
         self.registry = ConceptRegistry(stable_id, alias_seeds=combined_seeds)
 
     def check_backbone_presence(self, identifier: str, entity_type: str = "") -> bool:
-        """Check if an entity exists in the read-only LadybugDB backbone without locking."""
+        """Check if an entity exists in the read-only graph backbone without locking."""
         if self.kg is None:
             return False
 
@@ -141,11 +141,8 @@ class InMemoryOverlayGraph:
 
         # 1. Direct has_company check if available
         if hasattr(self.kg, "has_company"):
-            try:
-                if self.kg.has_company(clean.upper()):
-                    return True
-            except Exception:
-                pass
+            if self.kg.has_company(clean.upper()):
+                return True
 
         # 2. Check mock or known entities set
         if hasattr(self.kg, "known_entities"):
@@ -155,16 +152,13 @@ class InMemoryOverlayGraph:
 
         # 3. Read-only Cypher query if execute method available
         if hasattr(self.kg, "execute"):
-            try:
-                cypher = (
-                    "MATCH (c:Company) WHERE toLower(c.ticker) = toLower($val) "
-                    "OR toLower(c.name) = toLower($val) RETURN c.ticker LIMIT 1"
-                )
-                rows = self.kg.execute(cypher, {"val": clean})
-                if rows and len(rows) > 0:
-                    return True
-            except Exception:
-                pass
+            cypher = (
+                "MATCH (c:Company) WHERE toLower(c.ticker) = toLower($val) "
+                "OR toLower(c.name) = toLower($val) RETURN c.ticker LIMIT 1"
+            )
+            rows = self.kg.execute(cypher, {"val": clean})
+            if rows and len(rows) > 0:
+                return True
 
         return False
 

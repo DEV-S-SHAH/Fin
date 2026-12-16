@@ -1,12 +1,12 @@
-"""Translate the engine's read-only Cypher into SQL for :mod:`sandbox_engine.pg_graph`.
+"""Translate the engine's read-only Cypher into SQL for :mod:`sandbox_engine.memory_graph`.
 
 One table per node and per relationship table of :mod:`sandbox_engine.buffer`. A
 relationship row holds its endpoints' primary keys in ``_src``/``_dst``, and every
-row carries ``_seq``, its load order.
+row carries ``_seq``, its load order. The SQL is SQLite's.
 
 Only what the engine writes is supported: ``MATCH``, ``OPTIONAL MATCH`` (one hop),
 ``WHERE``, ``RETURN [DISTINCT]``, ``ORDER BY``, ``LIMIT`` and ``NOT EXISTS {}``.
-Not supported: ordering by a ``RETURN`` alias, ``DISTINCT`` inside a function, and
+Not supported: ordering by a ``RETURN`` alias, and
 a property filter in ``OPTIONAL MATCH``. Anything else raises :class:`Unsupported`: a query that cannot be translated must
 fail, not return something that reads as "the filings do not say".
 """
@@ -34,9 +34,8 @@ _TOKEN = re.compile(
     r"|(?P<op><>|<=|>=|->|<-|[=<>()\[\]{}:,.*|+/-]))"
 )
 
-# No avg: PostgreSQL returns Decimal for it where LadybugDB returns float.
-_AGGREGATES = {"count", "max", "min", "sum"}
-_FUNCTIONS = {"coalesce", "tolower"}
+_AGGREGATES = {"avg", "count", "max", "min", "sum"}
+_FUNCTIONS = {"coalesce", "size", "tolower"}
 _ESCAPES = {"\\": "\\", "'": "'", '"': '"', "n": "\n", "t": "\t", "r": "\r"}
 _WORDS = {"and", "or", "not", "is", "null", "true", "false"}
 _CLAUSES = ("where", "optional", "match", "return", "order", "limit")
@@ -244,7 +243,7 @@ class _Query:
 
     def value(self, token: _Token) -> str:
         if token.kind == "param":
-            return f"%({token.text[1:]})s"
+            return f":{token.text[1:]}"
         if token.kind == "number":
             return token.text
         if token.kind == "string":
@@ -254,7 +253,7 @@ class _Query:
                 return _ESCAPES[match.group(1)]
 
             inner = re.sub(r"\\(.)", unescape, token.text[1:-1], flags=re.DOTALL)
-            return "'" + inner.replace("'", "''").replace("%", "%%") + "'"
+            return "'" + inner.replace("'", "''") + "'"
         if token.is_("null") or token.is_("true") or token.is_("false"):
             return token.text.upper()
         raise Unsupported(f"expected a value, found {token.text!r}")
@@ -267,20 +266,25 @@ class _Query:
             if name == "count" and self.accept("*"):
                 self.expect(")")
                 return "count(*)"
+            if name == "count" and self.peek().is_("distinct") and self.peek(1).text in (*self.nodes, *self.rels) and self.peek(2).is_(")"):
+                self.at += 1
+                alias = self.take().text
+                self.expect(")")
+                return f"count(DISTINCT {quote(alias)}._seq)"
             if name == "count" and self.peek().text in (*self.nodes, *self.rels) and self.peek(1).is_(")"):
                 alias = self.take().text
                 self.expect(")")
                 return f"count({quote(alias)}._seq)"
             if name not in _AGGREGATES and name not in _FUNCTIONS:
                 raise Unsupported(f"unsupported function {token.text!r}")
-            arguments = [self.expression()]
+            distinct = "DISTINCT " if name in _AGGREGATES and self.accept("distinct") else ""
+            arguments = [distinct + self.expression()]
             while self.accept(","):
                 arguments.append(self.expression())
             self.expect(")")
             if name == "tolower":
-                # Stored text is "C", under which lower() leaves accented letters alone.
-                return f'lower(({arguments[0]}) COLLATE "default")'
-            return f"{name}({', '.join(arguments)})"
+                return f"pylower({arguments[0]})"  # SQLite's lower() is ASCII only
+            return f"{'length' if name == 'size' else name}({', '.join(arguments)})"
         if token.kind == "name" and self.accept("."):
             return self.column(token.text, self.take().text)
         if token.kind == "name" and name not in _WORDS:
@@ -309,7 +313,10 @@ class _Query:
             elif self.accept("in"):
                 parts[-1] = self.membership(parts[-1])
             elif self.accept("contains"):
-                parts[-1] = f"strpos({parts[-1]}, {self.operand()}) > 0"
+                parts[-1] = f"instr({parts[-1]}, {self.operand()}) > 0"
+            elif self.accept("starts"):
+                self.expect("with")
+                parts[-1] = f"instr({parts[-1]}, {self.operand()}) = 1"
             else:
                 parts.append(self.operand())
         if not parts:
@@ -318,7 +325,7 @@ class _Query:
 
     def membership(self, left: str) -> str:
         if not self.accept("["):
-            return f"{left} = ANY({self.value(self.take())})"
+            return f"{left} IN (SELECT value FROM json_each({self.value(self.take())}))"
         items = [self.value(self.take())]
         while self.accept(","):
             items.append(self.value(self.take()))
@@ -388,9 +395,11 @@ class _Query:
             self.expect("by")
             while True:
                 key = self.expression()
-                direction = " DESC" if self.accept("desc") else ""
+                # Nulls sort as the largest value, as the engine expects.
+                direction = " DESC NULLS FIRST" if self.accept("desc") else ""
                 if not direction:
                     self.accept("asc")
+                    direction = " NULLS LAST"
                 if key != "NULL":  # a property this schema lacks; SQL rejects ordering by a constant
                     order.append(key + direction)
                 if not self.accept(","):
@@ -402,8 +411,7 @@ class _Query:
         sql = f"SELECT {', '.join(items)} FROM {source}"
         if where:
             sql += f" WHERE {' AND '.join(where)}"
-        # Without a total order PostgreSQL may return rows differently each time;
-        # load order is the tie-break.
+        # Load order is the tie-break, so a query always returns rows the same way.
         if distinct or aggregated:
             if grouped:
                 sql += f" GROUP BY {', '.join(grouped)}"
@@ -417,7 +425,10 @@ class _Query:
 
 @lru_cache(maxsize=512)
 def translate(cypher: str) -> str:
-    """SQL with ``%(name)s`` placeholders for the Cypher ``$name`` parameters."""
+    """SQL with ``:name`` placeholders for the Cypher ``$name`` parameters."""
+    cypher = re.sub(r"\blist_contains\(\s*(\$\w+)\s*,\s*(\w+\.\w+)\s*\)", r"\2 IN \1", cypher)
+    cypher = re.sub(r"\bdate\(\s*('[^']*'|\$\w+)\s*\)", r"\1", cypher)
+    cypher = re.sub(r"\blower\(", "toLower(", cypher)
     try:
         return _Query(cypher).sql()
     except (AttributeError, IndexError) as exc:  # ran off the end of the tokens

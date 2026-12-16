@@ -2,7 +2,8 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0A0A0B">
 <meta name="color-scheme" content="dark light">
 <meta name="description" content="Ask questions about SEC filings and see the graph of facts behind every answer.">
 <title>FinGraph Studio</title>
@@ -91,7 +92,7 @@
         </button>
         <div class="hsearch" role="search">
           <svg class="hsearch__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="history-search" class="hsearch__input" type="search" placeholder="Search chats" aria-label="Search chat history" autocomplete="off" spellcheck="false">
+          <input id="history-search" class="hsearch__input" type="search" placeholder="Search chats" aria-label="Search chat history" enterkeyhint="search" autocomplete="off" spellcheck="false">
           <button id="history-search-clear" class="hsearch__clear" type="button" title="Clear search" aria-label="Clear search" hidden>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
@@ -127,7 +128,7 @@
         <form class="composer" id="composer">
           <label class="sr-only" for="qa-input">Your question</label>
           <textarea class="composer__input" id="qa-input" rows="1"
-            placeholder="Ask about filings…" autocomplete="off"></textarea>
+            placeholder="Ask about filings…" enterkeyhint="send" autocomplete="off"></textarea>
           <button type="submit" id="ask-btn" class="composer__send" title="Send (Enter)" aria-label="Send">
             <svg class="composer__icon-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <svg class="composer__icon-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>
@@ -173,7 +174,7 @@
         <div class="side-panel-head">
           <div class="side-panel-title">
             <img class="side-panel-logo" src="/static/fingraph-logo.png" alt="" width="22" height="22">
-            <span class="side-panel-brand">FinGraph</span>
+            <span class="side-panel-brand">Advanced Graph View</span>
           </div>
           <div class="side-panel-head__actions">
             <button class="btn btn--ghost btn--icon side-panel-minimize" id="side-panel-search-btn" type="button"
@@ -220,16 +221,18 @@
           </div>
 
           <!-- Answer depth -->
-          <div class="side-panel-section">
-            <div class="side-panel-section-title">Answer depth</div>
+          <details class="side-panel-section side-panel-fold" open>
+            <summary class="side-panel-section-title">Answer depth</summary>
             <select id="hops" aria-label="Answer depth" class="select select--sm" title="How many hops from the company the retrieval walks">
               <option value="1">1 hop</option>
               <option value="2" selected>2 hops</option>
               <option value="3">3 hops</option>
             </select>
-          </div>
+          </details>
 
-          <!-- Company Clusters -->
+          <details class="side-panel-section side-panel-fold" open>
+            <summary class="side-panel-section-title">Filters</summary>
+<!-- Company Clusters -->
           <div class="side-panel-section">
             <div class="side-panel-section-title">Company</div>
             <select id="side-company-select" aria-label="Company" class="select select--sm">
@@ -265,9 +268,11 @@
             <div class="side-panel-checks" id="side-rel-checks"></div>
           </div>
 
+          </details>
+
           <!-- Display Settings -->
-          <details class="side-panel-section side-panel-fold">
-            <summary class="side-panel-section-title">Display</summary>
+          <details class="side-panel-section side-panel-fold" open>
+            <summary class="side-panel-section-title">Appearance</summary>
             
             <div class="side-slider-row">
               <span>Node size</span>

@@ -11,7 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sandbox_engine.graph_store import KnowledgeGraph, resolve_db_path
+from sandbox_engine.graph_store import KnowledgeGraph
+from tests.support import real_graph
 
 
 class NeighborhoodPriorityTests(unittest.TestCase):
@@ -19,9 +20,7 @@ class NeighborhoodPriorityTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.db_path = resolve_db_path()
-        if cls.db_path is None:
-            raise unittest.SkipTest("No database found at sandbox_engine/_run/sandbox.lbug or FINGRAPH_DATA_DIR")
+        cls.db_path = real_graph.path()
         cls.kg = KnowledgeGraph(cls.db_path)
 
     @classmethod
@@ -158,9 +157,7 @@ class NeighborhoodEvidenceTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.db_path = resolve_db_path()
-        if cls.db_path is None:
-            raise unittest.SkipTest("No database found")
+        cls.db_path = real_graph.path()
         cls.kg = KnowledgeGraph(cls.db_path)
 
     @classmethod

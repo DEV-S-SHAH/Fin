@@ -178,11 +178,10 @@ class TestRouter(unittest.TestCase):
     def test_real_db_integration(self):
         """Test with real database if available."""
         from sandbox_engine.answering import ask_rag, retrieve_financial_context
-        from sandbox_engine.graph_store import DB_CANDIDATES as _DB_CANDIDATES, KnowledgeGraph
+        from sandbox_engine.graph_store import KnowledgeGraph
+        from tests.support import real_graph
 
-        if not _DB_CANDIDATES[0].exists():
-            self.skipTest("sandbox.lbug not found")
-        kg = KnowledgeGraph(_DB_CANDIDATES[0])
+        kg = KnowledgeGraph(real_graph.path())
         try:
             # 1. Test KnowledgeGraph.has_company
             self.assertTrue(kg.has_company("AAPL"))

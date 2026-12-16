@@ -15,8 +15,8 @@ Stages
    Parquet files to ``staging_dir``, returns a report with row counts,
    bytes written, and sentinel counts.
 
-4. **load_all(buffer, db_path)** -> ``LoadReport``
-   Bulk-loads the staged Parquet into LadybugDB via COPY/UNWIND,
+4. ``graph_store.load_graph`` writes the staged rows into the graph
+   Bulk-loads the staged Parquet into the graph,
    returns a report with inserted row counts per table and timing.
 
 Each stage is independently testable and can be invoked in isolation
@@ -34,9 +34,7 @@ from typing import Any, Callable, Iterable
 
 from .buffer import StageBuffer, BufferReport
 from .config import resolve_scope as config_resolve_scope
-from .ddl import ensure_schema
 from .derived_metrics import derive_metrics
-from .loader import BulkLoader, LoadReport
 from .parser import FilingParser, ExtractionResult, filing_identity
 from .xbrl_companyfacts import (
     fetch_company_facts,
@@ -54,15 +52,11 @@ from .ufgs_schema import sector_for_sic, sector_for_ticker  # noqa: F401
 __all__ = [
     "ParseReport",
     "BufferReport",
-    "LoadReport",
     "resolve_scope",
     "parse_all",
     "apply_ufgs",
     "buffer_all",
     "stage_xbrl_facts",
-    "load_all",
-    "run_pipeline",
-    "PipelineReport",
 ]
 
 log = logging.getLogger("sandbox_engine.ingestion")
@@ -343,148 +337,3 @@ def buffer_all(
         if numbers == "xbrl" else {})
     stage.spill()
     return stage
-
-
-# ---------------------------------------------------------------------------
-# Stage 4: Loading (LadybugDB bulk load)
-# ---------------------------------------------------------------------------
-
-def load_all(
-    buffer: StageBuffer,
-    db_path: Path,
-    buffer_pool_bytes: int = 256 * 1024 * 1024,
-) -> LoadReport:
-    """Load staged Parquet files into LadybugDB.
-
-    Args:
-        buffer: The ``StageBuffer`` containing staged Parquet files.
-        db_path: Path to the LadybugDB database file.
-        buffer_pool_bytes: Buffer pool size for the database connection.
-
-    Returns:
-        ``LoadReport`` with inserted row counts per table and timing.
-    """
-    # Ensure schema exists before loading
-    import ladybug as lb
-
-    database = lb.Database(str(db_path), buffer_pool_size=buffer_pool_bytes)
-    conn = lb.Connection(database)
-    ensure_schema(conn)
-    conn.close()
-    database.close()
-
-    loader = BulkLoader(db_path, buffer_pool_bytes=buffer_pool_bytes)
-    return loader.load(buffer)
-
-
-# ---------------------------------------------------------------------------
-# Full pipeline orchestration
-# ---------------------------------------------------------------------------
-
-@dataclass
-class PipelineReport:
-    """Complete pipeline run report."""
-
-    parse: ParseReport | None = None
-    buffer: BufferReport | None = None
-    load: LoadReport | None = None
-    total_elapsed_sec: float = 0.0
-    scope_sec: float = 0.0
-    db_path: Path | None = None
-    staging_dir: Path | None = None
-
-def run_pipeline(
-    db_path: Path,
-    staging_dir: Path,
-    reset: bool = False,
-    parse_only: bool = False,
-    load_only: bool = False,
-    batch_rows: int = 50000,
-    buffer_pool_bytes: int = 256 * 1024 * 1024,
-    root: Path | None = None,
-    numbers: str = "html",
-) -> PipelineReport:
-    """Run the complete four-stage ingestion pipeline.
-
-    Args:
-        db_path: Path to LadybugDB database file.
-        staging_dir: Directory for Parquet spill.
-        reset: If True, wipe database and staging directory before run.
-        parse_only: If True, stop after Parquet spill (stage 3).
-        load_only: If True, skip parse/buffer and load existing Parquet.
-        batch_rows: Max rows per RecordBatch in buffer stage.
-        buffer_pool_bytes: Buffer pool size for database connection.
-        root: Repository root path for resolving scope. Defaults to sandbox_engine parent.
-        numbers: ``"html"`` (default) or ``"xbrl"``; see :func:`buffer_all`.
-
-    Returns:
-        ``PipelineReport`` with all stage reports and timing.
-    """
-
-    t0 = time.perf_counter()
-    report = PipelineReport(db_path=db_path, staging_dir=staging_dir)
-
-    if reset:
-        log.info("RESET: wiping database and staging directory")
-        if db_path.exists():
-            db_path.unlink()
-        if staging_dir.exists():
-            import shutil
-            shutil.rmtree(staging_dir)
-        staging_dir.mkdir(parents=True, exist_ok=True)
-
-    # Stage 1: Resolve scope
-    log.info("Stage 1: Resolving scope...")
-    t_scope = time.perf_counter()
-    paths = resolve_scope(root)
-    report.scope_sec = time.perf_counter() - t_scope
-    log.info("Resolved %d filing(s)", len(paths))
-
-    if not load_only:
-        # Stage 2: Parse all filings
-        log.info("Stage 2: Parsing %d filing(s)...", len(paths))
-        report.parse, individual_results = parse_all(paths)
-        log.info(
-            "Parse complete: %d metrics, %d segments, %d events, %d chunks, %d executives (%.2fs)",
-            report.parse.total_metrics,
-            report.parse.total_segments,
-            report.parse.total_events,
-            report.parse.total_chunks,
-            report.parse.total_executives,
-            report.parse.elapsed_sec,
-        )
-
-        # Stage 3: Buffer to Parquet
-        log.info("Stage 3: Buffering to Parquet at %s...", staging_dir)
-        buffer = buffer_all(individual_results, staging_dir, batch_rows=batch_rows, numbers=numbers)
-        report.buffer = buffer.report
-        log.info(
-            "Buffer complete: %d tables, %d batches, %.2f MB (%.2fs)",
-            len(buffer.report.files),
-            sum(buffer.report.batches.values()),
-            buffer.report.bytes_written / 1e6,
-            buffer.report.seconds,
-        )
-
-    if parse_only:
-        report.total_elapsed_sec = time.perf_counter() - t0
-        return report
-
-    if load_only:
-        # Reconstruct buffer from existing Parquet
-        log.info("Stage 3 (load-only): Reading existing Parquet from %s...", staging_dir)
-        buffer = StageBuffer(staging_dir, batch_rows=batch_rows)
-        report.buffer = buffer.report
-
-    # Stage 4: Load into LadybugDB
-    log.info("Stage 4: Loading into LadybugDB at %s...", db_path)
-    report.load = load_all(buffer, db_path, buffer_pool_bytes=buffer_pool_bytes)
-    log.info(
-        "Load complete: %d node tables, %d rel tables loaded (%.2fs)",
-        len([k for k in report.load.inserted if not k.isupper()]),
-        len([k for k in report.load.inserted if k.isupper()]),
-        report.load.seconds,
-    )
-
-    report.total_elapsed_sec = time.perf_counter() - t0
-    return report

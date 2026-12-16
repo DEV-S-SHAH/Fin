@@ -1,6 +1,6 @@
 """The catalogue is the only place the UI's graph-schema queries live.
 
-Tested against a real temp ``.lbug`` built from ``ddl.ensure_schema`` so a
+Tested against a real temporary graph so a
 column renamed in ``buffer.py`` fails here rather than as a blank page.
 """
 
@@ -10,18 +10,17 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import ladybug as lb
+from tests import graphfix as lb
 
-from sandbox_engine import catalogue, ddl
+from sandbox_engine import catalogue
 from sandbox_engine.graph_store import KnowledgeGraph
 
 
 def _graph(tmp: str) -> KnowledgeGraph:
-    path = Path(tmp) / "g.lbug"
+    path = Path(tmp) / "g.db"
     db = lb.Database(str(path))
     conn = lb.Connection(db)
     try:
-        ddl.ensure_schema(conn)
         for ticker, name in (("AAPL", "Apple Inc."), ("MSFT", "Microsoft Corp"), ("EMPTY", "No Filings Inc")):
             conn.execute("CREATE (:Company {ticker: $t, name: $n})", {"t": ticker, "n": name})
         filings = (
@@ -74,14 +73,15 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual([(r["form"], r["fiscal_year"]) for r in rows], [("10-Q", 2025), ("10-K", 2024)])
         self.assertEqual(catalogue.recent_filings(self.kg, "ZZZZ"), [])
 
-    def test_failure_degrades_instead_of_raising(self):
+    def test_a_failing_read_raises_instead_of_looking_empty(self):
         class Broken:
             def execute(self, *_a, **_k):
                 raise RuntimeError("no such table")
 
-        self.assertEqual(catalogue.companies(Broken()), [])
-        self.assertIsNone(catalogue.loaded_tickers(Broken()))
-        self.assertIsNone(catalogue.recent_filings(Broken(), "AAPL"))
+        for read in (catalogue.companies, catalogue.loaded_tickers,
+                     lambda kg: catalogue.recent_filings(kg, "AAPL")):
+            with self.assertRaisesRegex(RuntimeError, "no such table"):
+                read(Broken())
 
     def test_scope_report_pins_the_issuer_with_a_parameter(self):
         cypher, params = catalogue.scope_to_company(

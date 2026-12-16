@@ -171,7 +171,6 @@
 
  @media (prefers-contrast: more) {
   :root { --border: #4a5060; --text-muted: #c3cad6; }
-  [data-theme="light"] { --border: #A1A1A8; --text-muted: #3c4350; }
 }
 
  @media (max-width: 859px) {
@@ -187,14 +186,14 @@
 
  /* ══════════════════════════════════════════════════════════════════════════
    14. Panel system — floating, rounded panels
-   History, chat and graph sit as separate rounded cards on the page, with a
-   small gap between them, like a desktop chat app. Last in the file on
+   History, chat and graph sit edge to edge with a 1px rule between them, no
+   gap and no rounded corners. Last in the file on
    purpose: it settles the shell's shape over the layers above.
    ══════════════════════════════════════════════════════════════════════════ */
 
  :root {
-  --panel-gap: 8px;
-  --panel-r: 18px;
+  --panel-gap: 0px;   /* panels sit flush; a 1px rule divides them */
+  --panel-r: 0px;
   --panel-bg: #111113;
   --panel-border: rgba(255, 255, 255, 0.07);
 }

@@ -45,8 +45,8 @@ an **empty set**, not an error and not rows. A query that raises on absent data
 and a query that invents data are both failures, and only a negative control
 distinguishes "correctly found nothing" from "never looked".
 
-Cypher notes for LadybugDB 0.20.4
-----------------------------------
+Cypher notes
+------------
 
 * ``UNWIND $list`` is a binder error when the list is empty, even with a
   ``MATCH`` in front of it. Every parameterised ``UNWIND`` here is guarded.

@@ -265,6 +265,13 @@ export class ThinkingView {
     return view;
   }
 
+  /** The label while work is running, with the bright copy that sweeps over it.
+   *  The copy is drawn from an attribute, so the label's text is read once. */
+  #setRunningLabel(text) {
+    this.label.textContent = text;
+    this.label.append(el("span", { class: "think__shine", "aria-hidden": "true", "data-text": text }));
+  }
+
   /* ── public interface ────────────────────────────────────────────────── */
 
   show(question = "", route = "KNOWN", ticker = null) {
@@ -274,7 +281,8 @@ export class ThinkingView {
     this.route = route;
     this.question = question;
 
-    this.label = el("span", { class: "think__label", text: "Thinking" });
+    this.label = el("span", { class: "think__label" });
+    this.#setRunningLabel("Thinking");
     this.now = el("span", { class: "think__now" });
     this.time = el("span", { class: "think__time" });
     this.head = el("button", {
@@ -566,7 +574,7 @@ export class ThinkingView {
       }
     }
     if (!this.settled) {
-      this.label.textContent = taskTitle(key, this.#ctx());
+      this.#setRunningLabel(taskTitle(key, this.#ctx()));
       this.now.textContent = "";
     }
   }

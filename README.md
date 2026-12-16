@@ -18,27 +18,20 @@ Financial intelligence, connected.
 
 ## Quick Start
 
-**Requires:** Python 3.13. No Node.js, no Docker, no database server.
+**Requires:** Python 3.13 and Docker (on Windows, use WSL). No Node.js. Everything is stored on your computer.
 
 ```bash
 git clone https://github.com/DEV-S-SHAH/Fin.git
 cd Fin
-
-# Backend
-python3.13 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-
-python setup.py                     # optional: store an NVIDIA key for model answers
-python -m sandbox_engine --reset    # builds graph + runs 5 benchmarks (~45 s)
-
-# FinGraph UI (landing + studio + auth) — the only web UI
-python -m ui.fingraph --port 9100 --no-browser
-# → http://127.0.0.1:9100  (studio at /app)
+./install.sh        # Python packages, a local HydraDB container, the sample graph
+./run_server.sh     # → http://127.0.0.1:9100  (studio at /app)
 ```
 
-`./run_server.sh` does the last step for you (it `cd`s to the repository root, loads
-`.env`, and serves ports 9100 and 9101).
+The graph is stored by [HydraDB](https://github.com/hydra-db/hydradb) under `data/hydradb/`,
+and the server answers from an in-memory copy it takes at start. HydraDB is under the
+Elastic License 2.0: you may not offer it to others as a hosted or managed service.
+
+`python setup.py` stores an optional NVIDIA key for model-written answers.
 
 Ingestion and the default graph-only answering need **no API key**. A key is only
 read when you switch to model-written answers (`RAG_ANSWER_MODE=hybrid` or `llm`).
@@ -56,13 +49,14 @@ re-applied on every visit.
 [PASS] B5 negative control: FY2019 absent
 ```
 
-Those five run during `--reset`. The harder question suite runs against a live
-server and scores against SEC XBRL ground truth pinned in
-`benchmarks/hard_50_truth.json` — fiscal calendars, derived figures, live cold
-starts, refusals and anti-leak:
+Those five run during `--reset`. The Claude-parity suite runs against a live
+server. Each of its 52 questions (past, present and future; profiles, filed figures,
+derived ratios, comparisons, live prices and filings, forecasts, refusals) has the
+answer Claude wrote for it, and the product's answer is checked against the facts in
+that answer. Questions about now read a fresh quote or filing date at run time:
 
 ```bash
-python -m benchmarks.hard_50 --base http://127.0.0.1:9100 --min-pass 0.9
+python -m benchmarks.claude_parity --base http://127.0.0.1:9100 --min-pass 0.9
 ```
 
 ## Architecture
@@ -73,46 +67,32 @@ sandbox_engine/data/<company>/<year>/<form>/*.htm  →  30 committed filings (39
          ▼  python -m sandbox_engine --reset
          │  pure Python, ~45 s, no network
          ▼
-   Arrow → Parquet spill → LadybugDB
+   Arrow → Parquet spill → HydraDB
          │
-         ▼  data/sandbox.lbug   ($FINGRAPH_DATA_DIR, default ./data)
+         ▼  data/hydradb/       ($FINGRAPH_DATA_DIR, default ./data)
          │
          ▼  python -m ui.fingraph --port 9100
     FinGraph UI: landing + studio + auth
 ```
 
-## Database Backup & Restore
+## Backup & restore
 
-The authoritative LadybugDB lives at `data/sandbox.lbug` (`$FINGRAPH_DATA_DIR/sandbox.lbug`; set `FINGRAPH_DATA_DIR` to keep it on a persistent disk). It is **never deleted by `--reset`** — only staging, reports, and registry are cleared.
+The graph lives in HydraDB under `$FINGRAPH_DATA_DIR/hydradb` (default `./data`). `--reset` never deletes it.
 
 ```bash
-# Create a verified backup
-python -m sandbox_engine --backup create
-# → backups/20261004T100949Z-sandbox-<sha>/sandbox.lbug + manifest.json
-
-# List backups
+python -m sandbox_engine --backup create      # → data/backups/<id>/graph.db + manifest.json
 python -m sandbox_engine --backup list
-
-# Verify a backup
-python -m sandbox_engine --backup verify --backup-id <id>
-
-# Restore (preserves existing DB, requires --confirm)
-python -m sandbox_engine --backup restore --backup-id <id> --confirm
+python -m sandbox_engine --backup verify  --backup-id <id>
+python -m sandbox_engine --backup restore --backup-id <id> --confirm   # stop the server first
 ```
 
 ## Inspecting the graph
 
 ```bash
-python -m sandbox_engine inspect            # node counts, edge counts, indexes, tickers
+python -m sandbox_engine inspect            # node counts, edge counts, tickers
 python -m sandbox_engine inspect --json     # the same, machine-readable
 curl http://127.0.0.1:9100/api/status       # the same, from a running server
 ```
-
-The graph has five core node tables (`Company`, `Filing`, `FiscalPeriod`,
-`MetricFact`, `NarrativeChunk`) and `NarrativeChunk` carries native HNSW and BM25
-indexes. See [ADR-0007](docs/adr/0007-us-only-canonical-graph.md). A database
-built by an older version is rejected with rebuild instructions: delete the
-`.lbug` file and its `.wal`, then run `python -m sandbox_engine --reset`.
 
 ## Tests
 
@@ -133,7 +113,7 @@ Fin/
 │   └── static/               # vendored JS for the legacy graph explorer
 ├── ui/fingraph/          # The web UI (port 9100) — landing, studio, auth
 ├── ingestion/            # Company registry (fiscal calendars) and SEC acquisition
-├── benchmarks/           # 5 ingest benchmarks + the hard-50 question harness
+├── benchmarks/           # 5 ingest benchmarks + the Claude-parity question harness
 ├── tools/                # Operator scripts (staging drain, event-code repair)
 ├── tests/                # Test suite (fixtures under tests/fixtures/)
 ├── docs/                 # ADRs and agent workflow notes
@@ -149,7 +129,7 @@ Fin/
 
 Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the setup,
 the invariants a change must preserve (provenance, company isolation, idempotency,
-the 2.5 s fetch budget), the test matrix and the PR process. [`AGENTS.md`](AGENTS.md)
+the test matrix and the PR process. [`AGENTS.md`](AGENTS.md)
 is the engineering constitution and takes precedence over both.
 
 A read-only architecture review runs nightly

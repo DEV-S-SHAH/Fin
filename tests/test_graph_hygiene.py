@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import ladybug as lb
+from tests import graphfix as lb
 
 from sandbox_engine.explain import explained_by_filing_rows
 from sandbox_engine.parser import FilingParser, chunk_body, decode_entities
@@ -155,11 +155,11 @@ class RebuiltGraphTest(unittest.TestCase):
         env = {**os.environ, "FINGRAPH_DATA_DIR": str(data)}
         done = subprocess.run(
             [sys.executable, "-m", "sandbox_engine", "--reset",
-             "--db", str(data / "g.lbug"), "--staging", str(data / "staging")],
+             "--db", str(data / "g.db"), "--staging", str(data / "staging")],
             cwd=ROOT, env=env, capture_output=True, text=True)
         if done.returncode:
             raise AssertionError(done.stdout[-2000:] + done.stderr[-2000:])
-        cls.db = lb.Database(str(data / "g.lbug"), read_only=True)
+        cls.db = lb.Database(str(data / "g.db"), read_only=True)
         cls.conn = lb.Connection(cls.db)
 
     @classmethod
@@ -168,11 +168,7 @@ class RebuiltGraphTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def q(self, cypher):
-        r = self.conn.execute(cypher)
-        out = []
-        while r.has_next():
-            out.append(r.get_next())
-        return out
+        return self.conn.execute(cypher).get_all()
 
     def scalar(self, cypher):
         return self.q(cypher)[0][0]

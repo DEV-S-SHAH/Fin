@@ -6,8 +6,8 @@
     python -m sandbox_engine --verify-only           # re-run benchmarks, no ingest
     python -m sandbox_engine --files a.htm b.htm     # override the document-tree scope
 
-With ``FINGRAPH_GRAPH=postgres`` the graph is built in PostgreSQL instead
-(:mod:`sandbox_engine.pg_graph`). ``--db`` always means a LadybugDB file.
+The graph is built in HydraDB (``./run_hydradb.sh`` starts it). ``--db PATH``
+builds a graph file instead, which needs no server.
 
 The stage split is real, not cosmetic: ``--parse-only`` and ``--load-only`` run
 in separate processes against the same staging directory, which is how you
@@ -37,11 +37,12 @@ from .backup import (
     restore_backup,
     verify_backup,
 )
-from .config import COPY_THRESHOLD, VERSION, default_paths, resolve_scope
+from .config import VERSION, default_paths, resolve_scope
 from .entity_resolver import ConceptRegistry
 from .ingestion import apply_ufgs, stage_xbrl_facts
-from .loader import BulkLoader, WalRecoveryError
-from . import pg_graph
+from . import graph_store
+from . import hydra_graph
+from . import memory_graph
 from .parser import FilingParser, stable_id
 
 log = logging.getLogger("sandbox_engine")
@@ -51,11 +52,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m sandbox_engine",
         description="Sandbox SEC ingestion and query engine: HTML -> Arrow -> "
-                    "Parquet -> LadybugDB -> Cypher benchmarks.",
+                    "Parquet -> HydraDB -> Cypher benchmarks.",
     )
     parser.add_argument("--root", default=None,
                         help="repository root holding data/ (default: inferred)")
-    parser.add_argument("--db", default=None, help="database path override")
+    parser.add_argument("--db", default=None, help="build a graph file here instead of HydraDB")
     parser.add_argument("--staging", default=None, help="Parquet spill directory override")
     parser.add_argument("--report", default=None, help="run report JSON path override")
     parser.add_argument("--registry", default=None,
@@ -64,7 +65,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--files", nargs="*", default=None,
                         help="ingest these files instead of the document-tree scope")
     parser.add_argument("--reset", action="store_true",
-                        help="delete the database and the staging spill first")
+                        help="delete the staging spill first (stored rows are kept)")
     parser.add_argument("--parse-only", action="store_true",
                         help="parse and spill to Parquet, do not touch the database")
     parser.add_argument("--load-only", action="store_true",
@@ -80,8 +81,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--period", default=None,
                         help="exact period key the benchmarks target, e.g. "
                              "3M-2026-03-28 (default: newest reported quarter)")
-    parser.add_argument("--copy-threshold", type=int, default=COPY_THRESHOLD,
-                        help="rows at or above which COPY is used instead of UNWIND")
     parser.add_argument("--batch-rows", type=int, default=50_000,
                         help="rows buffered before a Parquet part is flushed")
     parser.add_argument("--numbers", choices=("html", "xbrl"), default="html",
@@ -117,8 +116,7 @@ def _build_parser() -> argparse.ArgumentParser:
     group.add_argument(
         "--confirm",
         action="store_true",
-        help="required acknowledgement for --backup restore; the existing database "
-             "is moved aside, never deleted",
+        help="required acknowledgement for --backup restore, which replaces the graph",
     )
     return parser
 
@@ -283,22 +281,15 @@ def _print_summary(report: dict[str, Any]) -> None:
         print(f"  {passed}/{len(benchmarks)} passed")
 
 
-def _run_backup_action(args: argparse.Namespace, db_path: Path) -> int:
-    """Dispatch ``--backup``. Returns a process exit code.
-
-    Backup never shares a process with ingestion: LadybugDB hands the writer
-    lock to whoever opens read-write, so a backup taken from inside a running
-    load would race the very writer it is trying to avoid. This runs before
-    any stage touches the database.
-    """
+def _run_backup_action(args: argparse.Namespace, target: Any) -> int:
+    """Dispatch ``--backup``. Returns a process exit code."""
     root = Path(args.backup_dir)
 
     if args.backup == "create":
-        result = create_backup(db_path, root, retention=args.retention)
-        print(f"backup {result.backup_id}")
-        print(f"  path   {result.path}")
-        print(f"  rows   {result.rows:,} nodes")
-        print(f"  sha256 {result.sha256}")
+        result = create_backup(target, root, retention=args.retention)
+        print(f"backup {result['backup_id']}")
+        print(f"  path   {result['path']}")
+        print(f"  rows   {result['rows']:,}")
         return 0
 
     if args.backup == "list":
@@ -306,11 +297,9 @@ def _run_backup_action(args: argparse.Namespace, db_path: Path) -> int:
         if not entries:
             print(f"no backups in {root}")
             return 0
-        print(f"{'backup id':44} {'state':10} {'rows':>9}  created")
         for item in entries:
-            rows = f"{item['rows']:,}" if item["rows"] is not None else "-"
             state = "complete" if item["complete"] else "INCOMPLETE"
-            print(f"{item['backup_id']:44} {state:10} {rows:>9}  {item['created_utc']}")
+            print(f"{item['backup_id']:24} {state:10} {item.get('rows', '-'):>9}")
         return 0
 
     if not args.backup_id:
@@ -319,35 +308,16 @@ def _run_backup_action(args: argparse.Namespace, db_path: Path) -> int:
 
     if args.backup == "verify":
         checked = verify_backup(root, args.backup_id)
-        source = checked["manifest"]["source"]
-        print(f"backup {args.backup_id} is intact")
-        print(f"  source {source['path']}")
-        print(f"  sha256 {source['sha256']}")
-        print(f"  nodes  {source['fingerprint']['node_rows']:,}")
-        print(f"  rels   {source['fingerprint']['rel_rows']:,}")
+        print(f"backup {args.backup_id} is intact ({checked['rows']:,} rows)")
         return 0
 
-    result = restore_backup(
-        db_path, root, args.backup_id, confirm=args.confirm, on_progress=print
-    )
-    print(f"restored {args.backup_id} -> {result.restored}")
-    if result.displaced is not None:
-        print(f"  previous database preserved at {result.displaced}")
+    restore_backup(target, root, args.backup_id, confirm=args.confirm)
+    print(f"restored {args.backup_id} into {target}")
     return 0
 
 
-@contextlib.contextmanager
-def _reading(postgres: pg_graph.PostgresTarget | None, db_path: Path):
-    """A connection to the graph just built, for the benchmarks."""
-    if not postgres:
-        with BulkLoader(db_path) as loader:
-            yield loader.connection
-        return
-    connection = pg_graph.Database(postgres).connect()
-    try:
-        yield connection
-    finally:
-        connection.close()
+def _target(args: argparse.Namespace) -> Path | hydra_graph.HydraTarget:
+    return Path(args.db) if args.db else graph_store.graph_target()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -364,18 +334,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths = _resolve_paths(args)
     paths.ensure()
 
+    target = _target(args)
     if args.backup:
         try:
-            return _run_backup_action(args, paths.db)
-        except BackupError as exc:
+            return _run_backup_action(args, target)
+        except (BackupError, hydra_graph.Unavailable) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
     if args.reset:
         paths.reset()
 
-    postgres = None if args.db else pg_graph.selected()
-    report: dict[str, Any] = {"version": VERSION, "db": str(postgres or paths.db)}
+    report: dict[str, Any] = {"version": VERSION, "db": str(target)}
     timing: dict[str, float] = {"scope": 0.0, "parse": 0.0, "load": 0.0,
                                 "benchmarks": 0.0, "total": 0.0}
     report["timing"] = timing
@@ -409,26 +379,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.parse_only:
         t_step = time.perf_counter()
         try:
-            if postgres:
-                report["load"] = pg_graph.load(
-                    StageBuffer(paths.staging, batch_rows=args.batch_rows), postgres
-                )
-            else:
-                with BulkLoader(paths.db, copy_threshold=args.copy_threshold) as loader:
-                    report["load"] = loader.load(
-                        StageBuffer(paths.staging, batch_rows=args.batch_rows)
-                    ).as_dict()
-                    report["counts"] = loader.counts()
-        except (WalRecoveryError, pg_graph.Unavailable) as exc:
+            report["load"] = graph_store.load_graph(
+                StageBuffer(paths.staging, batch_rows=args.batch_rows), target
+            )
+        except (memory_graph.Unavailable, hydra_graph.Unavailable) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         timing["load"] = report["load"].get("seconds", time.perf_counter() - t_step)
 
     if not args.parse_only:
         t_step = time.perf_counter()
-        with _reading(postgres, paths.db) as connection:
-            if postgres:
-                report["counts"] = pg_graph.counts(connection)
+        try:
+            graph = graph_store.KnowledgeGraph(target)
+        except (memory_graph.Unavailable, hydra_graph.Unavailable, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        with contextlib.closing(graph):
+            connection = graph.db
+            report["counts"] = memory_graph.counts(connection)
             results = run_all(
                 connection,
                 distinct=report.get("distinct", {}),

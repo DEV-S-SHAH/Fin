@@ -22,51 +22,25 @@ function initStars() {
   if (!canvas || reduced) return;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  let stars = [];
-  let raf = 0;
-  let w = 0;
-  let h = 0;
-  function resize() {
+  function draw() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    w = canvas.clientWidth;
-    h = canvas.clientHeight;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#e8e8ec";
     const count = Math.round(w * h / 9e3);
-    stars = Array.from({ length: count }, () => ({
-      x: Math.random() * w,
-      y: Math.random() * h,
-      r: Math.random() * 1.1 + 0.3,
-      base: Math.random() * 0.5 + 0.15,
-      amp: Math.random() * 0.3,
-      speed: Math.random() * 0.9 + 0.25,
-      phase: Math.random() * Math.PI * 2,
-      drift: Math.random() * 8e-3 + 2e-3
-    }));
-  }
-  function frame(t) {
-    ctx.clearRect(0, 0, w, h);
-    for (const s of stars) {
-      const twinkle = s.base + s.amp * Math.sin(s.phase + t * 1e-3 * s.speed);
-      ctx.globalAlpha = Math.max(0.05, Math.min(1, twinkle));
-      ctx.fillStyle = "#e8e8ec";
+    for (let n = 0; n < count; n += 1) {
+      ctx.globalAlpha = Math.random() * 0.5 + 0.15;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.arc(Math.random() * w, Math.random() * h, Math.random() * 1.1 + 0.3, 0, Math.PI * 2);
       ctx.fill();
-      s.y -= s.drift;
-      if (s.y < -2) s.y = h + 2;
     }
     ctx.globalAlpha = 1;
-    if (t < 5e3) raf = requestAnimationFrame(frame);
   }
-  resize();
-  window.addEventListener("resize", () => {
-    resize();
-    cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(frame);
-  }, { passive: true });
-  raf = requestAnimationFrame(frame);
+  draw();
+  window.addEventListener("resize", draw, { passive: true });
 }
 function showNotice(message) {
   const el = document.getElementById("auth-notice");
@@ -122,7 +96,7 @@ async function signInLocally() {
     }
   }
 }
-const SHOW_LOCAL_LOGIN = false;
+const SHOW_LOCAL_LOGIN = true;
 async function start() {
   initStars();
   const config = await loadConfig();

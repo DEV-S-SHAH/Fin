@@ -2,7 +2,7 @@
 
 Manages background ingestion tasks using a bounded ThreadPoolExecutor,
 prevents duplicate in-flight or already-staged runs, and performs atomic
-file writes without locking the live LadybugDB instance.
+file writes without locking the live graph.
 """
 
 from __future__ import annotations
@@ -82,9 +82,10 @@ class BackgroundIngestQueue:
                     if status == "staged":
                         # Was being extracted when process died; treat as in-flight
                         self.in_flight_tickers.add(ticker)
-                except (json.JSONDecodeError, OSError):
-                    # Corrupt or unreadable; ignore and let normal logic handle it
-                    pass
+                except (ValueError, OSError, AttributeError):
+                    # Corrupt or unreadable. This runs at import, so one bad
+                    # file must not stop the server; the ticker can be retried.
+                    log.warning("ignoring unreadable staging file %s", staging_file.name)
 
     def begin_shutdown(self) -> None:
         """Stop accepting new work. Idempotent, so a second signal is safe.
@@ -122,7 +123,7 @@ class BackgroundIngestQueue:
             last_record = json.loads(lines[-1])
             status = last_record.get("status")
             return status == "extracted"
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError, AttributeError):
             return False
 
     def enqueue_coldstart_sync(

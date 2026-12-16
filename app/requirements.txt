@@ -1,5 +1,5 @@
-psycopg[binary]>=3.2
-pixeltable-pgserver>=0.7   # PostgreSQL + pgvector installed by pip: no Docker
+neo4j>=6.0         # Bolt driver for HydraDB, where the records are stored
+numpy>=2.0
 fastembed>=0.9
-liteparse>=2.23            # fast PDF parsing and OCR
+liteparse>=2.23     # fast PDF parsing and OCR
 python-docx>=1.2

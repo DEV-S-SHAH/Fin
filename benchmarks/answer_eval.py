@@ -5,7 +5,7 @@ Why in-process
 --------------
 ``sandbox_engine.qa_eval`` asks a running server, and a run with no reachable
 model scores nothing. This harness calls the same code paths directly against
-the LadybugDB file, so the parts of the system that do not need a model are
+the built graph, so the parts of the system that do not need a model are
 measured on every run, and the part that does is measured by its ceiling:
 
 * **resolver**   -- ``fact_resolver.resolve_fact_answer``: deterministic answers,
@@ -260,7 +260,7 @@ def render(answer: dict, extraction: dict) -> str:
         "# Answering & Extraction Strategy Evaluation",
         "",
         f"- Questions: **{s['questions']}** ({s['positives']} with ground truth, {s['negatives']} negative controls), "
-        "from `sandbox_engine/qa_eval.QUESTIONS`, run in-process against `data/sandbox.lbug`.",
+        "from `sandbox_engine/qa_eval.QUESTIONS`, run in-process against the built graph.",
         "- No model was reachable for this run, so model-path *answers* are not scored; their ceiling (is the "
         "answer in the evidence the model would see?) is.",
         "",

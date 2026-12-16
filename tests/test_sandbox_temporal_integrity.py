@@ -80,9 +80,9 @@ class TestTemporalQueryFilters(unittest.TestCase):
 
     def test_routing_includes_temporal_filters(self):
         from sandbox_engine.router import route_query
-        import ladybug as lb
+        from tests import graphfix as lb
         from sandbox_engine.buffer import StageBuffer
-        from sandbox_engine.loader import BulkLoader
+        from sandbox_engine import memory_graph
         from sandbox_engine.parser import FilingParser
         import tempfile
         
@@ -92,13 +92,12 @@ class TestTemporalQueryFilters(unittest.TestCase):
         
         with tempfile.TemporaryDirectory() as tmpdir:
             staging = Path(tmpdir) / 'staging'
-            db_path = Path(tmpdir) / 'test.lbug'
+            db_path = Path(tmpdir) / 'test.db'
             
-            with BulkLoader(str(db_path)) as loader:
-                buffer = StageBuffer(staging)
-                buffer.add_result(result)
-                buffer.spill()
-                loader.load(buffer)
+            buffer = StageBuffer(staging)
+            buffer.add_result(result)
+            buffer.spill()
+            memory_graph.load_file(buffer, db_path)
             
             db = lb.Database(str(db_path), read_only=True)
             conn = lb.Connection(db)

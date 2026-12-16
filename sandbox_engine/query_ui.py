@@ -1,4 +1,4 @@
-"""GraphRAG Question-Answering & Interactive Explorer for the blueprint LadybugDB.
+"""GraphRAG Question-Answering & Interactive Explorer for the filing graph.
 
 The JSON/SSE API and the question-answering engine behind the browser UI
 (``python -m ui.fingraph``). It serves no page of its own.
@@ -30,6 +30,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import parse_qs, urlparse
+from . import related
 from .scope import normalise_scope
 from .http_limits import (
     BoundedThreadingHTTPServer,
@@ -127,7 +128,7 @@ def default_ui_port() -> int:
 #: waits before SIGKILL, so the common case never reaches the hard kill at all.
 #: Raise it only alongside the supervisor's own timeout, or the process is
 #: SIGKILLed mid-drain and the careful ordering below is worth nothing.
-SHUTDOWN_TIMEOUT = float(env_settings.setting("SHUTDOWN_TIMEOUT", "30"))
+SHUTDOWN_TIMEOUT = env_settings.number("SHUTDOWN_TIMEOUT", 30.0)
 
 #: HTTP resource ceilings, applied to every listener built by ``_listeners``.
 #:
@@ -145,28 +146,28 @@ SHUTDOWN_TIMEOUT = float(env_settings.setting("SHUTDOWN_TIMEOUT", "30"))
 #: request: a stream that writes continuously is not cut off by it. Raising it
 #: weakens the slow-client and idle-connection protections; lowering it below
 #: a real answer time will break normal requests.
-REQUEST_TIMEOUT = float(env_settings.setting("REQUEST_TIMEOUT", "30"))
+REQUEST_TIMEOUT = env_settings.number("REQUEST_TIMEOUT", 30.0)
 
 #: Simultaneous open connections per listener. At ~200 the measured thread cost
 #: of an idle connection is 200 threads' worth of address space, so the default
 #: is generous for a single-user UI and still finite.
-MAX_CONNECTIONS = int(env_settings.setting("MAX_CONNECTIONS", "256"))
+MAX_CONNECTIONS = env_settings.number("MAX_CONNECTIONS", 256)
 
 #: Simultaneous SSE streams. Deliberately below ``MAX_CONNECTIONS``: a stream
 #: pins its thread for as long as the model takes, so if streams could take the
 #: whole pool, ordinary API calls would queue behind them and the UI would look
 #: hung. With this ceiling, a burst of streams costs at most this many threads
 #: and the rest of the pool stays available for normal requests.
-MAX_SSE_CONNECTIONS = int(env_settings.setting("MAX_SSE_CONNECTIONS", "32"))
+MAX_SSE_CONNECTIONS = env_settings.number("MAX_SSE_CONNECTIONS", 32)
 
 #: Hard ceiling on one SSE response. Defaults to ``RAG_TIMEOUT`` because that is
 #: the model call's own bound and nothing shorter can pre-empt it; lowering this
 #: makes a stream emit a truncated-answer event sooner rather than extending it.
-SSE_MAX_SECONDS = float(env_settings.setting("SSE_MAX_SECONDS", str(int(llm_client.RAG_TIMEOUT))))
+SSE_MAX_SECONDS = env_settings.number("SSE_MAX_SECONDS", float(int(llm_client.RAG_TIMEOUT)))
 
 #: Listen backlog. The stdlib default is 5, which refuses a connection burst in
 #: the kernel before the server can answer with a status.
-LISTEN_BACKLOG = int(env_settings.setting("LISTEN_BACKLOG", "128"))
+LISTEN_BACKLOG = env_settings.number("LISTEN_BACKLOG", 128)
 
 
 MAX_BODY = 128 * 1024
@@ -221,6 +222,16 @@ def liveness_payload(service: str) -> dict[str, Any]:
     return payload
 
 
+#: What a reader is told when the graph cannot be read. The detail can carry a
+#: file path, so it goes to the log only.
+GRAPH_FAILURE_MESSAGE = "The knowledge graph could not be read. Try again."
+
+
+def _is_graph_failure(exc: BaseException) -> bool:
+    """True for a graph error, including one the router has wrapped."""
+    return any(isinstance(e, graph_store.GraphError) for e in (exc, exc.__cause__))
+
+
 def readiness_payload(kg: Any, service: str) -> dict[str, Any]:
     """Body for /readyz, plus the boolean the caller turns into a status code.
 
@@ -266,6 +277,11 @@ def readiness_payload(kg: Any, service: str) -> dict[str, Any]:
             log.warning("readiness probe raised: %s", type(exc).__name__)
             readable, detail, latency_ms = False, type(exc).__name__, None
         record("database_readable", readable, detail=detail, latency_ms=latency_ms)
+
+        complete_probe = getattr(kg, "probe_schema", None)
+        if callable(complete_probe) and readable:
+            complete, complete_detail = complete_probe()
+            record("schema_complete", complete, detail=complete_detail)
 
         # Reported separately from the read: the read is what the handle can do,
         # this is whether it is the right handle. A rebuild under a live server
@@ -460,7 +476,10 @@ class _Handler(BaseHTTPRequestHandler):
                 extra={"request_id": request_id} if request_id else {}
             )
             try:
-                self._err(500, f"{type(exc).__name__}: {exc}")
+                if _is_graph_failure(exc):
+                    self._err(503, GRAPH_FAILURE_MESSAGE)
+                else:
+                    self._err(500, f"{type(exc).__name__}: {exc}")
             except Exception:
                 # The socket is already gone; the log line above is all we get.
                 pass
@@ -504,6 +523,8 @@ class _Handler(BaseHTTPRequestHandler):
             hops = _int_param(qs, "hops", 2, minimum=1, maximum=3)
             limit = _int_param(qs, "limit", 250, maximum=500)
             return self._json(self.kg.neighborhood(seeds, hops=hops, limit=limit))
+        if p == "/api/related":
+            return self._json({"links": related.links((qs.get("ticker") or [""])[0])})
         if p == "/api/rag":
             return self._json(llm_client.get_backends().resolve())
         if p == "/api/reports":
@@ -845,10 +866,12 @@ class _Handler(BaseHTTPRequestHandler):
             # turn into a terminal ``done`` with status "truncated".
             raise
         except Exception as exc:
-            self._send_sse("error", {"error": str(exc), "step": "failed"})
+            log.exception("streamed answer failed")
+            message = GRAPH_FAILURE_MESSAGE if _is_graph_failure(exc) else str(exc)
+            self._send_sse("error", {"error": message, "step": "failed"})
             self._send_sse("done", {
                 "status": "error",
-                "error": str(exc),
+                "error": message,
                 "ticker": None,
                 # Timings for the stages that did run before the failure. A
                 # stage that never started is 0.0, not missing, so a client can
@@ -1043,19 +1066,12 @@ def _listeners(
 
 def serve(host: str = "127.0.0.1", port: int | Sequence[int] = 9000,
           open_browser: bool = True, read_only: bool = True,
-          db_path: Path | graph_store.pg_graph.PostgresTarget | None = None) -> None:
+          db_path: Path | graph_store.hydra_graph.HydraTarget | None = None) -> None:
     _configure_logging()
     ports = parse_ports(port)
-    db_path = db_path or graph_store.resolve_db_path()
-    if db_path is None:
-        log.error(
-            "No graph database found. Looked for:\n  %s\n"
-            "Build one from the committed filings first:\n"
-            "  python -m sandbox_engine --reset\n"
-            "then start this server again. To serve a graph from somewhere "
-            "else, pass --db <path>.",
-            "\n  ".join(str(p) for p in graph_store.DB_CANDIDATES),
-        )
+    kg = graph_store.open_graph(db_path, read_only=read_only)
+    if kg is None:
+        log.error("No graph at %s. Build one: python -m sandbox_engine --reset", db_path)
         raise SystemExit(1)
 
     # Build the backend registry here, where the cost is visible at start-up,
@@ -1063,12 +1079,11 @@ def serve(host: str = "127.0.0.1", port: int | Sequence[int] = 9000,
     # the credential files and probes for a local Ollama.
     llm_client.get_backends()
 
-    kg = graph_store.KnowledgeGraph(db_path, read_only=read_only)
+    db_path = kg.path
     handler = type("_BoundHandler", (_Handler,), {"kg": kg})
     servers = _listeners(host, ports, handler)
 
     primary = f"http://{host}:{ports[0]}/"
-    stats = kg.stats()
     print(f"\n{'='*70}")
     print("  GraphRAG Viewer & Question Answering Engine")
     print(f"{'='*70}")
@@ -1076,15 +1091,20 @@ def serve(host: str = "127.0.0.1", port: int | Sequence[int] = 9000,
         suffix = "" if number == ports[0] else "   (same server, same graph)"
         print(f"  Web UI       : http://{host}:{number}/{suffix}")
     print(f"  Database     : {db_path}")
-    print(f"  Schema       : {stats['schema']}")
-    print(f"  Graph Stats  : {stats['nodes']} entities, {stats['edges']} relationships")
-    where = {"nvidia": "NVIDIA NIM", "ollama": "local Ollama"}.get(stats["rag_backend"], "unavailable")
-    print(f"  RAG Model    : {stats['rag_model'] or 'none'} via {where}")
-    print(f"  Why          : {stats['rag_reason']}")
-    if stats["rag_backend"] == "none":
-        print(f"  Answers      : DISABLED. Paste a key in the browser, or run "
-              f"`ollama serve` and `ollama pull {llm_client.OLLAMA_MODEL}`, then re-ask.")
-    print(f"  RAG Timeout  : {llm_client.RAG_TIMEOUT:.0f}s")
+    try:
+        stats = kg.stats()
+    except graph_store.GraphError as exc:
+        print(f"  Graph        : UNAVAILABLE. {exc}")
+    else:
+        print(f"  Schema       : {stats['schema']}")
+        print(f"  Graph Stats  : {stats['nodes']} entities, {stats['edges']} relationships")
+        where = {"nvidia": "NVIDIA NIM", "ollama": "local Ollama"}.get(stats["rag_backend"], "unavailable")
+        print(f"  RAG Model    : {stats['rag_model'] or 'none'} via {where}")
+        print(f"  Why          : {stats['rag_reason']}")
+        if stats["rag_backend"] == "none":
+            print(f"  Answers      : DISABLED. Paste a key in the browser, or run "
+                  f"`ollama serve` and `ollama pull {llm_client.OLLAMA_MODEL}`, then re-ask.")
+        print(f"  RAG Timeout  : {llm_client.RAG_TIMEOUT:.0f}s")
     ceilings = http_limits()
     print(f"  Req Timeout  : {ceilings.request_timeout:.0f}s")
     print(f"  Max Conns    : {ceilings.max_connections} "
@@ -1114,8 +1134,7 @@ def serve(host: str = "127.0.0.1", port: int | Sequence[int] = 9000,
         )
     finally:
         # Belt and braces: serve_until_signalled closes the graph, but if it
-        # raised partway the handle would otherwise be left open, holding
-        # LadybugDB's lock so the next server cannot start.
+        # raised partway the handle would otherwise be left open.
         _safe_close(kg)
     if summary.get("forced"):
         print(
@@ -1129,7 +1148,7 @@ def serve(host: str = "127.0.0.1", port: int | Sequence[int] = 9000,
 def _safe_close(kg: Any) -> None:
     """Close a graph handle if it is still open, never raising.
 
-    ``LadybugDB`` is idempotent enough here, but a second close raising during
+    A second close raising during
     teardown would replace a real error with a confusing one.
     """
     try:
@@ -1142,7 +1161,7 @@ def _main() -> None:
     _configure_logging()
     p = argparse.ArgumentParser(
         prog="python -m sandbox_engine.query_ui",
-        description="GraphRAG Question Answering UI for the Blueprint LadybugDB",
+        description="GraphRAG Question Answering UI for the filing graph",
     )
     p.add_argument("--port", default="9000",
                    help="one port, or several separated by commas -- all served "
@@ -1151,13 +1170,9 @@ def _main() -> None:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--db", type=Path, default=None,
-                   help="Database file to serve. Only needed to serve a "
-                        "different graph than the one found automatically; "
-                        "LadybugDB locks the file, so two servers cannot share "
-                        "one path. For a second port, pass --port instead.")
+                   help="a graph file to serve instead of HydraDB")
     p.add_argument("--read-write", action="store_true",
-                   help="Open the database read-write (takes an exclusive lock, "
-                        "so no other server can share the file)")
+                   help="accepted for compatibility; a server only reads")
     args = p.parse_args()
     try:
         ports = parse_ports(args.port)

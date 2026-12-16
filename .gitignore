@@ -40,7 +40,8 @@ venv/
 web/.vite/
 web/dist/
 
-# LadybugDB ephemeral files
+# Database files from older builds
+*.lbug
 *.lbug.wal
 *.lbug.tmp
 backups/
@@ -49,7 +50,7 @@ backups/
 data/cache/
 
 # Runtime data directory (FINGRAPH_DATA_DIR default: ./data)
-# Holds the built LadybugDB, concept registry, reports, staging spill and
+# Holds the built graph, concept registry, reports, staging spill and
 # checkpoints. Rebuild it with `python -m sandbox_engine --reset`.
 /data/
 

@@ -22,6 +22,7 @@ from .observability import (
     get_request_id,
     record_ollama_probe,
 )
+from . import deadline
 from . import env_settings
 
 log = logging.getLogger("graphrag_ui")
@@ -58,7 +59,7 @@ RAG_BACKEND = env_settings.setting("RAG_BACKEND", "auto").lower()
 #: of its own, so this is the only thing standing between a slow answer and a
 #: dropped connection -- "Failed to fetch" in the browser, with the request
 #: still running.
-RAG_TIMEOUT = float(env_settings.setting("RAG_TIMEOUT", "900"))
+RAG_TIMEOUT = env_settings.number("RAG_TIMEOUT", 900.0)
 
 #: How many times a model call may be retried before the failure is reported.
 #: Two, because the hosted endpoint's own failure mode under load is 503
@@ -67,12 +68,12 @@ RAG_TIMEOUT = float(env_settings.setting("RAG_TIMEOUT", "900"))
 #: built with no retries at all. The SDK only retries what is safe to repeat
 #: (connection errors, 408, 409, 429, 5xx), so a malformed request or a
 #: rejected key still fails on the first attempt.
-RAG_RETRIES = int(env_settings.setting("RAG_RETRIES", "2"))
+RAG_RETRIES = env_settings.number("RAG_RETRIES", 2)
 
 #: Ollama defaults to a 4k context, which the retrieved subgraph plus the
 #: instructions can overrun; a truncated prompt loses the tail of the evidence
 #: and the model answers from half a graph.
-RAG_NUM_CTX = int(env_settings.setting("RAG_NUM_CTX", "16384"))
+RAG_NUM_CTX = env_settings.number("RAG_NUM_CTX", 16384)
 
 #: Nemotron's reasoning trace on the main answer call. Off by default: with it
 #: on, the model wrote a long trace over the whole evidence block before the
@@ -84,13 +85,13 @@ RAG_THINKING = env_settings.setting("RAG_THINKING", "0").lower() in {"1", "true"
 #: Output budget for the main answer when thinking is off. The answer format is
 #: a direct sentence plus a few cited bullets, a few hundred tokens; 16k was
 #: sized for a reasoning trace and let a rambling answer run on for a minute.
-RAG_MAX_TOKENS = int(env_settings.setting("RAG_MAX_TOKENS", "1536"))
+RAG_MAX_TOKENS = env_settings.number("RAG_MAX_TOKENS", 1536)
 
 #: Each evidence line the model reads is cut to this many characters (tag,
 #: provenance and Source always kept). Risk-factor prose chunks run to 2k
 #: characters each and were most of the prompt for a one-figure question. The
 #: grader still checks against the full evidence. 0 keeps every line whole.
-RAG_EVIDENCE_LINE_CHARS = int(env_settings.setting("RAG_EVIDENCE_LINE_CHARS", "600"))
+RAG_EVIDENCE_LINE_CHARS = env_settings.number("RAG_EVIDENCE_LINE_CHARS", 600)
 
 #: Probing a server that is not running is a refused connection, not a hang, so
 #: the deadline only bounds a wedged one. Thirty seconds is short enough that
@@ -490,6 +491,9 @@ def stream_answer(
     reasoning: list[str] = []
     finish: str | None = None
     for chunk in client.chat.completions.create(**{**request, "stream": True}):
+        # The client's timeout is per read, so a trickling reply needs this.
+        if deadline.expired():
+            raise TimeoutError("the question ran out of time before the answer was finished")
         choices = getattr(chunk, "choices", None) or []
         if not choices:
             continue
@@ -520,6 +524,20 @@ def stream_answer(
                           clock() - started)
 
 
+def call_limits(backend: str, timeout: float, retries: int) -> "tuple[float, int]":
+    """Per-attempt ``(timeout, retries)`` that fit in the question's deadline.
+
+    A local server that timed out would only time out again, so it is not
+    retried and each attempt may use all the time there is.
+    """
+    if backend == "ollama":
+        retries = 0
+    left = deadline.remaining()
+    if left == float("inf"):
+        return timeout, retries
+    return max(1.0, min(timeout, left / (retries + 1))), retries
+
+
 def model_client(
     timeout: float | None = None, retries: int | None = None,
 ) -> "tuple[Any, str, dict[str, Any] | None] | None":
@@ -538,9 +556,10 @@ def model_client(
         from openai import OpenAI
 
         api_key, base_url = get_backends().credentials(state["backend"])
-        client = OpenAI(base_url=base_url, api_key=api_key,
-                        timeout=RAG_TIMEOUT if timeout is None else min(RAG_TIMEOUT, timeout),
-                        max_retries=RAG_RETRIES if retries is None else retries)
+        per_try, tries = call_limits(
+            state["backend"], RAG_TIMEOUT if timeout is None else min(RAG_TIMEOUT, timeout),
+            RAG_RETRIES if retries is None else retries)
+        client = OpenAI(base_url=base_url, api_key=api_key, timeout=per_try, max_retries=tries)
     except Exception as exc:
         log.warning("model client could not be built: %s", exc)
         return None
@@ -574,7 +593,7 @@ def complete(system: str, user: str, *, timeout: float, max_tokens: int,
 
 
 #: One research-agent turn. Shorter than RAG_TIMEOUT: a run makes many turns.
-AGENT_TIMEOUT = float(env_settings.setting("FINGRAPH_AGENT_TIMEOUT", "120"))
+AGENT_TIMEOUT = env_settings.number("FINGRAPH_AGENT_TIMEOUT", 120.0)
 #: The quicker model specialists use; empty means the main model.
 AGENT_MODEL = env_settings.setting("FINGRAPH_AGENT_MODEL", "")
 

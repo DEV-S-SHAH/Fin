@@ -15,6 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, NamedTuple, Optional
 
+from .. import deadline as question_limit
 from ..provenance import Evidence
 from . import specs, tools
 from .evidence import Ledger
@@ -115,7 +116,7 @@ def run_research(
     ctx = tools.Context(kg, ticker, ledger, filters or {})
     team, skills = specs.load("agents"), specs.load("skills")
     reports: dict[str, str] = {}
-    deadline = time.monotonic() + _BUDGET_SECONDS
+    deadline = time.monotonic() + question_limit.remaining(_BUDGET_SECONDS)
 
     def specialist(spec: specs.Spec, task: str) -> str:
         return _loop(

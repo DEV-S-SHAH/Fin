@@ -1,7 +1,7 @@
 """Read access to the graph: schema translation, connection pool, queries.
 
-The graph is a LadybugDB file, or PostgreSQL when ``FINGRAPH_GRAPH=postgres``
-(:mod:`sandbox_engine.pg_graph`). Queries are Cypher either way.
+The graph is stored in HydraDB (:mod:`sandbox_engine.hydra_graph`). It is copied
+into memory when opened and queried there with Cypher (:mod:`sandbox_engine.memory_graph`).
 """
 
 from __future__ import annotations
@@ -14,9 +14,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-import ladybug as lb
 from .buffer import NODE_TABLES, REL_TABLES
-from .config import FINGRAPH_DATA_DIR
 from .retrieval import (  # noqa: F401  (re-exported: callers and tests import these from here)
     Retrieval, Retriever, _bound_metric_periods, _is_overview_question, _names_issuer,
     _owned_risk_ids, _period_label, _prune_filings, _segment_name_matches,
@@ -27,24 +25,19 @@ from .shutdown import (
     is_mutation,
 )
 from . import env_settings
+from . import hydra_graph
+from . import memory_graph
 from . import llm_client
-from . import pg_graph
 
 log = logging.getLogger("graphrag_ui")
-# The graph this UI serves, built by ``python -m sandbox_engine --reset``.
-#
-# The Cypher below is written against the blueprint schema (FinancialMetric.
-# metric_id, Segment.segment_id, DISAGGREGATED_BY and so on). That schema is
-# translated on the way out by ``detect_schema``/``translate_for_engine`` when
-# the database turns out to be the engine schema, so the two differ in
-# vocabulary but not in meaning.
-#
-# Priority order: persistent data dir (survives restarts) first, then the
-# legacy _run location. The persistent path is the authoritative location.
-DB_CANDIDATES = (
-    FINGRAPH_DATA_DIR / "sandbox.lbug",
-    env_settings.HERE / "_run" / "sandbox.lbug",
-)
+
+
+class GraphError(RuntimeError):
+    """The graph could not be read. Never to be shown as "no data"."""
+
+
+class GraphBusy(GraphError):
+    """No graph connection came free in time."""
 
 
 # ── Schema translation ────────────────────────────────────────────────────────
@@ -187,27 +180,23 @@ def detect_schema(kg_execute) -> str:
     return "blueprint"
 
 
-def resolve_db_path() -> Path | pg_graph.PostgresTarget | None:
-    """The graph to serve: PostgreSQL if selected, else the first database file on disk.
+def graph_target() -> Path | hydra_graph.HydraTarget:
+    """Where the graph is: HydraDB, unless ``FINGRAPH_GRAPH_FILE`` names a graph file."""
+    named = env_settings.setting("FINGRAPH_GRAPH_FILE")
+    return Path(named) if named else hydra_graph.selected()
 
-    Priority order:
-    1. Persistent data directory (FINGRAPH_DATA_DIR/sandbox.lbug) -- the
-       authoritative LadybugDB that survives restarts.
-    2. Legacy _run/sandbox.lbug -- for backwards compatibility.
 
-    The databases are build artefacts and are not in version control, so on a
-    fresh clone none of them exist yet and a hard-coded path would abort the
-    server with nothing to act on. Resolving here means a clone that *has* run
-    the pipeline starts, and one that has not gets told exactly which command
-    to run.
-    """
-    postgres = pg_graph.selected()
-    if postgres is not None:
-        return postgres
-    for candidate in DB_CANDIDATES:
-        if candidate.is_file():
-            return candidate
-    return None
+def resolve_db_path() -> Path | hydra_graph.HydraTarget | None:
+    """The graph to serve, or ``None`` for a named graph file that is not there."""
+    target = graph_target()
+    return None if isinstance(target, Path) and not target.is_file() else target
+
+
+def load_graph(source: Any, target: Path | hydra_graph.HydraTarget) -> dict[str, Any]:
+    """Add rows (a ``StageBuffer`` or rows per table) to *target*; stored rows are left alone."""
+    if isinstance(target, hydra_graph.HydraTarget):
+        return hydra_graph.load(source, target)
+    return memory_graph.load_file(source, target)
 
 
 # ---------------------------------------------------------------------------
@@ -327,18 +316,15 @@ def run_report(kg: KnowledgeGraph, report_id: str) -> dict:
     rpt = next((r for r in CANNED_REPORTS if r["id"] == report_id), None)
     if rpt is None:
         return {"error": f"Unknown report: {report_id}"}
-    try:
-        rows = kg.execute(rpt["cypher"])
-        return {
-            "id":          rpt["id"],
-            "title":       rpt["title"],
-            "description": rpt["description"],
-            "columns":     rpt["columns"],
-            "rows":        rows,
-            "row_count":   len(rows),
-        }
-    except Exception as exc:
-        return {"error": str(exc), "id": report_id}
+    rows = kg.execute(rpt["cypher"])
+    return {
+        "id":          rpt["id"],
+        "title":       rpt["title"],
+        "description": rpt["description"],
+        "columns":     rpt["columns"],
+        "rows":        rows,
+        "row_count":   len(rows),
+    }
 
 #: Seconds a readiness probe waits for a free connection before giving up. The
 #: probe is on a load balancer's poll interval, so it has to be able to answer
@@ -353,46 +339,39 @@ READINESS_LOCK_TIMEOUT = 1.0
 #: on this graph, that lock was 94.7% of wall clock while the model call was
 #: under 11%.
 #:
-#: Four matches LadybugDB's own ``AsyncConnection`` default, and is deliberately
-#: small: it bounds concurrent statements, not throughput. Raise it only with a
-#: measurement, because each extra connection is another native handle.
-#: A read-write handle ignores this and stays at one, since only one write
-#: transaction may be open at a time.
-GRAPH_QUERY_SLOTS = int(env_settings.setting("GRAPH_QUERY_SLOTS", "4"))
+#: Small on purpose: it bounds concurrent statements, and each takes about a
+#: millisecond on the in-memory copy.
+GRAPH_QUERY_SLOTS = env_settings.number("GRAPH_QUERY_SLOTS", 4)
+
+#: Seconds one statement may run, and seconds a query waits for a free
+#: connection. Without both, a few stuck statements hold every slot and every
+#: later request hangs. The slowest statement on the sample graph takes 10 ms.
+GRAPH_QUERY_TIMEOUT = env_settings.number("GRAPH_QUERY_TIMEOUT", 15.0)
+GRAPH_QUERY_WAIT = env_settings.number("GRAPH_QUERY_WAIT", 10.0)
 
 
 # ── Database Layer ────────────────────────────────────────────────────────────
 
+class _Slot:
+    """One pool slot over the shared in-memory graph."""
+
+    def __init__(self, database: memory_graph.Database) -> None:
+        self.execute = database.execute
+
+    def close(self) -> None:
+        """The graph is closed by its owner, not by a slot."""
+
+
 class ConnectionPool:
-    """A bounded set of LadybugDB connections handed out one query at a time.
+    """A bounded set of connections handed out one query at a time.
 
-    Why more than one connection is safe, stated once: LadybugDB's own
-    ``Connection`` documents that it expects multi-threaded callers and guards
-    the per-connection state that needs guarding. From ``ladybug/connection.py``,
-    on preparing a statement:
-
-        Serializes prepare / bind / execute on a single connection so that the
-        cached entry's mutable bound state cannot be torn by concurrent callers
-        (multi-threaded users or AsyncConnection's thread-pool). [...] The C++
-        side has its own ``mtx`` around ``executeWithParams``.
-
-    So the guard this class replaces was protecting nothing LadybugDB does not
-    already protect. What one connection *cannot* do is run two queries at once,
-    because that ``mtx`` is per connection -- which is the whole reason for the
-    pool rather than merely dropping the lock.
-
-    Connections are created lazily up to ``max_size`` and returned to an idle
-    stack, so a server that only ever answers one question at a time never pays
-    for handles it does not use. ``acquire`` with a timeout is what lets
-    readiness answer "busy" instead of queueing.
+    ``acquire`` with a timeout is what lets readiness answer "busy" instead of
+    queueing behind slow questions.
     """
 
-    def __init__(self, database: Any, max_size: int, max_threads: int = 4,
-                 connect: Any = None) -> None:
-        self._database = database
-        self._connect = connect
+    def __init__(self, database: Any, max_size: int, connect: Any = None) -> None:
+        self._connect = connect or (lambda: _Slot(database))
         self._max_size = max(1, int(max_size))
-        self._max_threads = max(1, int(max_threads))
         self._condition = threading.Condition()
         self._idle: list[Any] = []
         self._made = 0
@@ -411,7 +390,7 @@ class ConnectionPool:
     def acquire(self, timeout: float | None = None) -> Any | None:
         """Check out a connection, or return ``None`` if none frees up in time.
 
-        ``timeout=None`` waits indefinitely, which is what a request wants.
+        ``timeout=None`` waits indefinitely; :meth:`slot` never asks for that.
         """
         deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
         with self._condition:
@@ -431,9 +410,7 @@ class ConnectionPool:
         # the condition. A failure has to give the slot back, or a transient
         # error would permanently shrink the pool.
         try:
-            if self._connect is not None:
-                return self._connect()
-            return lb.Connection(self._database, num_threads=self._max_threads)
+            return self._connect()
         except Exception:
             with self._condition:
                 self._made -= 1
@@ -468,11 +445,14 @@ class ConnectionPool:
 
     @contextlib.contextmanager
     def slot(self, timeout: float | None = None):
-        """Borrow a connection for one query, closing it if it turns out broken."""
-        connection = self.acquire(timeout=timeout)
+        """Borrow a connection for one query, closing it if it turns out broken.
+
+        Raises :class:`GraphBusy` after ``GRAPH_QUERY_WAIT`` (or *timeout*).
+        """
+        wait = GRAPH_QUERY_WAIT if timeout is None else timeout
+        connection = self.acquire(timeout=wait)
         if connection is None:
-            yield None
-            return
+            raise GraphBusy(f"no graph connection came free in {wait:g}s")
         healthy = True
         try:
             yield connection
@@ -487,72 +467,27 @@ class ConnectionPool:
 
 
 class KnowledgeGraph:
-    def __init__(
-        self,
-        db_path: Path | pg_graph.PostgresTarget,
-        read_only: bool = True,
-        buffer_pool_size: int | None = None,
-        max_num_threads: int | None = None,
-    ):
-        # Read-only by default: this UI never writes, and LadybugDB takes an
-        # exclusive lock on a read-write handle, so a read-write open makes a
-        # second server on another port fail to start at all.
+    def __init__(self, db_path: Path | hydra_graph.HydraTarget, read_only: bool = True):
+        """Open the HydraDB graph, or a graph file written by ``memory_graph``."""
         #: Set by begin_shutdown(); see that method for why a read-only server
         #: needs a write guard at all.
         self.sealed = False
-        if isinstance(db_path, pg_graph.PostgresTarget):
-            # Always read-only: PostgreSQL is written by the build, not by a server.
-            self.path, self.read_only, self.schema = db_path, True, "engine"
-            self.db = pg_graph.Database(db_path)
-            self.pool = ConnectionPool(self.db, GRAPH_QUERY_SLOTS, connect=self.db.connect)
-            return
-        self.path = Path(db_path)
-        if buffer_pool_size is None:
-            raw_pool = os.environ.get("LADYBUG_BUFFER_POOL_BYTES")
-            if raw_pool:
-                try:
-                    buffer_pool_size = int(raw_pool)
-                except ValueError:
-                    buffer_pool_size = 128 * 1024 * 1024
-            else:
-                buffer_pool_size = 128 * 1024 * 1024
-
-        if max_num_threads is None:
-            raw_threads = os.environ.get("LADYBUG_MAX_THREADS")
-            if raw_threads:
-                try:
-                    max_num_threads = int(raw_threads)
-                except ValueError:
-                    max_num_threads = 4
-            else:
-                max_num_threads = 4
-
-        self.db = lb.Database(
-            str(db_path),
-            read_only=read_only,
-            buffer_pool_size=buffer_pool_size,
-            max_num_threads=max_num_threads,
-        )
-        # A read-write handle is pinned to one connection: LadybugDB allows only
-        # one open write transaction unless `enable_multi_writes` is set, so
-        # fanning queries out there would trade a throughput problem for a
-        # correctness one. Read-only handles -- what this server actually opens
-        # -- have no such conflict.
         self.read_only = read_only
-        self.pool = ConnectionPool(
-            self.db,
-            GRAPH_QUERY_SLOTS if read_only else 1,
-            max_threads=max_num_threads,
-        )
-        # LadybugDB holds the inode it opened. If the file is rebuilt while a
-        # server is running, that handle keeps reading the old inode: every
-        # query still succeeds and every answer is from a database that no
-        # longer exists on disk. The inode is the only part of a file's identity
-        # that a checkpoint cannot change, so freshness is judged on it alone.
-        try:
-            self._inode: int | None = os.stat(self.path).st_ino
-        except OSError:
-            self._inode = None
+        self._inode: int | None = None
+        self._version = ""
+        if isinstance(db_path, hydra_graph.HydraTarget):
+            self.path: Any = db_path
+            with hydra_graph.connect(db_path) as connection:
+                self._version = hydra_graph.version(connection)
+                if not self._version:
+                    raise memory_graph.Unavailable(
+                        f"no graph in {db_path}. Build one: python -m sandbox_engine --reset")
+                self.db = memory_graph.Database(hydra_graph.dump(connection), GRAPH_QUERY_TIMEOUT)
+        else:
+            self.path = Path(db_path)
+            self.db = memory_graph.Database(self.path, GRAPH_QUERY_TIMEOUT)
+            self._inode = os.stat(self.path).st_ino
+        self.pool = ConnectionPool(self.db, GRAPH_QUERY_SLOTS)
         self.schema = detect_schema(self._raw_execute)
 
     def close(self):
@@ -573,25 +508,55 @@ class KnowledgeGraph:
         self.sealed = True
 
     def probe_freshness(self) -> tuple[bool, str]:
-        """Whether the file on disk is still the file this handle opened.
+        """Whether the stored graph is still the one this handle copied.
 
-        ``probe_read`` answers "can this handle query", which a replaced
-        database still passes -- the orphaned inode is perfectly readable and
-        perfectly wrong. This answers the other half, "is it the graph on disk",
-        which is the only version of the question that catches a rebuild landing
-        under a running server. One ``stat``, no query, no lock.
+        ``probe_read`` answers "can this handle query", which an out-of-date copy
+        still passes. A load into HydraDB changes the graph's version; a rebuilt
+        graph file has a new inode. Restarting the server picks up either.
         """
-        if isinstance(self.path, pg_graph.PostgresTarget):
-            return True, "current"  # a rebuild is a transaction; there is no stale file handle
-        if self._inode is None:
-            return False, "path_unstatable"
+        if isinstance(self.path, hydra_graph.HydraTarget):
+            try:
+                with hydra_graph.connect(self.path) as connection:
+                    current = hydra_graph.version(connection)
+            except Exception as exc:  # noqa: BLE001 - the served copy still answers
+                log.warning("could not check the stored graph: %s", type(exc).__name__)
+                return True, "unchecked"
+            return (True, "current") if current == self._version else (False, "replaced_in_store")
         try:
-            current = os.stat(self.path).st_ino
+            current_inode = os.stat(self.path).st_ino
         except OSError:
             return False, "missing_on_disk"
-        if current != self._inode:
+        if current_inode != self._inode:
             return False, "replaced_on_disk"
         return True, "current"
+
+    def probe_schema(self, timeout: float = READINESS_LOCK_TIMEOUT) -> tuple[bool, str]:
+        """Whether every table this graph is served from can be read."""
+        if getattr(self, "_schema_complete", False):
+            return True, "complete"
+        # A blueprint-schema graph has its own tables; detect_schema also falls
+        # back to "blueprint" when it recognises neither, so look for one.
+        tables = ((*NODE_TABLES, *REL_TABLES) if self.schema == "engine" else ("FinancialMetric",))
+        try:
+            connection = self.pool.acquire(timeout=max(0.0, timeout))
+        except Exception as exc:
+            return False, type(exc).__name__
+        if connection is None:
+            return False, "busy"
+        missing = []
+        try:
+            for table in tables:
+                arrow = f"()-[e:{table}]->()" if table in REL_TABLES else f"(e:{table})"
+                try:
+                    connection.execute(f"MATCH {arrow} RETURN count(e)", {})
+                except Exception:  # noqa: BLE001 - the table cannot be served
+                    missing.append(table)
+        finally:
+            self.pool.release(connection)
+        if missing:
+            return False, "missing_tables: " + ", ".join(missing)
+        self._schema_complete = True
+        return True, "complete"
 
     def probe_read(self, timeout: float = READINESS_LOCK_TIMEOUT) -> tuple[bool, str, float]:
         """Ask this handle one bounded question and report whether it answered.
@@ -601,7 +566,7 @@ class KnowledgeGraph:
         turning into load of its own:
 
         * it borrows a connection from the same pool every other request uses,
-          so it cannot open a second handle and contend for LadybugDB's lock;
+          so it cannot open a second handle and open a second connection;
         * it borrows under a deadline, so a fully busy pool yields ``busy``
           rather than a queue -- a balancer needs a fast answer it can act on,
           not a late one. Note this is pool exhaustion, not "some query is
@@ -633,19 +598,24 @@ class KnowledgeGraph:
         try:
             connection.execute("MATCH (n:Company) RETURN count(n)", {})
         except Exception as exc:
+            self.pool.discard(connection)
             # The class name is the entire report. The message can carry a
             # filesystem path or a connection string, and readiness is served
             # without authentication.
             log.warning("readiness probe failed: %s", type(exc).__name__)
             return False, type(exc).__name__, elapsed_ms()
-        finally:
-            self.pool.release(connection)
+        self.pool.release(connection)
         return True, "readable", elapsed_ms()
 
     def _raw_execute(self, cypher: str, params: dict | None = None) -> list[list[Any]]:
-        with self.pool.slot() as connection:
-            res = connection.execute(cypher, params or {})
-            return [list(r) for r in res.get_all()]
+        try:
+            with self.pool.slot() as connection:
+                res = connection.execute(cypher, params or {})
+                return [list(r) for r in res.get_all()]
+        except GraphError:
+            raise
+        except Exception as exc:
+            raise GraphError(f"graph read failed: {exc}") from exc
 
     def execute(self, cypher: str, params: dict | None = None) -> list[list[Any]]:
         """Run *cypher*, translating it first if this is an engine-schema graph.
@@ -682,18 +652,8 @@ class KnowledgeGraph:
         state = llm_client.get_backends().resolve()
         node_tables = ["Company", "Filing", "FinancialMetric", "Segment", "DisclosureEvent", "DocumentChunk"]
         rel_tables = ["SUBMITTED", "REPORTS_METRIC", "DISAGGREGATED_BY", "DISCLOSES_EVENT", "CONTAINS_CHUNK"]
-        counts = {}
-        for t in node_tables:
-            try:
-                counts[t] = self.execute(f"MATCH (n:{t}) RETURN count(n)")[0][0]
-            except Exception:
-                counts[t] = 0
-        rel_counts = {}
-        for r in rel_tables:
-            try:
-                rel_counts[r] = self.execute(f"MATCH ()-[x:{r}]->() RETURN count(x)")[0][0]
-            except Exception:
-                rel_counts[r] = 0
+        counts = {t: self.execute(f"MATCH (n:{t}) RETURN count(n)")[0][0] for t in node_tables}
+        rel_counts = {r: self.execute(f"MATCH ()-[x:{r}]->() RETURN count(x)")[0][0] for r in rel_tables}
         total_nodes = sum(counts.values())
         total_rels = sum(rel_counts.values())
         entity_types = [(t, counts[t]) for t in node_tables if counts[t] > 0]
@@ -732,13 +692,10 @@ class KnowledgeGraph:
         # several issuers renders one identical box per issuer's 10-K. Fetch the
         # filer to break the tie.
         filer: dict[str, str] = {}
-        try:
-            for acc, tick in self.execute(
-                "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) RETURN f.accession_number, c.ticker"
-            ):
-                filer[acc] = tick
-        except Exception:
-            pass
+        for acc, tick in self.execute(
+            "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) RETURN f.accession_number, c.ticker"
+        ):
+            filer[acc] = tick
         for r in self.execute("MATCH (f:Filing) RETURN f.accession_number, f.form_type, f.fiscal_year, f.fiscal_period, f.period_end_date"):
             acc, form, fy, fp, ped = r[0], r[1], r[2], r[3], r[4]
             name = f"{form} FY{fy} ({fp})"
@@ -777,7 +734,7 @@ class KnowledgeGraph:
 
         # Fetch ALL connecting relationships (no seed filtering at query time)
         # Use blueprint schema names; execute() translates for engine schema.
-        # Avoid toString() which doesn't exist in LadybugDB; format in Python instead.
+        # Avoid toString() which ``cypher_sql`` does not support; format in Python instead.
         # Do NOT include relation name as string literal in RETURN (translation replaces it).
         # Instead, use query index to determine relation type.
         queries = [
@@ -793,32 +750,28 @@ class KnowledgeGraph:
 
         seen_edges = set()
         for cql, rel in queries:
-            try:
-                for row in self.execute(cql):
-                    u, v = row[0], row[1]
-                    # Build description from relation type and remaining columns
-                    if rel == "REPORTS_METRIC":
-                        value, currency, period = row[2], row[3], row[4]
-                        desc = f"Reported: value={value:,.2f} {currency or ''}".rstrip()
-                        if period:
-                            desc += f", period={period}"
-                    elif rel == "DISAGGREGATED_BY":
-                        value, period = row[2], row[3]
-                        desc = f"segment value={value:,.2f}, period {period or 'unstated'}"
-                    else:
-                        desc = row[2] if len(row) > 2 else rel
+            for row in self.execute(cql):
+                u, v = row[0], row[1]
+                # Build description from relation type and remaining columns
+                if rel == "REPORTS_METRIC":
+                    value, currency, period = row[2], row[3], row[4]
+                    desc = f"Reported: value={value:,.2f} {currency or ''}".rstrip()
+                    if period:
+                        desc += f", period={period}"
+                elif rel == "DISAGGREGATED_BY":
+                    value, period = row[2], row[3]
+                    desc = f"segment value={value:,.2f}, period {period or 'unstated'}"
+                else:
+                    desc = row[2] if len(row) > 2 else rel
 
-                    if u in all_ents:
-                        nodes_dict[u] = all_ents[u]
-                    if v in all_ents:
-                        nodes_dict[v] = all_ents[v]
-                    edge_key = (u, v, rel)
-                    if edge_key not in seen_edges:
-                        seen_edges.add(edge_key)
-                        edges.append({"source": u, "target": v, "relation": rel, "description": desc})
-            except Exception as e:
-                print(f"DEBUG neighborhood exception: {e}")  # DEBUG
-                continue
+                if u in all_ents:
+                    nodes_dict[u] = all_ents[u]
+                if v in all_ents:
+                    nodes_dict[v] = all_ents[v]
+                edge_key = (u, v, rel)
+                if edge_key not in seen_edges:
+                    seen_edges.add(edge_key)
+                    edges.append({"source": u, "target": v, "relation": rel, "description": desc})
 
         # If seeds provided, extract k-hop subgraph from seeds
         if seed_ids:
@@ -946,3 +899,44 @@ class KnowledgeGraph:
             "nodes": merge_nodes(list(nodes_dict.values())),
             "edges": merge_edges(edges),
         }
+
+
+class UnavailableGraph(KnowledgeGraph):
+    """Stands in for a graph that would not open, so the rest of the server runs.
+
+    Every read raises :class:`GraphError` and ``/readyz`` reports not ready.
+    """
+
+    def __init__(self, db_path: Any, error: BaseException) -> None:
+        self.path, self.read_only, self.schema, self.sealed = db_path, True, "unavailable", False
+        self.error = f"{type(error).__name__}: {error}"
+        self._inode = None
+
+        def refuse() -> Any:
+            raise GraphError(f"the graph did not open: {self.error}")
+
+        self.pool = ConnectionPool(None, 1, connect=refuse)
+
+    def close(self) -> None:
+        self.pool.close()
+
+
+def open_graph(db_path: Path | hydra_graph.HydraTarget | None = None,
+               read_only: bool = True) -> KnowledgeGraph | None:
+    """The graph to serve.
+
+    One that cannot be opened (HydraDB down, nothing built yet, a damaged file)
+    gives an :class:`UnavailableGraph`.
+    """
+    try:
+        db_path = db_path or resolve_db_path()
+        if db_path is None:
+            return None
+        return KnowledgeGraph(db_path, read_only=read_only)
+    except Exception as exc:
+        log.error(
+            "The graph did not open; serving without it until a restart. %s: %s\n"
+            "Start HydraDB with ./run_hydradb.sh, build with "
+            "python -m sandbox_engine --reset, then restart the server.",
+            type(exc).__name__, exc)
+        return UnavailableGraph(db_path, exc)

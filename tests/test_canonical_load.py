@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import ladybug as lb
+from tests import graphfix as lb
 
 from tests.support.graph_fixture import load, make_result, stage
 
@@ -24,7 +24,7 @@ class CanonicalLoadTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.db = self.tmp / "g.lbug"
+        self.db = self.tmp / "g.db"
 
     def test_a_filing_loads_into_the_canonical_tables(self) -> None:
         out = load(self.db, stage(self.tmp, make_result("AAPL", "0000320193")))
@@ -48,17 +48,17 @@ class CanonicalLoadTest(unittest.TestCase):
         load(self.db, stage(self.tmp, make_result("AAPL", "0000320193")))
         item, path, ticker, dim = rows(self.db,
             "MATCH (c:NarrativeChunk) WHERE c.item_code = '1A' "
-            "RETURN c.item_code, c.section_path, c.ticker, size(c.embedding)")[0]
+            "RETURN c.item_code, c.section_path, c.ticker, c.embedding")[0]
         self.assertEqual((item, ticker), ("1A", "AAPL"))
         self.assertEqual(path, "10-K > Item 1A > Risk Factors")
-        self.assertEqual(dim, 256)
+        self.assertEqual(len(dim.split(",")), 256)
 
     def test_reloading_the_same_staging_changes_nothing(self) -> None:
         buffer = stage(self.tmp, make_result("AAPL", "0000320193"))
         first = load(self.db, buffer)
         second = load(self.db, buffer)
         self.assertEqual(first["counts"], second["counts"])
-        self.assertEqual(sum(second["report"].inserted.values()), 0)
+        self.assertEqual(sum(second["report"]["inserted"].values()), 0)
 
     def test_restaging_the_same_filing_changes_nothing(self) -> None:
         load(self.db, stage(self.tmp, make_result("AAPL", "0000320193"), name="a"))
@@ -72,7 +72,7 @@ class CanonicalLoadTest(unittest.TestCase):
                                   make_result("MSFT", "0000789019"), name="b"))
         self.assertEqual(out["counts"]["Company"], 2)
         self.assertEqual(out["counts"]["NarrativeChunk"], 4)
-        self.assertEqual(out["report"].inserted["Company"], 1)
+        self.assertEqual(out["report"]["inserted"]["Company"], 1)
 
 
 if __name__ == "__main__":
@@ -86,7 +86,7 @@ class ExplainedByTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.db = self.tmp / "g.lbug"
+        self.db = self.tmp / "g.db"
         load(self.db, stage(self.tmp, make_result("AAPL", "0000320193"),
                             make_result("MSFT", "0000789019")))
 

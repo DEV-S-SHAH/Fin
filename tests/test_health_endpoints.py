@@ -15,7 +15,9 @@ backend, reaches for SEC or Yahoo, or opens a second graph handle.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 import os
 import sys
 import tempfile
@@ -29,9 +31,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import ladybug as lb
+from tests import graphfix as lb
 
-from sandbox_engine import ddl, query_ui
+from sandbox_engine import query_ui
 from sandbox_engine import graph_store
 from sandbox_engine import llm_client
 from sandbox_engine.graph_store import KnowledgeGraph
@@ -164,31 +166,34 @@ class PayloadTests(unittest.TestCase):
                 self.assertNotIn("AUTH_SECRET", blob)
 
 
-_DB_CANDIDATES_SENTINEL = Path("/nonexistent/authoritative/sandbox.lbug")
+_DB_CANDIDATES_SENTINEL = Path("/nonexistent/authoritative/sandbox.db")
 
 
 class ProbeReadTests(unittest.TestCase):
-    """The probe itself, against a real LadybugDB so the query is real."""
+    """The probe itself, against a real graph so the query is real."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="health-probe-")
         self.addCleanup(self._tmp.cleanup)
-        self.path = Path(self._tmp.name) / "probe.lbug"
+        self.path = Path(self._tmp.name) / "probe.db"
 
     def _open_empty_schema(self) -> KnowledgeGraph:
         """A database with the full schema and no rows in it."""
         self._create()
-        ddl.ensure_schema(self._conn)
         self._close()
         return self._open()
 
     def _open_no_schema(self) -> KnowledgeGraph:
-        """A valid database that has no graph in it at all.
+        """A file that opens cleanly but holds no usable graph.
 
         This is the shape Phase 0 found a live server holding: a handle that
-        opens cleanly, answers nothing useful, and is indistinguishable from a
-        healthy graph unless something actually queries it.
+        opens, answers nothing useful, and is indistinguishable from a healthy
+        graph unless something actually queries it.
         """
+        self.path.unlink(missing_ok=True)
+        with contextlib.closing(sqlite3.connect(self.path)) as raw:
+            raw.execute("CREATE TABLE Company (unrelated TEXT)")
+            raw.commit()
         return self._open()
 
     def _create(self) -> None:
@@ -282,7 +287,8 @@ class ProbeReadTests(unittest.TestCase):
         # the authoritative graph, least of all a read-only handle.
         kg = self._open_empty_schema()
         kg.probe_read()
-        self.assertTrue(kg.db.read_only)
+        with self.assertRaises(sqlite3.OperationalError):
+            kg.db.sql("DELETE FROM Company")
 
     def test_freshness_is_current_while_the_file_is_untouched(self):
         kg = self._open_empty_schema()
@@ -386,11 +392,11 @@ class EndpointTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="health-http-")
         self.addCleanup(self._tmp.cleanup)
-        path = Path(self._tmp.name) / "http.lbug"
+        path = Path(self._tmp.name) / "http.db"
         db = lb.Database(str(path))
         conn = lb.Connection(db)
         try:
-            ddl.ensure_schema(conn)
+            pass
         finally:
             conn.close()
             db.close()
@@ -494,7 +500,7 @@ class EndpointTests(unittest.TestCase):
 
     def test_health_endpoints_open_no_second_graph_handle(self):
         # /api/company opens its own KnowledgeGraph per request. A probe that
-        # did the same would contend for LadybugDB's exclusive lock on every
+        # did the same would open a second connection on every
         # poll and could evict the live server.
         calls = []
         original_init = KnowledgeGraph.__init__
@@ -531,11 +537,11 @@ class FinGraphEndpointTests(unittest.TestCase):
         self.fg = fg
         self._tmp = tempfile.TemporaryDirectory(prefix="health-next-")
         self.addCleanup(self._tmp.cleanup)
-        path = Path(self._tmp.name) / "next.lbug"
+        path = Path(self._tmp.name) / "next.db"
         db = lb.Database(str(path))
         conn = lb.Connection(db)
         try:
-            ddl.ensure_schema(conn)
+            pass
         finally:
             conn.close()
             db.close()
@@ -594,7 +600,7 @@ class ConfigTests(unittest.TestCase):
         # The path is resolved once at startup and never re-read, so a path that
         # has since been deleted must not turn readiness into a file-exists test.
         payload = query_ui.readiness_payload(_GraphStub(), "svc")
-        self.assertNotIn(str(graph_store.DB_CANDIDATES[0]), json.dumps(payload))
+        self.assertNotIn(str(_DB_CANDIDATES_SENTINEL), json.dumps(payload))
         self.assertTrue(payload["ready"])
 
     def test_probe_timeout_is_configurable_and_non_negative(self):

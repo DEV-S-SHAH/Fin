@@ -106,6 +106,7 @@ class ChatView {
     const view = new AnswerView({
       onCite: this.handlers.onCite,
       onPick: this.handlers.onPick,
+      onProof: this.handlers.onProof,
       panels,
       counts,
       compact: true
@@ -115,12 +116,10 @@ class ChatView {
       el("div", { class: "msg msg--bot" }, [
         working,
         answerHost,
-        actions,
-        panels.provenance,
-        panels.trace
+        actions
       ])
     ]);
-    const t = { turn, view, panels, counts, actions, meta, working, question, text: "", open: null };
+    const t = { turn, view, panels, counts, actions, meta, working, question, text: "", res: null };
     this.#buildActions(t);
     this.current = t;
     this.thread.append(turn);
@@ -148,6 +147,7 @@ class ChatView {
     const t = this.current;
     t.text = res.text || res.answer || "";
     t.view.render(res);
+    t.res = res;
     if (!t.working.firstChild) ThinkingView.fromResult(t.working, { question: t.question, ...res });
     const seconds = res.elapsed_sec ?? (res.latency_ms ? res.latency_ms / 1e3 : null);
     t.meta.textContent = seconds ? `${seconds.toFixed(1)}s` : "";
@@ -163,12 +163,18 @@ class ChatView {
   openDetail(name) {
     if (!this.current) return;
     if (name === "sources") {
+      const button2 = this.current.panels.answer.querySelector(".proofbtn");
+      if (button2) {
+        if (button2.getAttribute("aria-expanded") !== "true") button2.click();
+        return;
+      }
       const foot = this.current.panels.answer.querySelector(".srcfoot");
       if (foot) foot.open = true;
       foot?.scrollIntoView({ block: "nearest" });
       return;
     }
-    this.#toggle(this.current, name, true);
+    const button = this.current.actions.querySelector(`[data-detail="${name}"]`);
+    if (button && !this.current.actions.hidden && button.getAttribute("aria-expanded") !== "true") button.click();
   }
   latestText() {
     return this.current?.text || "";
@@ -182,7 +188,7 @@ class ChatView {
         label,
         t.counts[name] || null
       ]);
-      btn.addEventListener("click", () => this.#toggle(t, name));
+      btn.addEventListener("click", () => t.view.openDetails(t.res, name, btn));
       t.actions.append(btn);
     }
     copy.addEventListener("click", async () => {
@@ -194,15 +200,6 @@ class ChatView {
       }
     });
     t.actions.append(t.meta);
-  }
-  #toggle(t, name, forceOpen = false) {
-    const next = !forceOpen && t.open === name ? null : name;
-    t.open = next;
-    for (const [key] of DETAILS) t.panels[key].hidden = key !== next;
-    for (const btn of t.actions.querySelectorAll("[data-detail]")) {
-      btn.setAttribute("aria-expanded", btn.dataset.detail === next ? "true" : "false");
-    }
-    if (next) t.panels[next].scrollIntoView({ block: "nearest" });
   }
   /* The last turn is at least as tall as the panel (chat.css), so there is
    * always room to bring its question to the top. */

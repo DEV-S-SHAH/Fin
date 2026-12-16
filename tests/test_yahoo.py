@@ -200,7 +200,7 @@ class EndpointTests(_Net):
         out = yahoo.news("AAPL", sleep=lambda s: None)
         self.assertEqual(len(out), 8)
         self.assertEqual(out[0], {"title": "t0", "publisher": "p", "link": "l", "thumbnail": "u",
-                                  "provider_publish_time": 0, "uuid": "0"})
+                                  "provider_publish_time": 0, "uuid": "0", "related_tickers": []})
 
     def test_failures_degrade_to_empty(self):
         self.script(_http_error(404), _http_error(404), _http_error(404))

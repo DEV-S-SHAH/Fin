@@ -4,8 +4,8 @@ Two halves:
 
 * Pure tests on a stub :class:`FactStore` -- query parsing, period selection,
   breakdown detection, and declining when the answer is not unique. No DB.
-* Integration tests against ``data/sandbox.lbug`` (skipped when the file or
-  the ``ladybug`` package is unavailable): ground-truth figures from
+* Integration tests against a graph built from the committed
+  filings: ground-truth figures from
   ``qa_eval``, every answer graded SUPPORTED, and zero evidence from another
   issuer on the known route.
 """
@@ -20,8 +20,10 @@ from sandbox_engine import fact_resolver as fr
 from sandbox_engine.fact_resolver import Fact, FactStore, parse_fact_query
 from sandbox_engine.provenance import Evidence, Source, grade_answer
 
+from tests.support import real_graph
+
 ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / "data" / "sandbox.lbug"
+DB = real_graph.path()
 
 
 def _fact(base, value, end, dur, mid=None, segment="", form="10-K", fid="F1",
@@ -231,7 +233,7 @@ def _live_kg():
         return None
 
 
-@unittest.skipUnless(_live_kg() is not None, "data/sandbox.lbug or ladybug unavailable")
+@unittest.skipUnless(_live_kg() is not None, "no built graph")
 class LiveCorpusTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -59,6 +59,38 @@ function periodOf(src) {
   return src.period_end ? `Period ended ${src.period_end}` : "";
 }
 
+/** The short name on a source chip: "AAPL 10-K FY25". The card it opens has the rest. */
+export function chipName(card) {
+  const period = String(card.period || "").replace(/FY\d{2}(\d{2})/, "FY$1").replace("Period ended ", "");
+  return [card.title, period].filter(Boolean).join(" ");
+}
+
+/* Yahoo hosts other publishers' stories, so their logo comes from their own
+ * site. A publisher not listed here gets its initial. */
+const PUBLISHER_SITES = {
+  "associated press": "apnews.com", afp: "www.afp.com", barchart: "www.barchart.com",
+  "barrons.com": "www.barrons.com", benzinga: "www.benzinga.com", bloomberg: "www.bloomberg.com",
+  cnbc: "www.cnbc.com", fortune: "fortune.com", gurufocus: "www.gurufocus.com",
+  "insider monkey": "www.insidermonkey.com", "investor's business daily": "www.investors.com",
+  marketbeat: "www.marketbeat.com", marketwatch: "www.marketwatch.com", "motley fool": "www.fool.com",
+  reuters: "www.reuters.com", stocktwits: "stocktwits.com", "the wall street journal": "www.wsj.com",
+  zacks: "www.zacks.com",
+};
+
+/** What to draw for one `/api/related` link: the logo is the publisher's, not
+ * the site hosting the story, so several publishers do not all look like Yahoo. */
+export function relatedCard(link) {
+  const url = safeUrl(link?.url);
+  const hosted = link?.kind === "news" && hostOf(url) === "finance.yahoo.com";
+  const site = hosted ? PUBLISHER_SITES[String(link?.publisher || "").trim().toLowerCase()] : "";
+  const home = site ? `https://${site}/` : "";
+  return {
+    url, title: String(link?.title || ""), publisher: String(link?.publisher || ""),
+    meta: [link?.publisher, link?.date].filter(Boolean).join(" · "),
+    host: hosted ? hostOf(home) : hostOf(url), icon: hosted ? iconFor(home) : iconFor(url),
+  };
+}
+
 /** Reported figures are STATED; everything else the retriever tagged is worked out. */
 export function isReported(tag) {
   return !tag || String(tag).toUpperCase() === "STATED";

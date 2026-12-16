@@ -141,7 +141,7 @@ class TestServerIsolation(unittest.TestCase):
             with patch("tools.drain_staging._server_is_reachable", return_value=True):
                 with self.assertRaises(RuntimeError) as ctx:
                     drain(
-                        db_path=Path(td) / "dummy.lbug",
+                        db_path=Path(td) / "dummy.db",
                         staging_dir=staging,
                         archive_dir=archive,
                         force=False,
@@ -159,7 +159,7 @@ class TestServerIsolation(unittest.TestCase):
             # No .jsonl files → drain returns empty result without DB access
             with patch("tools.drain_staging._server_is_reachable", return_value=True):
                 result = drain(
-                    db_path=Path(td) / "dummy.lbug",
+                    db_path=Path(td) / "dummy.db",
                     staging_dir=staging,
                     archive_dir=archive,
                     force=True,
@@ -388,7 +388,7 @@ class TestStatusOnlySkip(unittest.TestCase):
 
             with patch("tools.drain_staging._server_is_reachable", return_value=False):
                 result = drain(
-                    db_path=Path(td) / "dummy.lbug",
+                    db_path=Path(td) / "dummy.db",
                     staging_dir=staging,
                     archive_dir=archive,
                     force=False,
@@ -434,7 +434,7 @@ class TestDryRun(unittest.TestCase):
             with patch("tools.drain_staging._server_is_reachable", return_value=False):
                 with patch("tools.drain_staging._commit_payload_to_db") as mock_commit:
                     result = drain(
-                        db_path=Path(td) / "dummy.lbug",
+                        db_path=Path(td) / "dummy.db",
                         staging_dir=staging,
                         archive_dir=archive,
                         force=False,
@@ -497,7 +497,7 @@ class TestSafeCleanup(unittest.TestCase):
             with patch("tools.drain_staging._server_is_reachable", return_value=False):
                 with patch("tools.drain_staging._commit_payload_to_db", return_value=mock_commit_result):
                     result = drain(
-                        db_path=Path(td) / "dummy.lbug",
+                        db_path=Path(td) / "dummy.db",
                         staging_dir=staging,
                         archive_dir=archive,
                         force=False,
@@ -537,7 +537,7 @@ class TestSafeCleanup(unittest.TestCase):
                     side_effect=RuntimeError("Simulated DB failure"),
                 ):
                     result = drain(
-                        db_path=Path(td) / "dummy.lbug",
+                        db_path=Path(td) / "dummy.db",
                         staging_dir=staging,
                         archive_dir=archive,
                         force=False,
@@ -584,7 +584,7 @@ class TestMultiTickerBatch(unittest.TestCase):
             with patch("tools.drain_staging._server_is_reachable", return_value=False):
                 with patch("tools.drain_staging._commit_payload_to_db", return_value=mock_result):
                     result = drain(
-                        db_path=Path(td) / "dummy.lbug",
+                        db_path=Path(td) / "dummy.db",
                         staging_dir=staging,
                         archive_dir=archive,
                         force=False,

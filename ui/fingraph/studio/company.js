@@ -176,9 +176,12 @@ function renderCompanyIdentity(data) {
   if (!quote) return;
   $q("#company-ticker").textContent = quote.ticker;
   $q("#page-title").textContent = `${quote.ticker} - FinGraph`;
-  $q("#company-name").textContent = fundamentals.description?.split(".")[0] || quote.ticker;
-  $q("#company-exchange").textContent = quote.exchange || "N/A";
-  $q("#company-sector").textContent = fundamentals.sector || "N/A";
+  const company = appState.companies.find((c) => c.ticker === quote.ticker);
+  const name = company?.legal_name || company?.name || quote.ticker;
+  $q("#company-name").textContent = name;
+  $q("#company-ticker").hidden = name === quote.ticker;
+  $q("#company-exchange").textContent = quote.exchange || "Exchange n/a";
+  $q("#company-sector").textContent = fundamentals.sector || "Sector n/a";
   $q("#company-currency").textContent = quote.currency || "USD";
   const select = $q("#ticker-select");
   if (select) select.value = quote.ticker;
@@ -479,7 +482,9 @@ function renderFilings(data) {
   if (!graph_info?.in_graph || !graph_info.filings?.length) {
     table.hidden = true;
     empty.hidden = false;
-    if (countEl) countEl.textContent = "0 filings";
+    const note = empty.querySelector("p");
+    if (note) note.textContent = graph_info?.error || "No filings in graph";
+    if (countEl) countEl.textContent = graph_info?.error ? "unavailable" : "0 filings";
     return;
   }
   table.hidden = false;
@@ -668,7 +673,7 @@ async function init() {
     if (stats.schema) {
       chip.hidden = false;
       chip.textContent = stats.schema;
-      chip.title = `LadybugDB schema: ${stats.schema}`;
+      chip.title = `Graph schema: ${stats.schema}`;
     }
   } catch (err) {
     console.warn("Failed to load initial data:", err);

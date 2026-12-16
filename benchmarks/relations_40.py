@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FinGraph relations: questions about *relationships*, not numbers.
 
-``hard_50`` is all figures and refusals, so a graph that returned the wrong
+The Claude-parity set is mostly figures and refusals, so a graph that returned the wrong
 supplier, the wrong customer, or invented one outright would still score well.
 This suite asks who supplies, buys from, competes with, or threatens the three
 issuers whose 10-Ks are in the graph (Apple, Microsoft, NVIDIA).
@@ -48,7 +48,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from benchmarks.hard_50 import APPLE_TERMS, BASE, Client  # noqa: E402
+from benchmarks.claude_parity.client import BASE, Client  # noqa: E402
+from benchmarks.claude_parity.compare import APPLE_TERMS  # noqa: E402
 
 OUT = ROOT / "benchmarks" / "results"
 TRUTH_PATH = ROOT / "benchmarks" / "relations_40_truth.json"

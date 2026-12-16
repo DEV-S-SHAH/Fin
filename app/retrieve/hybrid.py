@@ -2,32 +2,24 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 
-import psycopg
+import numpy as np
 
 from ..models.embed import Embedder
-from ..store.db import vector_literal
+from ..store.db import Store
 
 _RRF_K = 60
 _POOL = 30
-
-# Any word may match: a natural question rarely has all its words in one passage.
-_KEYWORD = """
-WITH q AS (SELECT replace(plainto_tsquery('english', %(query)s)::text, '&', '|')::tsquery AS terms)
-SELECT c.id FROM chunk c, q
-WHERE c.cik = %(cik)s AND c.words @@ q.terms
-ORDER BY ts_rank_cd(c.words, q.terms, 1) DESC, c.id LIMIT %(pool)s
-"""
-_MEANING = """
-SELECT id FROM chunk WHERE cik = %(cik)s AND embedding IS NOT NULL
-ORDER BY embedding <=> %(vector)s::public.vector, id LIMIT %(pool)s
-"""
+#: Words too common to count as a keyword match.
+_STOPWORDS = frozenset("a an and are as at be by did do does for from had has have how in is it its many "
+                       "of on or that the their this to was were what when which who will with would".split())
 _ROWS = """
 SELECT c.id, c.cik, co.ticker, f.form, f.filed, f.document, c.section, c.kind, c.text, f.url, f.source
-FROM chunk c JOIN filing f ON f.id = c.filing_id JOIN company co ON co.cik = c.cik
-WHERE c.cik = %(cik)s AND c.id = ANY(%(ids)s)
+FROM chunk c JOIN filing f ON f.cik = c.cik AND f.document = c.document JOIN company co ON co.cik = c.cik
+WHERE c.cik = ? AND c.id IN ({})
 """
 
 
@@ -56,25 +48,46 @@ class Hit:
         return "STATED" if self.source == "sec" else "EXTERNAL"
 
 
-def search(conn: psycopg.Connection, cik: str, query: str, *, embedder: Embedder, k: int = 5) -> list[Hit]:
+def _keyword(store: Store, cik: str, query: str) -> list[int]:
+    """Any word may match: a natural question rarely has all its words in one passage."""
+    words = [w for w in re.findall(r"\w+", query.lower()) if w not in _STOPWORDS]
+    if not words:
+        return []
+    return [r[0] for r in store.rows(
+        "SELECT c.id FROM chunk_words JOIN chunk c ON c.id = chunk_words.rowid "
+        "WHERE chunk_words MATCH ? AND c.cik = ? ORDER BY bm25(chunk_words), c.id LIMIT ?",
+        (" OR ".join(f'"{w}"' for w in words), cik, _POOL))]
+
+
+def _meaning(store: Store, cik: str, vector: list[float]) -> list[int]:
+    """Nearest passages by cosine, computed exactly over this company's chunks."""
+    rows = store.rows("SELECT id, embedding FROM chunk WHERE cik = ? AND embedding IS NOT NULL ORDER BY id", (cik,))
+    if not rows:
+        return []
+    matrix = np.array([np.array(r[1].split(","), dtype=np.float32) for r in rows])
+    target = np.asarray(vector, dtype=np.float32)
+    norms = np.linalg.norm(matrix, axis=1) * (np.linalg.norm(target) or 1.0)
+    similarity = matrix @ target / np.where(norms == 0, 1.0, norms)
+    return [rows[i][0] for i in np.argsort(-similarity, kind="stable")[:_POOL]]
+
+
+def search(store: Store, cik: str, query: str, *, embedder: Embedder, k: int = 5) -> list[Hit]:
     """The best *k* passages of company *cik*. Database errors propagate."""
     if not (cik.isdigit() and len(cik) == 10):
         raise ValueError(f"a search must name one company by 10-digit CIK, not {cik!r}")
     if not query.strip():
         return []
-    params = {"cik": cik, "query": query, "pool": _POOL}
-    rankings = {"keyword": [r[0] for r in conn.execute(_KEYWORD, params)]}
-    params["vector"] = vector_literal(embedder.embed_query(query))
-    rankings["meaning"] = [r[0] for r in conn.execute(_MEANING, params)]
+    store.load_passages(cik)
+    rankings = {"keyword": _keyword(store, cik, query), "meaning": _meaning(store, cik, embedder.embed_query(query))}
 
     scores: dict[int, float] = {}
     for ids in rankings.values():
         for rank, chunk_id in enumerate(ids, start=1):
             scores[chunk_id] = scores.get(chunk_id, 0.0) + 1 / (_RRF_K + rank)
     best = sorted(scores, key=lambda i: (-scores[i], i))[:k]
-    rows = {r[0]: r for r in conn.execute(_ROWS, {"cik": cik, "ids": best})}
+    rows = {r[0]: r for r in store.rows(_ROWS.format(", ".join("?" * len(best))), (cik, *best))}
     return [
-        Hit(*rows[i], score=scores[i], matched_by=tuple(name for name, ids in rankings.items() if i in ids),
-            tag=f"E{n}")
+        Hit(*rows[i][:4], date.fromisoformat(rows[i][4]), *rows[i][5:], score=scores[i],
+            matched_by=tuple(name for name, ids in rankings.items() if i in ids), tag=f"E{n}")
         for n, i in enumerate(best, start=1)
     ]

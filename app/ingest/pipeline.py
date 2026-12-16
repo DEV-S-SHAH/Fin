@@ -8,10 +8,8 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
-import psycopg
-
 from ..models.embed import Embedder
-from ..store.db import vector_literal
+from ..store.db import Store, vector_literal
 from .chunk import chunk_filing
 
 #: Bump when chunking changes, so stored filings are rebuilt.
@@ -69,7 +67,7 @@ def _embed_input(company: str, ticker: str, form: str, filed: date, section: str
     return f"{company} ({ticker}) {form} {filed} {section}\n{text}"
 
 
-def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder, *, embed: bool = True) -> int:
+def ingest_filing(store: Store, filing: Filing, embedder: Embedder, *, embed: bool = True) -> int:
     """Chunks written; 0 when the stored copy is already up to date.
 
     With ``embed=False`` the text is searchable by keyword at once and
@@ -78,9 +76,8 @@ def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder, 
     digest = hashlib.sha256(filing.html.encode()).hexdigest()
     fingerprint = f"{PIPELINE_VERSION}:{embedder.name}:{digest}"
     document = Path(filing.path).name
-    held = conn.execute("SELECT fingerprint FROM filing WHERE cik = %s AND document = %s",
-                        (filing.cik, document)).fetchone()
-    if held and held[0] == fingerprint:
+    held = store.rows("SELECT fingerprint FROM filing WHERE cik = ? AND document = ?", (filing.cik, document))
+    if held and held[0][0] == fingerprint:
         return 0
 
     if filing.pages:
@@ -96,46 +93,31 @@ def ingest_filing(conn: psycopg.Connection, filing: Filing, embedder: Embedder, 
         vectors = [vector_literal(v) for v in embedder.embed_documents(
             [_embed_input(filing.company, filing.ticker, filing.form, filing.filed, c.section, c.text)
              for c in chunks])]
-    with conn.transaction():
-        conn.execute(
-            "INSERT INTO company (cik, ticker, name) VALUES (%s, %s, %s) "
-            "ON CONFLICT (cik) DO UPDATE SET ticker = EXCLUDED.ticker, name = EXCLUDED.name",
-            (filing.cik, filing.ticker, filing.company),
-        )
-        conn.execute("DELETE FROM filing WHERE cik = %s AND document = %s", (filing.cik, document))
-        filing_id = conn.execute(
-            "INSERT INTO filing (cik, form, filed, document, fingerprint, source, url) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (filing.cik, filing.form, filing.filed, document, fingerprint, filing.source, filing.url),
-        ).fetchone()[0]
-        with conn.cursor() as cursor:
-            cursor.executemany(
-                "INSERT INTO chunk (filing_id, cik, seq, section, kind, text, embedding) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                [(filing_id, filing.cik, seq, c.section, c.kind, c.text, v)
-                 for seq, (c, v) in enumerate(zip(chunks, vectors, strict=True))],
-            )
+    store.put("company", {"cik": filing.cik, "ticker": filing.ticker, "name": filing.company})
+    store.replace_filing(
+        {"cik": filing.cik, "document": document, "form": filing.form, "filed": filing.filed.isoformat(),
+         "fingerprint": fingerprint, "source": filing.source, "url": filing.url},
+        [{"seq": seq, "section": c.section, "kind": c.kind, "text": c.text, "embedding": v}
+         for seq, (c, v) in enumerate(zip(chunks, vectors, strict=True))])
     return len(chunks)
 
 
-def is_stored(conn: psycopg.Connection, cik: str, document: str, embedder: Embedder) -> bool:
+def is_stored(store: Store, cik: str, document: str, embedder: Embedder) -> bool:
     """True when this filing is loaded by the current pipeline, so it need not be downloaded again."""
-    return conn.execute(
-        "SELECT 1 FROM filing WHERE cik = %s AND document = %s AND starts_with(fingerprint, %s)",
-        (cik, document, f"{PIPELINE_VERSION}:{embedder.name}:"),
-    ).fetchone() is not None
+    prefix = f"{PIPELINE_VERSION}:{embedder.name}:"
+    found = store.rows("SELECT fingerprint FROM filing WHERE cik = ? AND document = ?", (cik, document))
+    return bool(found) and found[0][0].startswith(prefix)
 
 
-def embed_pending(conn: psycopg.Connection, embedder: Embedder, cik: str) -> int:
+def embed_pending(store: Store, embedder: Embedder, cik: str) -> int:
     """Embed this company's chunks that have none yet, a batch at a time. Safe to interrupt and rerun."""
-    rows = conn.execute(
+    store.load_passages(cik)
+    rows = store.rows(
         "SELECT c.id, co.name, co.ticker, f.form, f.filed, c.section, c.text FROM chunk c "
-        "JOIN filing f ON f.id = c.filing_id JOIN company co ON co.cik = c.cik "
-        "WHERE c.cik = %s AND c.embedding IS NULL ORDER BY c.id", (cik,)).fetchall()
+        "JOIN filing f ON f.cik = c.cik AND f.document = c.document JOIN company co ON co.cik = c.cik "
+        "WHERE c.cik = ? AND c.embedding IS NULL ORDER BY c.document, c.seq", (cik,))
     for start in range(0, len(rows), _BATCH):
         batch = rows[start:start + _BATCH]
         vectors = embedder.embed_documents([_embed_input(*row[1:]) for row in batch])
-        with conn.cursor() as cursor:
-            cursor.executemany("UPDATE chunk SET embedding = %s WHERE id = %s",
-                               [(vector_literal(v), row[0]) for row, v in zip(batch, vectors, strict=True)])
+        store.set_embeddings([(row[0], vector_literal(v)) for row, v in zip(batch, vectors, strict=True)])
     return len(rows)

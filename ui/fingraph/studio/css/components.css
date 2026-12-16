@@ -151,7 +151,7 @@
 }
 
 @media (hover: hover) {
-  .btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--border-strong); color: var(--text); translate: 0 -1px; }
+  .btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--border-strong); color: var(--text); }
 }
 
 .btn:active:not(:disabled) { translate: 0 1px; }
@@ -173,7 +173,6 @@
     background: var(--primary-2);
     border-color: var(--primary-2);
     box-shadow: var(--glow-accent);
-    translate: 0 -1px;
   }
 }
 
@@ -541,7 +540,7 @@ mark.hit {
   font-size: var(--text-xs);
   text-align: left;
   line-height: 1.5;
-  transition: all var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 
 @media (hover: hover) {
@@ -603,7 +602,7 @@ mark.hit {
 
 .mixbar { display: flex; height: 5px; border-radius: var(--r-full); overflow: hidden; background: var(--surface-3); }
 
-.mixbar span { display: block; transition: flex-grow var(--dur-slow) var(--ease); }
+.mixbar span { display: block; }
 
 .cite {
   display: inline-flex;
@@ -618,7 +617,7 @@ mark.hit {
   font-weight: 600;
   vertical-align: 1px;
   cursor: pointer;
-  transition: all var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 
 
@@ -724,11 +723,11 @@ mark.hit {
   overflow: hidden;
   opacity: 0;
   visibility: hidden;
-  transform: scale(0.97);
-  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), visibility var(--dur);
 }
 
-.palette.is-open { opacity: 1; visibility: visible; transform: none; }
+.palette.is-open { opacity: 1; visibility: visible; }
+
+#palette-scrim { transition: none; }
 
 .palette__input {
   width: 100%;
@@ -809,6 +808,8 @@ mark.hit {
 .toast--ok { border-left-color: var(--green); }
 
 .toast--bad { border-left-color: var(--red); }
+
+.toast__action { margin-left: auto; align-self: center; }
 
 .toast.is-leaving { animation: toast-out var(--dur) var(--ease) forwards; }
 

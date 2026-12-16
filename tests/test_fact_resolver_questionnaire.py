@@ -1,7 +1,7 @@
 """Fact-resolver behaviours found by the 50-question questionnaire.
 
 Pure tests on a stub FactStore (no DB); the figures are the issuers' own,
-read from data/sandbox.lbug when the questionnaire was written.
+read from the built graph when the questionnaire was written.
 """
 
 from __future__ import annotations

@@ -28,7 +28,7 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from typing import Iterable
 
-from .tier1_clean import _SCRIPT_STYLE_RE, _clean_markup
+from .tier1_clean import _SCRIPT_STYLE_RE, PROSPECTUS_FORMS, _clean_markup
 from .ufgs_extract import extract_sections, item_slice
 
 __all__ = ["ITEM_TITLES", "Passage", "passages_for", "rank_passages", "read_passages", "sentence_hits",
@@ -70,6 +70,27 @@ _FORM_TITLES: dict[str, dict[str, str]] = {
 }
 
 
+#: A prospectus has headings, not Items. Each heading is read as the Item whose
+#: question-priors it shares, so "what are the risks" reaches "Risk Factors".
+_PROSPECTUS_HEADINGS: dict[str, str] = {
+    "prospectus summary": "1", "business": "1", "risk factors": "1A",
+    "management's discussion and analysis of financial condition and results of operations": "7",
+    "summary consolidated financial data": "8", "summary financial data": "8",
+    "selected consolidated financial data": "8", "capitalization": "8", "dilution": "5",
+    "description of capital stock": "5", "use of proceeds": "7", "executive compensation": "1",
+    "legal proceedings": "3", "industry overview": "1", "our business": "1",
+}
+_PROSPECTUS_TITLES: dict[str, str] = {
+    "1": "Business", "1A": "Risk Factors", "3": "Legal Proceedings",
+    "5": "Description of Capital Stock", "7": "Management's Discussion and Analysis",
+    "8": "Financial Data",
+}
+_PROSPECTUS_HEADING_RE = re.compile(
+    r">(?:\s|&#160;|&nbsp;|&#8217;|&rsquo;)*([A-Za-z][A-Za-z '’,&;#0-9-]{3,100}?)(?:\s|&#160;|&nbsp;)*<")
+_PAGE_AFTER = re.compile(r"^\s*\d{1,3}\b")
+_MAX_PROSPECTUS_SLICE = 1_500_000
+
+
 @dataclass(frozen=True)
 class Passage:
     item: str          # "1A"
@@ -79,6 +100,8 @@ class Passage:
 
     @property
     def section(self) -> str:
+        if self.form in PROSPECTUS_FORMS:
+            return _PROSPECTUS_TITLES.get(self.item, "Prospectus")
         title = _FORM_TITLES.get(self.form, {}).get(self.item, "")
         return f"Item {self.item}. {title}".rstrip(". ")
 
@@ -153,9 +176,45 @@ def _passages_of(item: str, raw_slice: str, form: str = "10-K") -> list[Passage]
     return out
 
 
+def _prospectus_passages(raw_html: str, form: str) -> list[Passage]:
+    """Passages of a prospectus, cut at its own section headings (no Item numbers exist).
+
+    A heading counts only as the whole text of an element and not when a page
+    number follows it (a contents entry). Of several headings with one name the
+    longest section is the body, not a cross-reference.
+    """
+    marks: list[tuple[int, str]] = []
+    for m in _PROSPECTUS_HEADING_RE.finditer(raw_html):
+        name = " ".join(html.unescape(m.group(1)).replace("’", "'").lower().split())
+        if name not in _PROSPECTUS_HEADINGS and not (len(name) < 100 and name[:1].isalpha()
+                                                      and name == name.strip() and m.group(1).isupper()):
+            continue
+        after = html.unescape(_TAG_RE.sub(" ", raw_html[m.end():m.end() + 4000])).replace("\xa0", " ")
+        if _PAGE_AFTER.match(after):
+            continue
+        marks.append((m.start(), name))
+    best: dict[str, str] = {}
+    for i, (pos, name) in enumerate(marks):
+        code = _PROSPECTUS_HEADINGS.get(name)
+        if code is None:
+            continue
+        end = next((p for p, n in marks[i + 1:] if n != name and n in _PROSPECTUS_HEADINGS or
+                    (p - pos) > _MAX_PROSPECTUS_SLICE), pos + _MAX_PROSPECTUS_SLICE)
+        piece = raw_html[pos:min(end, pos + _MAX_PROSPECTUS_SLICE)]
+        if len(piece) > len(best.get(code, "")):
+            best[code] = piece
+    out: list[Passage] = []
+    for code, piece in best.items():
+        if len(piece) >= 600:
+            out.extend(_passages_of(code, piece, form))
+    return out
+
+
 def read_passages(raw_html: str, form: str = "10-K") -> list[Passage]:
     """Every passage of the form's narrative Items. ``[]`` when no Item can be located."""
     form = (form or "10-K").strip().upper()
+    if raw_html and form in PROSPECTUS_FORMS:
+        return _prospectus_passages(raw_html, form)
     codes = _ITEMS.get(form, _ITEMS["10-K"])
     if not raw_html:
         return []

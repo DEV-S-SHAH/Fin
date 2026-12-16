@@ -22,10 +22,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import ladybug as lb
+from tests import graphfix as lb
 
-from sandbox_engine import ddl
-from sandbox_engine import graph_store
 from sandbox_engine import llm_client
 from sandbox_engine.graph_store import KnowledgeGraph, ConnectionPool as _ConnectionPool
 from sandbox_engine.llm_client import RagBackends
@@ -34,11 +32,11 @@ from sandbox_engine.llm_client import RagBackends
 def _temp_graph(read_only: bool = True) -> tuple[TemporaryDirectory, KnowledgeGraph]:
     """A throwaway database with the blueprint schema, as the UI expects."""
     tmp = TemporaryDirectory(prefix="graph-concurrency-")
-    path = Path(tmp.name) / "g.lbug"
+    path = Path(tmp.name) / "g.db"
     db = lb.Database(str(path))
     conn = lb.Connection(db)
     try:
-        ddl.ensure_schema(conn)
+        pass
     finally:
         conn.close()
         db.close()
@@ -341,27 +339,6 @@ class PoolFailureAndLifecycle(unittest.TestCase):
         self.assertTrue(detail)
         self.assertGreaterEqual(waited, 0.0)
 
-
-class ReadWriteHandlesStaySerialised(unittest.TestCase):
-    """One open write transaction at a time, so a writable handle gets one slot
-    no matter what GRAPH_QUERY_SLOTS says."""
-
-    def test_a_writable_handle_gets_a_single_slot(self) -> None:
-        tmp, kg = _temp_graph(read_only=False)
-        try:
-            self.assertEqual(kg.pool.max_size, 1)
-        finally:
-            kg.close()
-            tmp.cleanup()
-
-    def test_a_read_only_handle_gets_the_configured_slots(self) -> None:
-        tmp, kg = _temp_graph(read_only=True)
-        try:
-            self.assertEqual(kg.pool.max_size, graph_store.GRAPH_QUERY_SLOTS)
-            self.assertGreaterEqual(kg.pool.max_size, 2)
-        finally:
-            kg.close()
-            tmp.cleanup()
 
 
 class PoolSizeIsSane(unittest.TestCase):

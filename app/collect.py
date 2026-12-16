@@ -13,12 +13,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from typing import Callable
 
-import psycopg
-
 from .ingest.pdf import read_pdf
 from .ingest.pipeline import Filing, ingest_filing, is_stored
 from .models.embed import Embedder
 from .sources import discover, sec, web
+from .store.db import Store
 
 _LIMIT = 6
 _PDF_BYTES = 30_000_000
@@ -51,24 +50,24 @@ def _fetch_and_parse(candidate: discover.Candidate) -> tuple[list[str], date | N
     return read_pdf(data)
 
 
-def _store(conn: psycopg.Connection, company: sec.Company, candidate: discover.Candidate,
+def _store(store: Store, company: sec.Company, candidate: discover.Candidate,
            parsed: tuple[list[str], date | None], embedder: Embedder, trusted: bool) -> int:
     pages, made = parsed
     if not trusted and not names_company(company.name, pages):
         raise ValueError(f"does not name {company.name}, so it is not stored under it")
-    return ingest_filing(conn, Filing(
+    return ingest_filing(store, Filing(
         company.cik, company.ticker, company.name, "PDF", candidate.filed or made or date.today(),
         _document_name(candidate), "".join(pages), pages=tuple(pages), url=candidate.url,
         source="sec" if candidate.origin == "sec" else "web"), embedder, embed=False)
 
 
-def add_url(conn: psycopg.Connection, company: sec.Company, url: str, embedder: Embedder) -> int:
+def add_url(store: Store, company: sec.Company, url: str, embedder: Embedder) -> int:
     """A PDF link the user chose: stored without the company-name check."""
     candidate = discover.Candidate(url, "", "search")
-    return _store(conn, company, candidate, _fetch_and_parse(candidate), embedder, trusted=True)
+    return _store(store, company, candidate, _fetch_and_parse(candidate), embedder, trusted=True)
 
 
-def find_and_add(conn: psycopg.Connection, company: sec.Company, topic: str, embedder: Embedder,
+def find_and_add(store: Store, company: sec.Company, topic: str, embedder: Embedder,
                  report: Callable[[str], None], limit: int = _LIMIT) -> int:
     """Number of new PDFs stored. Each finder and file may fail alone; failures are reported."""
     found: list[discover.Candidate] = []
@@ -91,7 +90,7 @@ def find_and_add(conn: psycopg.Connection, company: sec.Company, topic: str, emb
                 report(f"{running[done]}: {exc}")
 
     wanted = [c for c in discover.rank(found, topic)
-              if not is_stored(conn, company.cik, _document_name(c), embedder)][:limit]
+              if not is_stored(store, company.cik, _document_name(c), embedder)][:limit]
     report(f"found {len(found)} PDF links, reading {len(wanted)} new ones")
     added = 0
     with ThreadPoolExecutor(4) as pool:
@@ -101,7 +100,7 @@ def find_and_add(conn: psycopg.Connection, company: sec.Company, topic: str, emb
             try:
                 # SEC filings and the company's own site are known to be its documents.
                 trusted = candidate.origin == "sec" or discover.on_site(candidate.url, site)
-                chunks = _store(conn, company, candidate, done.result(), embedder, trusted)
+                chunks = _store(store, company, candidate, done.result(), embedder, trusted)
             except (sec.SecError, web.WebError, ValueError) as exc:
                 report(f"skipped {candidate.url}: {exc}")
                 continue

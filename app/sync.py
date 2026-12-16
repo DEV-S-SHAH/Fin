@@ -7,14 +7,14 @@ already stored are never downloaded again.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Callable
-
-import psycopg
 
 from .graph import build as graph
 from .ingest.pipeline import Filing, ingest_filing, is_stored
 from .models.embed import Embedder
 from .sources import sec
+from .store.db import Store
 
 _GOVERNANCE = re.compile(
     r"\b(board|director|meeting|vote|voting|shareholder|stockholder|executive|officer|compensation|"
@@ -37,24 +37,22 @@ def _wanted(topic: str, index: list[sec.FilingRef]) -> list[sec.FilingRef]:
             + latest(4, lambda r: r.form == "8-K"))
 
 
-def find_company(conn: psycopg.Connection, ticker: str) -> sec.Company:
+def find_company(store: Store, ticker: str) -> sec.Company:
     """From the database if known, otherwise from SEC."""
-    rows = conn.execute("SELECT cik, ticker, name FROM company WHERE ticker = %s", (ticker.upper(),)).fetchall()
+    rows = store.rows("SELECT cik, ticker, name FROM company WHERE ticker = ?", (ticker.upper(),))
     if len(rows) == 1:
         return sec.Company(*rows[0])
     found = sec.company(ticker)  # unknown, or a reused ticker: SEC says whose it is now
-    conn.execute(
-        "INSERT INTO company (cik, ticker, name) VALUES (%s, %s, %s) ON CONFLICT (cik) DO NOTHING",
-        (found.cik, found.ticker, found.name))
+    if not store.rows("SELECT 1 FROM company WHERE cik = ?", (found.cik,)):
+        store.put("company", {"cik": found.cik, "ticker": found.ticker, "name": found.name})
     return found
 
 
-def sync(conn: psycopg.Connection, company: sec.Company, question: str, embedder: Embedder,
+def sync(store: Store, company: sec.Company, question: str, embedder: Embedder,
          report: Callable[[str], None]) -> None:
     topic = topic_of(question)
-    fresh = conn.execute(
-        "SELECT 1 FROM checked WHERE cik = %s AND topic = %s AND at > now() - interval '1 day'",
-        (company.cik, topic)).fetchone()
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    fresh = store.rows("SELECT 1 FROM checked WHERE cik = ? AND topic = ? AND at > ?", (company.cik, topic, since))
     if fresh:
         return
     report(f"checking SEC for {company.name} ({topic})")
@@ -62,20 +60,18 @@ def sync(conn: psycopg.Connection, company: sec.Company, question: str, embedder
     complete = True
     for ref in _wanted(topic, index):
         name = f"{ref.form}_{ref.filed}_{ref.document}"
-        if is_stored(conn, company.cik, name, embedder):
+        if is_stored(store, company.cik, name, embedder):
             continue
         url = ref.url(company.cik)
         report(f"reading {ref.form} filed {ref.filed}")
         try:
             html = sec.fetch(url).decode("utf-8", errors="replace")
-            ingest_filing(conn, Filing(company.cik, company.ticker, company.name, ref.form, ref.filed,
+            ingest_filing(store, Filing(company.cik, company.ticker, company.name, ref.form, ref.filed,
                                        name, html, url=url), embedder)
         except (sec.SecError, ValueError) as exc:
             complete = False
             report(f"skipped {ref.form} filed {ref.filed}: {exc}")
     if topic == "governance":
-        complete = graph.build(conn, company.cik, index, report) and complete
+        complete = graph.build(store, company.cik, index, report) and complete
     if complete:  # otherwise try again on the next question
-        conn.execute(
-            "INSERT INTO checked (cik, topic, at) VALUES (%s, %s, now()) "
-            "ON CONFLICT (cik, topic) DO UPDATE SET at = now()", (company.cik, topic))
+        store.mark_checked(company.cik, topic)

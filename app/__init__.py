@@ -1,1 +1,1 @@
-"""Adaptive RAG platform on PostgreSQL: the rebuild described in .scratch/adaptive-rag/spec.md."""
+"""Adaptive RAG platform stored in HydraDB (ADR-0014): the rebuild described in .scratch/adaptive-rag/spec.md."""

@@ -113,7 +113,7 @@ class ChatHistory {
   store;
   /**
    * @param {HTMLElement} host  the list container
-   * @param {{onOpen: (chat) => void, onDelete: (id: string) => void, onReveal?: () => void}} handlers
+   * @param {{onOpen: (chat) => void, onDelete: (id: string) => void, onRestore?: (chat) => void, onReveal?: () => void}} handlers
    * @param {typeof localStore} store  where chats and spaces are kept
    */
   constructor(host, handlers = {}, store = localStore) {
@@ -170,12 +170,25 @@ class ChatHistory {
     this.render();
     this.handlers.onOpen?.(chat);
   }
+  /** Delete at once, and offer to put the chat back where it was. */
   remove(id) {
+    const at = this.chats.findIndex((c) => c.id === id);
+    if (at < 0) return;
+    const chat = this.chats[at];
     this.chats = this.store.saveChats(this.chats.filter((c) => c.id !== id));
     const wasActive = this.activeId === id;
     if (wasActive) this.activeId = null;
     this.render();
     if (wasActive) this.handlers.onDelete?.(id);
+    toast("Chat deleted", "", { label: "Undo", run: () => this.#restore(chat, at, wasActive) });
+  }
+  #restore(chat, at, wasActive) {
+    if (this.chats.some((c) => c.id === chat.id)) return;
+    const chats = [...this.chats];
+    chats.splice(at, 0, chat);
+    this.chats = this.store.saveChats(chats);
+    this.render();
+    if (wasActive && this.activeId === null) this.handlers.onRestore?.(chat);
   }
   /** Give a chat a new title; a blank name keeps the old one. */
   renameChat(id, title) {

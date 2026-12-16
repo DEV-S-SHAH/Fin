@@ -20,7 +20,7 @@ from .filing_passages import passages_for, rank_passages
 from .passage_answer import quote_answer
 from .source_needs import source_need
 from .tier1_fetch import FilingNotFoundError, SECRuntimeFetcher, is_transient
-from .tier1_clean import SectionNotFoundError, clean_and_truncate_section
+from .tier1_clean import PROSPECTUS_FORMS, SectionNotFoundError, clean_and_truncate_section
 from .coldstart_synthesis import ANSWER_SYSTEM_PROMPT as COLDSTART_ANSWER_PROMPT, ColdStartSynthesizer
 from . import sec_facts
 from .answer_outcome import (
@@ -49,11 +49,11 @@ FILING_CACHE_DIR = Path(env_settings.setting(
 ))
 #: The budget for a background warm-up. Nobody waits on it, so it is not held
 #: to the 2.5 s Tier-1 SLA that the request path keeps.
-WARMUP_BUDGET_SECONDS = float(env_settings.setting("COLDSTART_WARMUP_BUDGET", "30"))
-WARMUP_SOCKET_SECONDS = float(env_settings.setting("COLDSTART_WARMUP_SOCKET", "15"))
+WARMUP_BUDGET_SECONDS = env_settings.number("COLDSTART_WARMUP_BUDGET", 30.0)
+WARMUP_SOCKET_SECONDS = env_settings.number("COLDSTART_WARMUP_SOCKET", 15.0)
 #: A warm-up after a section fell past the request cap reads the document
 #: whole (up to this), so the cached copy holds the section.
-WARMUP_MAX_DOCUMENT_BYTES = int(env_settings.setting("COLDSTART_WARMUP_MAX_BYTES", str(64 * 1024 * 1024)))
+WARMUP_MAX_DOCUMENT_BYTES = env_settings.number("COLDSTART_WARMUP_MAX_BYTES", 64 * 1024 * 1024)
 #: Warm-ups in flight at once, across all tickers: each is an EDGAR client
 #: and SEC asks automated clients to stay under ten requests a second.
 MAX_CONCURRENT_WARMUPS = 2
@@ -343,7 +343,7 @@ def coldstart_evidence(
 
 
 #: How much of the fetched filing is offered to a model as citable excerpts.
-COLDSTART_EXCERPTS = int(env_settings.setting("COLDSTART_EXCERPTS", "24"))
+COLDSTART_EXCERPTS = env_settings.number("COLDSTART_EXCERPTS", 24)
 _EXCERPT_CHARS = 700
 
 
@@ -367,6 +367,29 @@ def _filing_excerpts(text: str, limit: int | None = None) -> list[str]:
     if current and len(blocks) < limit:
         blocks.append(current)
     return blocks
+
+
+#: Verbs of a personal investment decision. A company's own buying ("did Meta buy back shares")
+#: is a fact about the company, not a request to decide for the asker.
+_DECISION = re.compile(r"\b(?:buy|buying|sell|selling|invest(?:ing)?|purchase|purchasing)\b", re.I)
+_COMPANY_ACTED = re.compile(r"\b(?:did|does|has|have|had|was|were|will)\b[^?]{0,40}\b(?:buy|sell|purchase|invest)", re.I)
+_DECLINES = re.compile(r"\b(?:cannot|can't|can not|unable to|not able to)\b[^.]{0,60}\b(?:recommend|advise|tell|say|decide|make)", re.I)
+DECISION_PREFACE = ("I can't tell you whether to buy, sell or hold: no analyst's view or SEC filing can stand "
+                    "in for your own goals, time horizon and risk tolerance.")
+
+
+def decision_framing(question: str, text: str) -> str:
+    """*text*, opened by declining when the question asks the answerer to decide for the asker.
+
+    A model is told to open that way but does not always. The sentence is not a
+    claim about the company, so it carries no figure and needs no citation.
+    """
+    if not (_DECISION.search(question or "") and not _COMPANY_ACTED.search(question or "")):
+        return text
+    opening = re.split(r"(?<=[.!?])\s", text.strip(), maxsplit=1)[0]
+    if _DECLINES.search(opening):
+        return text
+    return f"{DECISION_PREFACE}\n\n{text}"
 
 
 def coldstart_answer(
@@ -399,6 +422,11 @@ def coldstart_answer(
                 how = f"Model: {name}"
                 if verified.stripped:
                     how += f" (verifier removed {len(verified.stripped)} ungrounded sentence(s))"
+                framed = decision_framing(question, verified.text)
+                if framed != verified.text:
+                    regraded = grader.grade(framed, refs, question)
+                    if regraded.verdict != REFUSED:
+                        return framed, regraded, how + "; opened by declining to make the decision"
                 return verified.text, verified.graded, how
             why = f"The grader refused {name}'s answer; quoting the filing instead"
     else:
@@ -454,10 +482,16 @@ def _coldstart_gap(context: dict[str, Any], refs: "list[EvidenceRef]", question:
         "**GAP — the fetched filing does not state this.**\n\n"
         f"Question: *{question}*\n\n"
         f"{name} is not in the knowledge graph, so FinGraph fetched {read} from SEC EDGAR. "
-        "None of the text read from it addresses the question, and no model is configured to "
-        "read further, so nothing is stated rather than guessed.\n\n"
-        "**Where this would be found:** the financial statements (Item 8) of the 10-K, which "
-        "the background ingestion of this issuer adds to the graph; ask again once it completes."
+        "None of the text read from it addresses the question, so nothing is stated "
+        "rather than guessed.\n\n"
+        + (
+            "**Where this would be found:** a company this new has filed a prospectus and no 10-K "
+            "yet; its first 10-K or 10-Q will carry the audited statements. The prospectus's "
+            "own risk, business and financial-data sections were searched."
+            if filing and filing.source_form_type.upper() in PROSPECTUS_FORMS else
+            "**Where this would be found:** the financial statements (Item 8) of the 10-K, which "
+            "the background ingestion of this issuer adds to the graph; ask again once it completes."
+        )
     )
 
 
@@ -478,8 +512,8 @@ def facts_cold_start_payload(question: str, routing: Any, timer: Any,
     from . import market_data
 
     kind = market_data.market_kind(question)
-    if route == "KNOWN" and kind:
-        return None   # an issuer in the graph keeps its own market-data handling
+    if route == "KNOWN" and kind and kind != "forecast":
+        return None   # an issuer in the graph keeps its own market-data handling (a forecast has none: refuse it)
     if not routing.ticker or not (kind or sec_facts.is_fact_question(
             question, names=(routing.entity_name or "", routing.ticker))):
         return None

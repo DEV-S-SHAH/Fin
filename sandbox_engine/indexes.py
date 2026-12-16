@@ -1,44 +1,32 @@
-"""Native HNSW and BM25 indexes on ``NarrativeChunk``, and scoped search.
-
-LadybugDB's ``vector`` extension provides the HNSW index on
-``NarrativeChunk.embedding`` and its ``fts`` extension a BM25 index on
-``NarrativeChunk.text``. Both are *derived*: the FTS index is static, so it does
-not see rows loaded after it was built, and neither index accepts a bulk
-``COPY`` while it exists. The loader therefore drops them before a load and
-rebuilds them after (:func:`ensure_indexes` with ``refresh=True``).
+"""Scoped search over ``NarrativeChunk``: BM25 and cosine, fused by rank.
 
 Search is graph-first (ADR-0005, kept by ADR-0007). :func:`search_chunks` takes
 a :class:`~sandbox_engine.scope.CompanyScope` and builds the candidate set by
 traversing ``Company -> Filing -> NarrativeChunk`` for that issuer *before* any
-text ranking. The indexes only order those candidates: a hit outside the scope
-is discarded, and the index is asked for more results until the candidates are
-covered, so a scoped search cannot be starved by another issuer's better match
-and cannot leak it either. A ticker with no ingested text returns ``[]``: the
+text ranking, and only those chunks are read and ranked, so another issuer's
+text cannot be returned. A ticker with no ingested text returns ``[]``: the
 caller reports a GAP, it does not get a nearest neighbour from someone else.
 
+Ranking runs over the candidates in memory; there is no index to build or drop.
 A score is never provenance. :class:`ChunkHit` has no tag; retrieval assigns it.
 """
 
 from __future__ import annotations
 
-import logging
+import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
+
+import numpy as np
 
 from .embedding import Embedder, default_embedder
 from .scope import CompanyScope
 
-__all__ = [
-    "BM25_INDEX", "HNSW_INDEX", "ChunkHit", "drop_indexes", "ensure_indexes",
-    "index_status", "load_extensions", "rrf_fuse", "search_chunks", "search_narrative",
-]
-
-log = logging.getLogger("sandbox_engine.indexes")
+__all__ = ["ChunkHit", "rrf_fuse", "search_chunks", "search_narrative"]
 
 TABLE = "NarrativeChunk"
-BM25_INDEX = "narrative_bm25"
-HNSW_INDEX = "narrative_hnsw"
 #: Reciprocal-rank-fusion constant: damps the gap between rank 1 and rank 2.
 _RRF_K = 60
 _WORD = re.compile(r"[A-Za-z0-9]+")
@@ -57,53 +45,6 @@ class ChunkHit:
     score: float
 
 
-def load_extensions(conn: Any) -> None:
-    """``INSTALL`` (first use only; needs the extension server) and ``LOAD``."""
-    for name in ("fts", "vector"):
-        try:
-            conn.execute(f"LOAD EXTENSION {name}")
-        except Exception:  # noqa: BLE001 - not installed yet
-            conn.execute(f"INSTALL {name}")
-            conn.execute(f"LOAD EXTENSION {name}")
-
-
-def index_status(conn: Any) -> dict[str, bool]:
-    """Which native indexes exist on ``NarrativeChunk``. Never raises."""
-    found: set[str] = set()
-    try:
-        for row in conn.execute("CALL SHOW_INDEXES() RETURN *").get_all():
-            if row[0] == TABLE:
-                found.add(str(row[1]))
-    except Exception:  # noqa: BLE001 - extension not loaded: nothing indexed
-        pass
-    return {"bm25": BM25_INDEX in found, "hnsw": HNSW_INDEX in found}
-
-
-def drop_indexes(conn: Any) -> None:
-    """Drop both indexes if present (a bulk ``COPY`` needs the table unindexed)."""
-    status = index_status(conn)
-    if status["bm25"]:
-        conn.execute(f"CALL DROP_FTS_INDEX('{TABLE}', '{BM25_INDEX}')")
-    if status["hnsw"]:
-        conn.execute(f"CALL DROP_VECTOR_INDEX('{TABLE}', '{HNSW_INDEX}')")
-
-
-def ensure_indexes(conn: Any, refresh: bool = False) -> dict[str, bool]:
-    """Create whichever index is missing; with ``refresh`` rebuild both.
-
-    Idempotent: a second call with ``refresh=False`` does nothing.
-    """
-    load_extensions(conn)
-    if refresh:
-        drop_indexes(conn)
-    status = index_status(conn)
-    if not status["bm25"]:
-        conn.execute(f"CALL CREATE_FTS_INDEX('{TABLE}', '{BM25_INDEX}', ['text'])")
-    if not status["hnsw"]:
-        conn.execute(f"CALL CREATE_VECTOR_INDEX('{TABLE}', '{HNSW_INDEX}', 'embedding')")
-    return index_status(conn)
-
-
 def _candidates(conn: Any, scope: CompanyScope) -> set[str] | None:
     """Chunk ids reachable from the scope's issuers; ``None`` means unscoped."""
     if scope.is_global:
@@ -115,24 +56,6 @@ def _candidates(conn: Any, scope: CompanyScope) -> set[str] | None:
         {"tickers": tickers},
     ).get_all()
     return {str(r[0]) for r in rows}
-
-
-def _count(conn: Any) -> int:
-    return int(conn.execute(f"MATCH (n:{TABLE}) RETURN count(n)").get_all()[0][0])
-
-
-def _ranked(conn: Any, words: str, vector: list[float], n: int) -> tuple[list[str], list[str]]:
-    bm25 = conn.execute(
-        f"CALL QUERY_FTS_INDEX('{TABLE}', '{BM25_INDEX}', $q, top := {int(n)}) "
-        "RETURN node.id, score ORDER BY score DESC",
-        {"q": words},
-    ).get_all()
-    hnsw = conn.execute(
-        f"CALL QUERY_VECTOR_INDEX('{TABLE}', '{HNSW_INDEX}', $v, {int(n)}) "
-        "RETURN node.id, distance ORDER BY distance",
-        {"v": vector},
-    ).get_all()
-    return [str(r[0]) for r in bm25], [str(r[0]) for r in hnsw]
 
 
 def rrf_fuse(rankings: "list[list[str]]", k: int = _RRF_K) -> list[tuple[str, float]]:
@@ -148,44 +71,51 @@ def rrf_fuse(rankings: "list[list[str]]", k: int = _RRF_K) -> list[tuple[str, fl
     return sorted(fused.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
+def _bm25(words: list[str], documents: dict[str, str]) -> list[str]:
+    """Ids with at least one query word, best BM25 score first."""
+    counts = {i: Counter(w.lower() for w in _WORD.findall(text)) for i, text in documents.items()}
+    average = sum(sum(c.values()) for c in counts.values()) / len(counts)
+    scores: dict[str, float] = {}
+    for word in set(words):
+        holding = [i for i, c in counts.items() if word in c]
+        weight = math.log(1 + (len(counts) - len(holding) + 0.5) / (len(holding) + 0.5))
+        for i in holding:
+            tf, length = counts[i][word], sum(counts[i].values())
+            scores[i] = scores.get(i, 0.0) + weight * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * length / average))
+    return sorted(scores, key=lambda i: (-scores[i], i))
+
+
+def _nearest(vector: list[float], stored: dict[str, str]) -> list[str]:
+    """Ids with an embedding, most similar first (cosine)."""
+    ids = [i for i, text in stored.items() if text]
+    if not ids:
+        return []
+    matrix = np.array([np.array(stored[i].split(","), dtype=np.float32) for i in ids])
+    target = np.asarray(vector, dtype=np.float32)
+    norms = np.linalg.norm(matrix, axis=1) * (np.linalg.norm(target) or 1.0)
+    similarity = matrix @ target / np.where(norms == 0, 1.0, norms)
+    return [ids[n] for n in np.argsort(-similarity, kind="stable")]
+
+
 def _search_within(
     conn: Any, allowed: set[str] | None, query: str, k: int, embedder: Embedder | None
 ) -> list[ChunkHit]:
-    """Top *k* of *allowed* (``None`` = unscoped) by BM25 and HNSW fused with RRF."""
-    words = " ".join(_WORD.findall(query))
-    if not words or k <= 0:
+    """Top *k* of *allowed* (``None`` = unscoped) by BM25 and cosine fused with RRF."""
+    words = [w.lower() for w in _WORD.findall(query)]
+    if not words or k <= 0 or (allowed is not None and not allowed):
         return []
-    if allowed is not None and not allowed:
-        return []
-    total = _count(conn)
-    if total == 0:
-        return []
-    vector = (embedder or default_embedder()).embed(query)
-
-    n = max(k * 4, 20)
-    while True:
-        bm25_ids, hnsw_ids = _ranked(conn, words, vector, min(n, total))
-        if allowed is not None:
-            bm25_ids = [i for i in bm25_ids if i in allowed]
-            hnsw_ids = [i for i in hnsw_ids if i in allowed]
-        if len(set(bm25_ids) | set(hnsw_ids)) >= k or n >= total:
-            break
-        n *= 4
-
-    fused = dict(rrf_fuse([bm25_ids, hnsw_ids]))
-    top = list(fused)[:k]
-    if not top:
-        return []
-    rows = conn.execute(
-        f"MATCH (n:{TABLE}) WHERE n.id IN $ids "
-        "RETURN n.id, n.ticker, n.form_type, n.item_code, n.section_path, n.text",
-        {"ids": top},
-    ).get_all()
+    fields = "n.id, n.ticker, n.form_type, n.item_code, n.section_path, n.text, n.embedding"
+    statement = f"MATCH (n:{TABLE}) " + ("" if allowed is None else "WHERE n.id IN $ids ") + f"RETURN {fields}"
+    rows = conn.execute(statement, {} if allowed is None else {"ids": sorted(allowed)}).get_all()
     by_id = {str(r[0]): r for r in rows}
-    return [
-        ChunkHit(i, by_id[i][1], by_id[i][2], by_id[i][3], by_id[i][4], by_id[i][5], fused[i])
-        for i in top if i in by_id
-    ]
+    if not by_id:
+        return []
+    depth = max(k * 4, 20)
+    vector = (embedder or default_embedder()).embed(query)
+    rankings = [_bm25(words, {i: r[5] or "" for i, r in by_id.items()})[:depth],
+                _nearest(vector, {i: r[6] for i, r in by_id.items()})[:depth]]
+    fused = dict(rrf_fuse(rankings))
+    return [ChunkHit(i, *by_id[i][1:6], fused[i]) for i in list(fused)[:k]]
 
 
 def search_chunks(
@@ -195,7 +125,7 @@ def search_chunks(
     k: int = 5,
     embedder: Embedder | None = None,
 ) -> list[ChunkHit]:
-    """Top *k* chunks for *query* within *scope*, BM25 and HNSW fused by rank."""
+    """Top *k* chunks for *query* within *scope*, BM25 and cosine fused by rank."""
     if not " ".join(_WORD.findall(query)) or k <= 0:
         return []
     return _search_within(conn, _candidates(conn, scope), query, k, embedder)

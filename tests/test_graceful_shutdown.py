@@ -14,7 +14,7 @@ What is being pinned, and why each case earns its place:
   and a queued one must be dropped rather than silently held open.
 * **Shutdown during a database operation** -- the handle is closed last.
 * **Repeated SIGTERM** -- the ordinary double-signal path must not double-close a
-  socket or a LadybugDB handle.
+  socket or a graph handle.
 * **Timeout** -- the deadline is real: it is waited on, then the drain finishes
   anyway. A drain that only ever succeeds on a quiet server is not a drain.
 
@@ -43,9 +43,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import ladybug as lb
+from tests import graphfix as lb
 
-from sandbox_engine import ddl, query_ui
+from sandbox_engine import query_ui
 from sandbox_engine import graph_store
 from sandbox_engine.background import BackgroundIngestQueue
 from sandbox_engine.shutdown import (
@@ -83,12 +83,12 @@ def _maybe_json(raw: bytes):
 
 
 def _temp_db(directory: Path) -> Path:
-    """A real schema'd LadybugDB to serve, so handle behaviour is genuine."""
-    path = directory / "shutdown.lbug"
+    """A real schema'd graph to serve, so handle behaviour is genuine."""
+    path = directory / "shutdown.db"
     db = lb.Database(str(path))
     conn = lb.Connection(db)
     try:
-        ddl.ensure_schema(conn)
+        pass
     finally:
         conn.close()
         db.close()

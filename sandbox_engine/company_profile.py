@@ -29,6 +29,7 @@ import logging
 import re
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from typing import Any, Callable, Optional
 
 from .company_resolver import (
@@ -44,6 +45,7 @@ from .general_answer import _external_grade
 __all__ = [
     "PROFILE_ROUTE",
     "is_profile_question",
+    "is_listing_question",
     "build_profile_payload",
     "fetch_sec_submissions",
     "fetch_web_summary",
@@ -76,6 +78,12 @@ _FILING_ASK = re.compile(
     r"p/e|multiple|valuation|compare|versus|vs|price|prices|quote|market cap\w*|forecast|target)\b",
     re.I,
 )
+
+
+def is_listing_question(question: str) -> bool:
+    """"Is X listed / public?" or "which exchange?": a profile question with one narrow ask."""
+    return is_profile_question(question) and bool(
+        _ASKS_LISTED.search(question or "") or _ASKS_EXCHANGE.search(question or ""))
 
 
 def is_profile_question(question: str) -> bool:
@@ -137,6 +145,62 @@ def fetch_web_summary(
     return None
 
 
+def fetch_ipo_year_month(sec: Optional[dict[str, Any]], *, fetch: Optional[Callable[[str], Any]] = None) -> str:
+    """``"September 2020"`` when SEC's filing list shows the company's IPO, else ``""``.
+
+    The IPO is the earliest 424B4 prospectus, and only when an S-1 came within
+    120 days before it and no 10-K or 10-Q was filed first (otherwise it is a
+    later offering, not the IPO). SEC keeps older filings in separate files, so the oldest is read too.
+    Never raises.
+    """
+    try:
+        files = ((sec or {}).get("filings") or {}).get("files") or []
+        recent = ((sec or {}).get("filings") or {}).get("recent") or {}
+        rows = list(zip(recent.get("form") or [], recent.get("filingDate") or []))
+        if files:
+            oldest = min(files, key=lambda f: str(f.get("filingFrom") or "9999"))
+            get = fetch or (lambda name: json.loads(sec_http.sec_get(
+                f"https://data.sec.gov/submissions/{name}", PROFILE_FETCH_TIMEOUT)))
+            older = get(oldest["name"]) or {}
+            rows += list(zip(older.get("form") or [], older.get("filingDate") or []))
+        prospectus = sorted(d for f, d in rows if f == "424B4" and d)
+        reports = sorted(d for f, d in rows if f in ("10-K", "10-Q") and d)
+        registrations = [d for f, d in rows if f in ("S-1", "S-1/A", "F-1", "F-1/A") and d]
+        if not prospectus:
+            return ""
+        ipo = date.fromisoformat(prospectus[0])
+        # An IPO: a registration statement shortly before, and no 10-K/10-Q yet.
+        if reports and reports[0] < prospectus[0]:
+            return ""
+        if not any(0 <= (ipo - date.fromisoformat(d)).days <= 120 for d in registrations):
+            return ""
+        return f"{_MONTHS[ipo.month - 1]} {ipo.year}"
+    except Exception as exc:
+        log.info("IPO date unavailable: %s", exc)
+        return ""
+
+
+_EXCHANGE_NAMES = {
+    "NYSE": "the New York Stock Exchange (NYSE)",
+    "NASDAQ": "the Nasdaq Stock Market (Nasdaq)",
+    "NYSE AMERICAN": "NYSE American",
+    "NYSE ARCA": "NYSE Arca",
+    "CBOE": "Cboe BZX Exchange",
+    "OTC": "the over-the-counter market (OTC)",
+}
+
+
+def _exchange_phrase(exchange: str) -> str:
+    return _EXCHANGE_NAMES.get(exchange.strip().upper(), exchange.strip())
+
+
+_ASKS_LISTED = re.compile(r"\b(?:listed|public(?:ly)?|traded|public\s+company)\b", re.I)
+_ASKS_EXCHANGE = re.compile(r"\bexchange\b", re.I)
+_YES_NO = re.compile(r"^\s*(?:is|are|was|were|does|do|did|has|have)\b", re.I)
+#: The registry writes "Rivian Automotive, Inc. / DE": the state is not part of the name.
+_STATE_SUFFIX = re.compile(r"\s*/\s*[A-Za-z]{2,3}\s*$")
+
+
 # ---------------------------------------------------------------------------
 # Answer
 # ---------------------------------------------------------------------------
@@ -181,6 +245,7 @@ def build_profile_payload(
     *,
     fetch_sec: Optional[Callable[[str], Optional[dict[str, Any]]]] = None,
     fetch_summary: Optional[Callable[[str], Optional[dict[str, Any]]]] = None,
+    fetch_ipo: Optional[Callable[[str], Any]] = None,
 ) -> dict[str, Any]:
     """The full response for a profile question about one resolved company.
 
@@ -189,7 +254,7 @@ def build_profile_payload(
     """
     fetch_sec = fetch_sec or fetch_sec_submissions
     fetch_summary = fetch_summary or fetch_web_summary
-    name = record.name
+    name = _STATE_SUFFIX.sub("", record.name)
     ticker = record.ticker or ""
     listed = record.kind == KIND_LISTED and bool(ticker)
 
@@ -203,27 +268,39 @@ def build_profile_payload(
     claims: list[str] = []
     sources: list[dict[str, Any]] = []
     notes: list[str] = []
+    # "Is X listed?" / "which exchange?" asks one thing: answer it, without the rest of the profile.
+    focused = bool(_ASKS_LISTED.search(question or "") or _ASKS_EXCHANGE.search(question or ""))
 
     if listed:
         exchange = _exchange_for(sec, ticker) or str((web or {}).get("exchange") or "")
-        where = f" on {exchange}" if exchange else ""
-        claims.append(f"{name} is a publicly traded company: its shares are listed{where} under the ticker {ticker}.")
+        asks_listed = bool(_ASKS_LISTED.search(question or "")) or bool(_ASKS_EXCHANGE.search(question or ""))
+        where = f" on {_exchange_phrase(exchange)}" if exchange else ""
+        if asks_listed and _YES_NO.match(question or ""):
+            # Answer the yes/no first, in the words the question used.
+            claims.append(f"Yes. {name} is publicly listed{where} under the ticker {ticker}.")
+        elif asks_listed:
+            claims.append(f"{name} is listed{where} under the ticker {ticker}.")
+        else:
+            claims.append(f"{name} is a publicly traded company: its shares are listed{where} under the ticker {ticker}.")
+        ipo = fetch_ipo_year_month(sec, fetch=fetch_ipo) if sec else ""
+        if ipo:
+            claims.append(f"It went public in {ipo}.")
     elif record.kind == KIND_UNLISTED_FILER:
-        claims.append(f"{name} files with the SEC (CIK {int(record.cik)}) but has no listed security, "
+        claims.append(f"{'No. ' if _ASKS_LISTED.search(question or '') else ''}{name} files with the SEC (CIK {int(record.cik)}) but has no listed security, "
                       "so it has no ticker and is not publicly traded.")
     else:
-        claims.append(f"{name} is not listed: SEC EDGAR has no registrant by that name, so it does not "
+        claims.append(f"{'No. ' if _ASKS_LISTED.search(question or '') else ''}{name} is not listed: SEC EDGAR has no registrant by that name, so it does not "
                       "file 10-K or 10-Q reports.")
 
     if sec:
         industry = str(sec.get("sicDescription") or "").strip()
-        if industry:
+        if industry and not focused:
             claims.append(f"SEC classifies its industry as {industry} (SIC {sec.get('sic')}).")
         fye = _fiscal_year_end(sec.get("fiscalYearEnd"))
-        if fye:
+        if fye and not focused:
             claims.append(f"Its fiscal year ends on {fye}.")
         state = str(sec.get("stateOfIncorporation") or "").strip()
-        if state:
+        if state and not focused:
             claims.append(f"It is incorporated in {state}.")
         sources.append({"kind": "sec", "label": "SEC EDGAR — company submissions (data.sec.gov)",
                         "detail": f"CIK {str(record.cik).zfill(10)}",
@@ -234,20 +311,22 @@ def build_profile_payload(
 
     if web:
         sector, industry = str(web.get("sector") or ""), str(web.get("industry") or "")
-        if sector and industry:
+        if focused:
+            pass
+        elif sector and industry:
             claims.append(f"Yahoo Finance files it under the {sector} sector, in {industry}.")
         elif sector or industry:
             claims.append(f"Yahoo Finance files it under {sector or industry}.")
         sources.append({"kind": "web", "label": "Yahoo Finance — company profile", "detail": ticker,
                         "url": f"https://finance.yahoo.com/quote/{urllib.parse.quote(ticker, safe='')}"})
-    elif listed:
+    elif listed and not focused:
         notes.append("Web details (exchange, sector) could not be retrieved right now.")
 
-    lines = [f"**{name}**" + (f" (${ticker})" if ticker else ""), ""]
+    lines = [] if focused else [f"**{name}**" + (f" (${ticker})" if ticker else ""), ""]
     lines += [c for c in claims]
     if notes:
         lines += ["", *notes]
-    if listed:
+    if listed and not focused:
         lines += ["", f"Ask about {name}'s financials, such as its revenue or net income, and FinGraph "
                       f"will fetch its latest filing from SEC EDGAR and start building its graph."]
     lines += ["", "> Profile details come from SEC EDGAR and public web sources, not from the filings "

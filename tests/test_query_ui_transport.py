@@ -113,7 +113,7 @@ class AskTransportTests(unittest.TestCase):
         terminal running the server.
         """
         def explode(kg, question, **kwargs):
-            raise RuntimeError("ladybug: cannot bind DISAGGREGATED_BY")
+            raise RuntimeError("graph: cannot bind DISAGGREGATED_BY")
 
         answering.ask_rag = explode
         self.addCleanup(setattr, answering, "ask_rag", self.__class__.saved_ask)

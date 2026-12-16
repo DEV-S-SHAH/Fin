@@ -28,7 +28,13 @@ _MARKET_CAP = re.compile(r"market cap(?:italization|italisation)?\b|\bmarket val
                          r"\bmarket valuation\b|\benterprise value\b", re.I)
 _FORECAST = re.compile(r"\bwill\b[^.?]{0,60}\b(?:be|reach|grow|earn|report|rise|fall)\b[^.?]{0,40}"
                        r"(?:20\d\d|next (?:year|quarter)|future)|\bforecast\b|\bprice target\b|\bprojected\b|"
-                       r"\banalyst(?:s|')? (?:estimate|target|expectation)|\bconsensus\b", re.I)
+                       r"\banalyst(?:s|')? (?:estimate|target|expectation)|\bconsensus\b|"
+                       # "Will the stock go up next year?", "guidance for next quarter", "next earnings date"
+                       r"\bwill\b[^.?]{0,40}\b(?:stock|shares?|share price)\b[^.?]{0,30}\b(?:go|rise|fall|drop|climb|increase|decrease|up|down)\b|"
+                       r"\bguidance\b[^.?]{0,40}\bnext (?:fiscal )?(?:year|quarter)\b|\bnext (?:fiscal )?(?:year|quarter)'?s? guidance\b|"
+                       r"\bnext earnings\b|\bearnings date\b|\bwhen (?:will|is|does)\b[^.?]{0,40}\breport\b[^.?]{0,30}\bnext\b", re.I)
+_GUIDANCE = re.compile(r"\bguidance\b|\boutlook\b", re.I)
+_EARNINGS_DATE = re.compile(r"\bnext earnings\b|\bearnings date\b|\bwhen (?:will|is|does)\b[^.?]{0,40}\breport\b", re.I)
 
 
 def market_kind(question: str) -> Optional[str]:
@@ -76,6 +82,13 @@ def answer_market_question(
                   f"source and is EXTERNAL to this corpus."),
             gap=True)
 
+    if kind == "forecast" and _EARNINGS_DATE.search(question):
+        return gap("The date of a future earnings report is announced by the company shortly before it, so no "
+                   "filing states it in advance. Any date given now would be an estimate from the usual calendar, "
+                   "not a confirmed one.")
+    if kind == "forecast" and _GUIDANCE.search(question):
+        return gap("Guidance is a company's own projection for a future period, published in its earnings release. "
+                   "It is a forecast, not a reported result, and no guidance figure is given here.")
     if kind != "price":
         return gap(_WHY[kind])
     quote = fetch_quote(ticker)
@@ -93,3 +106,4 @@ def answer_market_question(
             f"not an SEC filing [E1].")
     return FactsAnswer(text=text, evidence=[ev], tag_map={"E1": source.node_id},
                        nodes=[{"id": ticker, "name": name, "type": "Company", "description": ev_text}])
+

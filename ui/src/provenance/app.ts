@@ -127,7 +127,7 @@ class ProvenanceApp {
     if (stats.schema) {
       chip.hidden = false;
       chip.textContent = stats.schema;
-      chip.title = `LadybugDB schema: ${stats.schema}`;
+      chip.title = `Graph schema: ${stats.schema}`;
     }
     this.#renderLegend();
     this.applyRagState(stats);
@@ -779,10 +779,8 @@ class ProvenanceApp {
   }
 
   #restorePreferences() {
-    const root = document.documentElement;
-
     const qaWidth = loadPref("qaWidth", null);
-    if (qaWidth) root.style.setProperty("--w-qa", `${qaWidth}px`);
+    if (qaWidth) $("workspace").style.setProperty("--w-qa", `${qaWidth}px`);
 
     $("hops").value = String(state.hops);
     $("qa-input").value = state.lastQuestion || "";
@@ -1030,11 +1028,12 @@ class ProvenanceApp {
     return mine;
   }
 
-  setPanelWidth(_which, width, fair = false) {
+  setPanelWidth(_which, width, fair = false, remember = true) {
     const clamped = this.#fitPanel(width, fair);
     if (clamped === null) return null;
-    document.documentElement.style.setProperty("--w-qa", `${clamped}px`);
-    savePref("qaWidth", clamped);
+    // Set on the grid, not the root: a root variable restyles the whole page.
+    $("workspace").style.setProperty("--w-qa", `${clamped}px`);
+    if (remember) savePref("qaWidth", clamped);
     const element = $("split-right");
     element.setAttribute("aria-valuemin", String(Math.min(320, clamped)));
     element.setAttribute("aria-valuemax", String(clamped));
@@ -1062,12 +1061,25 @@ class ProvenanceApp {
       startWidth = rect.width;
     });
 
+    // One layout per frame, however often the pointer reports. The width is
+    // saved once, when the drag ends.
+    let dragged = null;
+    let frame = 0;
     element.addEventListener("pointermove", (event) => {
       if (!element.hasPointerCapture(event.pointerId)) return;
-      apply(startWidth + (startX - event.clientX));
+      // The chat is to the left of the handle, so dragging right widens it.
+      dragged = startWidth + (event.clientX - startX);
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        this.setPanelWidth("right", dragged, false, false);
+      });
     });
 
     const end = (event) => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (dragged !== null) apply(dragged);
+      dragged = null;
       element.classList.remove("is-dragging");
       try { element.releasePointerCapture(event.pointerId); } catch { }
       this.graph.fit();

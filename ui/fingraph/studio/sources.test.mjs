@@ -97,3 +97,26 @@ test("provenance summary tells the four kinds of answer apart", () => {
 test("a graph answer that cited no filing is not presented as filing-based", () => {
   assert.equal(provenanceSummary({ route: "KNOWN", provenance_mix: {} }, []).kind, "general");
 });
+
+import { chipName } from "./sources.js";
+
+test("a source chip is named by ticker, form and short year", () => {
+  const name = (extra) => chipName(groupSources([filing("E1", "x", extra)])[0]);
+  assert.equal(name({ fiscal_year: "2025", fiscal_period: "FY" }), "PLTR 10-K FY25");
+  assert.equal(name({ form: "10-Q", fiscal_year: "2025", fiscal_period: "Q3" }), "PLTR 10-Q Q3 FY25");
+  assert.equal(name({ period_end: "2025-09-27" }), "PLTR 10-K 2025-09-27");
+  assert.equal(name({}), "PLTR 10-K");
+});
+
+import { relatedCard } from "./sources.js";
+
+test("a story hosted on Yahoo is shown as its publisher; the quote page as Yahoo", () => {
+  const story = relatedCard({ kind: "news", publisher: "Reuters", title: "t", date: "2026-12-01", url: "https://finance.yahoo.com/news/a" });
+  assert.equal(story.icon, "https://www.reuters.com/favicon.ico");
+  const unknown = relatedCard({ kind: "news", publisher: "Some Blog", url: "https://finance.yahoo.com/news/b" });
+  assert.equal(unknown.icon, "");
+  assert.equal(story.meta, "Reuters · 2026-12-01");
+  const quote = relatedCard({ kind: "quote", publisher: "Yahoo Finance", url: "https://finance.yahoo.com/quote/AAPL" });
+  assert.equal(quote.icon, "https://finance.yahoo.com/favicon.ico");
+  assert.equal(relatedCard({ url: "javascript:alert(1)" }).url, "");
+});

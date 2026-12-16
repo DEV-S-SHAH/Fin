@@ -11,6 +11,7 @@ at best, never ``STATED``. Nothing here raises to a caller except :func:`get`.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import random
@@ -19,6 +20,7 @@ import urllib.error
 import urllib.parse
 from typing import Any, Callable, Optional
 
+from . import deadline
 from .observability import (
     get_request_id,
     record_external_api_failure,
@@ -36,6 +38,20 @@ _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; FinGraph)", "Accept": "appli
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 _SERVICE = "yahoo_finance"
 
+#: Seconds one call may take, retries and waits included.
+_BUDGET = 20.0
+#: After this many timeouts in a row, stop asking for a while: a feed that is
+#: down must not hold a thread for every request.
+_TRIP_AFTER = 3
+_PAUSE_SECONDS = 30.0
+_timeouts = 0
+_paused_until = 0.0
+
+
+def reset_breaker() -> None:
+    global _timeouts, _paused_until
+    _timeouts, _paused_until = 0, 0.0
+
 _CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval={interval}&range={range}"
 _SUMMARY = "https://query1.finance.yahoo.com/v10/finance/quoteSummary/{ticker}?modules={modules}"
 _SEARCH = "https://query1.finance.yahoo.com/v1/finance/search?q={q}&quotesCount={quotes}&newsCount={news}"
@@ -52,8 +68,11 @@ def get(url: str, timeout: float) -> bytes:
     valid, error = validate_url(url, DEFAULT_CONFIG)
     if not valid:
         raise YahooBlocked(f"SSRF validation failed for {url}: {error}")
-    with safe_urlopen(url, timeout=timeout, config=DEFAULT_CONFIG, headers=_HEADERS) as resp:
-        return resp.read()
+    try:
+        with safe_urlopen(url, timeout=timeout, config=DEFAULT_CONFIG, headers=_HEADERS) as resp:
+            return resp.read()
+    except http.client.HTTPException as exc:  # a cut-off reply is not an OSError by itself
+        raise OSError(f"incomplete reply from Yahoo ({type(exc).__name__})") from exc
 
 
 def _retry_after(exc: urllib.error.HTTPError) -> float:
@@ -70,17 +89,26 @@ def get_with_retry(
     base_delay: float = 1.0,
     timeout: float = 15.0,
     sleep: Callable[[float], None] = time.sleep,
+    budget: float = _BUDGET,
 ) -> Optional[bytes]:
     """:func:`get` with exponential backoff and jitter; ``None`` once it gives up.
 
     Retries only transient failures (429/5xx, timeouts, connection errors) and
     honours ``Retry-After`` on a 429. Client errors and SSRF refusals are final.
+
+    It gives up rather than outlive *budget* or the question's deadline: a wait
+    that does not fit is not shortened, the call ends.
     """
+    global _timeouts, _paused_until
     request_id = get_request_id()
+    end = time.monotonic() + deadline.remaining(budget)
     for attempt in range(max_retries):
         delay = base_delay * (2 ** attempt)
+        left = end - time.monotonic()
+        if left <= 0 or time.monotonic() < _paused_until:
+            return None
         try:
-            body = get(url, timeout)
+            body = get(url, min(timeout, left))
         except YahooBlocked as exc:
             log.warning("yahoo_fetch_ssrf_blocked", extra={"request_id": request_id, "url": url, "error": str(exc)})
             return None
@@ -107,7 +135,12 @@ def get_with_retry(
                 return None
             reason = "timeout" if isinstance(inner, TimeoutError) else "connection_error"
             record_external_api_failure(_SERVICE, reason)
+            if reason == "timeout":
+                _timeouts += 1
+                if _timeouts >= _TRIP_AFTER:
+                    _paused_until = time.monotonic() + _PAUSE_SECONDS
         else:
+            _timeouts = 0
             record_yahoo_fetch(success=True)
             return body
 
@@ -116,6 +149,10 @@ def get_with_retry(
                         extra={"request_id": request_id, "url": url, "attempts": max_retries, "reason": reason})
             return None
         delay += random.uniform(0.1, 0.5)
+        if delay >= end - time.monotonic():
+            log.warning("yahoo_request_out_of_time",
+                        extra={"request_id": request_id, "url": url, "reason": reason})
+            return None
         record_retry(_SERVICE, attempt + 1)
         log.warning("yahoo_retry", extra={"request_id": request_id, "url": url, "reason": reason,
                                          "delay_ms": round(delay * 1000, 2), "attempt": attempt + 1})
@@ -189,5 +226,6 @@ def news(ticker: str, **kw: Any) -> list[dict[str, Any]]:
             "thumbnail": (thumb.get("resolutions") or [{}])[0].get("url", "") if thumb else "",
             "provider_publish_time": item.get("providerPublishTime", 0),
             "uuid": item.get("uuid", ""),
+            "related_tickers": item.get("relatedTickers") or [],
         })
     return out

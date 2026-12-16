@@ -1,9 +1,9 @@
-"""Offline database consolidation worker: drain cold-start staging files into LadybugDB.
+"""Offline database consolidation worker: drain cold-start staging files into the graph.
 
 Reads every ``data/staging/<TICKER>.jsonl`` file, validates each record against
 :mod:`sandbox_engine.coldstart_schema`, deduplicates entities via
 :class:`~sandbox_engine.entity_resolver.ConceptRegistry`, and commits the results
-to the persistent LadybugDB store using the existing idempotent loaders.
+to the stored graph; rows already there are left alone.
 
 Usage::
 
@@ -12,23 +12,20 @@ Usage::
 
 Flags
 -----
---db PATH           Path to the ``.lbug`` database file.
-                    Default: ``sandbox_engine/_run/sandbox.lbug``.
+--db PATH           A graph file to write instead of HydraDB.
 --staging DIR       Directory containing staged ``*.jsonl`` files.
                     Default: ``data/staging``.
 --archive DIR       Directory to move successfully committed ``.jsonl`` files to.
                     Default: ``data/staging/archive``.
---force             Skip the port-9000 liveness check (use with caution: may
-                    produce silent data divergence if the server is open).
+--force             Skip the server-port check. A running server keeps reading the
+                    graph it opened until it is restarted.
 --dry-run           Parse and validate staging files without writing to the DB.
 --verbose / -v      Emit DEBUG-level log records.
 
 Server isolation
 ----------------
-LadybugDB requires an exclusive write lock.  If the web server on port 9000 is
-reachable the worker aborts unless ``--force`` is supplied, because an open
-server handle and this worker would both hold a reference to the same ``.lbug``
-path, producing silent read divergence and potential corruption.
+The worker refuses to run while a server port is in use unless ``--force`` is
+supplied: a running server does not see new rows until it is restarted.
 
 JSONL record format
 -------------------
@@ -97,7 +94,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from sandbox_engine.coldstart_schema import ExtractionPayload  # noqa: E402
-from sandbox_engine.config import Paths  # noqa: E402
+from sandbox_engine import graph_store  # noqa: E402
 from sandbox_engine.stitch import InMemoryOverlayGraph, stitch_coldstart_payload  # noqa: E402
 
 log = logging.getLogger("drain_staging")
@@ -138,16 +135,20 @@ class DrainResult:
 # Port-9000 server liveness check
 # ---------------------------------------------------------------------------
 
-_SERVER_PORT = 9000
+#: Where this repo's servers listen: ``python -m ui.fingraph`` and
+#: ``run_server.sh`` use 9100/9101; 9000 is the older default.
+_SERVER_PORTS = (9000, 9100, 9101)
 
 
-def _server_is_reachable(port: int = _SERVER_PORT, timeout: float = 0.5) -> bool:
-    """Return True if something is listening on localhost:*port*."""
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
-            return True
-    except OSError:
-        return False
+def _server_is_reachable(port: int | None = None, timeout: float = 0.5) -> bool:
+    """Return True if something is listening on localhost (*port*, or any server port)."""
+    for candidate in _SERVER_PORTS if port is None else (port,):
+        try:
+            with socket.create_connection(("127.0.0.1", candidate), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -263,199 +264,52 @@ def _merge_payloads(
 
 
 # ---------------------------------------------------------------------------
-# DB write — stitch overlay then persist via LadybugDB
+# DB write — stitch overlay then add its nodes to the graph
 # ---------------------------------------------------------------------------
 
 
 def _commit_payload_to_db(
     payload: ExtractionPayload,
     ticker: str,
-    db_path: Path,
+    target: Any,
 ) -> dict[str, int]:
-    """Stitch *payload* through an overlay graph and persist to LadybugDB.
+    """Stitch *payload* through an overlay graph and add its new nodes to *target*.
 
-    We reuse :func:`~sandbox_engine.stitch.stitch_coldstart_payload` which:
-    1. Resolves extracted entities against canonical nodes via ``ConceptRegistry``.
-    2. Stitches cold-start entities into an in-memory ``networkx.DiGraph``.
-    3. Connects them to backbone nodes already in LadybugDB.
-
-    The overlay graph is ephemeral (in-memory only).  Persistence to the
-    ``.lbug`` file is handled by the LadybugDB idempotent ``BulkLoader`` via a
-    minimal stub that translates overlay nodes/edges into the tables the loader
-    understands.
-
-    Returns a summary dict with ``{"new_nodes": int, "stitched_backbone_edges": int,
-    "ephemeral_edges": int}``.
+    Returns ``{"new_nodes": int, "stitched_backbone_edges": int, "ephemeral_edges": int}``.
     """
-    import ladybug as lb
-
-    from sandbox_engine.ddl import ensure_schema
-
-    bp = int(os.environ.get("LADYBUG_BUFFER_POOL_BYTES", 128 * 1024 * 1024))
-    database = lb.Database(str(db_path), buffer_pool_size=bp)
-    connection = lb.Connection(database)
+    graph = graph_store.KnowledgeGraph(target)
     try:
-        ensure_schema(connection)
-
-        # Build a lightweight KG-compatible wrapper so InMemoryOverlayGraph can
-        # call has_company() and execute() against the live DB.
-        kg_stub = _LBugConnectionStub(connection)
-
-        overlay = InMemoryOverlayGraph(kg_connection=kg_stub)
+        overlay = InMemoryOverlayGraph(kg_connection=graph)
         stitch_summary = stitch_coldstart_payload(overlay, payload, ticker)
-
-        # Persist the in-memory overlay nodes/edges to LadybugDB as
-        # Competitor / Supplier nodes and their relationship edges —
-        # the only tables the coldstart schema maps to.
-        nodes_written, edges_written = _write_overlay_to_lbug(overlay, ticker, connection)
-
-        return {
-            "new_nodes": nodes_written,
-            "stitched_backbone_edges": stitch_summary.get("stitched_backbone_edges", 0),
-            "ephemeral_edges": edges_written,
-        }
+        rows = _overlay_rows(overlay, graph)
     finally:
-        try:
-            connection.close()
-        except Exception:
-            pass
-        try:
-            database.close()
-        except Exception:
-            pass
-
-
-class _LBugConnectionStub:
-    """Minimal KG-compatible adapter for :class:`~sandbox_engine.stitch.InMemoryOverlayGraph`."""
-
-    def __init__(self, connection: Any) -> None:
-        self._conn = connection
-
-    def has_company(self, ticker: str) -> bool:
-        try:
-            rows = self._conn.execute(
-                "MATCH (c:Company {ticker: $t}) RETURN c.ticker LIMIT 1",
-                {"t": ticker.strip().upper()},
-            ).get_all()
-            return bool(rows)
-        except Exception:
-            return False
-
-    def execute(self, cypher: str, params: dict[str, Any] | None = None) -> list[Any]:
-        try:
-            return list(self._conn.execute(cypher, params or {}).get_all())
-        except Exception:
-            return []
-
-
-def _write_overlay_to_lbug(
-    overlay: InMemoryOverlayGraph,
-    ticker: str,
-    connection: Any,
-) -> tuple[int, int]:
-    """Persist cold-start overlay nodes/edges to LadybugDB.
-
-    Maps overlay ``entity_type`` → LadybugDB node table and ``relation``
-    → the closest LadybugDB relationship type.
-
-    Returns ``(nodes_written, edges_written)``.
-    """
-    nodes_written = 0
-    edges_written = 0
-
-    # ── Node table mapping (coldstart EntityType → LadybugDB node table) ────
-    _ENTITY_TABLE: dict[str, str] = {
-        "Company": "Company",
-        "RiskFactor": "RiskFactor",
+        graph.close()
+    report = graph_store.load_graph(rows, target)
+    return {
+        "new_nodes": sum(report["inserted"].values()),
+        "stitched_backbone_edges": stitch_summary.get("stitched_backbone_edges", 0),
+        "ephemeral_edges": 0,
     }
 
-    # ── Collect cold-start nodes (is_cold_start=True, not in backbone) ───────
-    company_node_ids: set[str] = set()
 
+def _overlay_rows(overlay: InMemoryOverlayGraph, graph: Any) -> dict[str, list[dict[str, Any]]]:
+    """The overlay's cold-start nodes, as rows of the canonical tables."""
+    rows: dict[str, list[dict[str, Any]]] = {"Company": [], "RiskFactor": []}
     for node_id, attrs in overlay.graph.nodes(data=True):
         if not attrs.get("is_cold_start", False):
             continue
         entity_type = attrs.get("entity_type", "")
-        table = _ENTITY_TABLE.get(entity_type)
-        if table is None:
+        if entity_type == "Company":
+            ticker = attrs.get("ticker") or node_id
+            rows["Company"].append({"ticker": ticker, "name": attrs.get("name", ticker)})
+        elif entity_type == "RiskFactor":
+            rows["RiskFactor"].append({"id": node_id, "rf_header": attrs.get("name", node_id)})
+        else:
             # ADR-0007 dropped the Competitor/Supplier/Customer tables; say so
             # rather than lose the overlay node without a trace.
             log.warning("cold-start %s node %s has no table in the canonical schema; not drained",
                         entity_type or "untyped", node_id)
-            continue
-
-        # Check existing before inserting to avoid the BulkLoader hang described
-        # in loader.py: COPY against an existing PK hangs in C++.
-        try:
-            if table == "Company":
-                pk_val = attrs.get("ticker") or node_id
-                exists_rows = connection.execute(
-                    "MATCH (n:Company {ticker: $pk}) RETURN n.ticker LIMIT 1",
-                    {"pk": pk_val},
-                ).get_all()
-                if exists_rows:
-                    company_node_ids.add(node_id)
-                    continue
-                connection.execute(
-                    "CREATE (:Company {ticker: $tk, name: $nm, cik: null, "
-                    "sic_code: null, sector: null, fiscal_year_end_month: null, "
-                    "fiscal_year_end_day_rule: null})",
-                    {"tk": pk_val, "nm": attrs.get("name", pk_val)},
-                )
-                company_node_ids.add(node_id)
-                nodes_written += 1
-
-            elif table == "RiskFactor":
-                pk_val = node_id
-                nm = attrs.get("name", node_id)
-                exists_rows = connection.execute(
-                    "MATCH (n:RiskFactor {id: $pk}) RETURN n.id LIMIT 1",
-                    {"pk": pk_val},
-                ).get_all()
-                if exists_rows:
-                    continue
-                connection.execute(
-                    "CREATE (:RiskFactor {id: $pk, item_code: null, rf_header: $nm, "
-                    "rf_text: null, extracted_entities: null, severity: null, "
-                    "year_disclosed: null, year_removed: null})",
-                    {"pk": pk_val, "nm": nm},
-                )
-                nodes_written += 1
-
-        except Exception as exc:
-            log.warning("Failed to write %s node %s: %s", table, node_id, exc)
-
-    # ── Edges (only where both endpoints are now in the DB) ─────────────────
-    _REL_CYPHER: dict[str, str] = {
-        "EXPOSED_TO": (
-            "MATCH (a:Company {ticker: $src_tk}), (b:RiskFactor {id: $tgt_id}) "
-            "CREATE (a)-[:EXPOSED_TO]->(b)"
-        ),
-    }
-
-    for src_id, tgt_id, edge_attrs in overlay.graph.edges(data=True):
-        rel = edge_attrs.get("relation", "")
-        cypher = _REL_CYPHER.get(rel)
-        if cypher is None:
-            continue
-
-        src_attrs = overlay.graph.nodes.get(src_id, {})
-        tgt_attrs = overlay.graph.nodes.get(tgt_id, {})
-        src_ticker = src_attrs.get("ticker", "")
-        tgt_name = tgt_attrs.get("name", "")
-        tgt_nid = tgt_id
-
-        try:
-            connection.execute(cypher, {
-                "src_tk": src_ticker,
-                "tgt_nm": tgt_name,
-                "tgt_id": tgt_nid,
-            })
-            edges_written += 1
-        except Exception as exc:
-            log.debug("Edge %s-[%s]->%s skipped: %s", src_id, rel, tgt_id, exc)
-
-    return nodes_written, edges_written
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -502,10 +356,10 @@ def drain(
 
     Parameters
     ----------
-    db_path:      Absolute path to the ``.lbug`` database file.
+    db_path:      A graph file, or the HydraDB target.
     staging_dir:  Directory containing staged JSONL files.
     archive_dir:  Destination for successfully committed files.
-    force:        Bypass the port-9000 liveness check.
+    force:        Bypass the server-port check.
     dry_run:      Parse & validate without writing to the DB or archiving files.
 
     Returns a :class:`DrainResult` with per-ticker and aggregate statistics.
@@ -515,13 +369,12 @@ def drain(
     # ── Server isolation check ────────────────────────────────────────────────
     if not force and _server_is_reachable():
         log.error(
-            "Web server on port %d is reachable. Drain cannot acquire an exclusive "
-            "write lock while the server holds an open handle. Stop the server or "
-            "pass --force to skip this check.",
-            _SERVER_PORT,
+            "A web server is reachable on one of ports %s. Stop it before draining, "
+            "or pass --force to skip this check.",
+            _SERVER_PORTS,
         )
         raise RuntimeError(
-            f"Port {_SERVER_PORT} is in use. Stop the server before draining, "
+            f"A server port {_SERVER_PORTS} is in use. Stop the server before draining, "
             "or pass --force."
         )
 
@@ -631,8 +484,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="drain_staging",
         description=(
-            "Drain cold-start staging files into LadybugDB. "
-            "The web server on port 9000 must be stopped first "
+            "Drain cold-start staging files into the graph. "
+            "The web server must be stopped first "
             "(or use --force to bypass the check)."
         ),
     )
@@ -642,8 +495,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help=(
-            "Path to the .lbug database file. "
-            "Defaults to sandbox_engine/_run/sandbox.lbug relative to the repo root."
+            "A graph file to write instead of HydraDB."
         ),
     )
     p.add_argument(
@@ -667,8 +519,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--force",
         action="store_true",
         help=(
-            "Skip the port-9000 liveness check. CAUTION: opening a LadybugDB "
-            "file while a server also holds it open causes silent data divergence."
+            "Skip the server-port check. A running server does not see the new "
+            "rows until it is restarted."
         ),
     )
     p.add_argument(
@@ -694,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # Resolve paths
-    db_path: Path = args.db if args.db else Paths.under(_REPO_ROOT).db
+    db_path = args.db if args.db else graph_store.graph_target()
     staging_dir: Path = args.staging
     archive_dir: Path = args.archive if args.archive else staging_dir / "archive"
 
@@ -702,7 +554,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error("Staging directory does not exist: %s", staging_dir)
         return 1
 
-    if not args.dry_run and not db_path.parent.exists():
+    if not args.dry_run and isinstance(db_path, Path) and not db_path.parent.exists():
         log.error(
             "Database parent directory does not exist: %s. "
             "Run the ingest pipeline at least once to initialise the DB.",

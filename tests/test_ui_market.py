@@ -151,12 +151,13 @@ class CompanyDetailTests(unittest.TestCase):
             detail = ui_server.company_detail("AAPL", kg=None)
         self.assertEqual(detail["graph_info"], {"in_graph": False})
 
-    def test_a_graph_that_cannot_answer_is_not_in_graph(self):
+    def test_a_graph_that_cannot_answer_says_so(self):
         class Broken:
             def execute(self, *_a, **_k):
                 raise RuntimeError("boom")
 
-        self.assertEqual(ui_server.company_detail("AAPL", kg=Broken())["graph_info"], {"in_graph": False})
+        info = ui_server.company_detail("AAPL", kg=Broken())["graph_info"]
+        self.assertEqual(info, {"in_graph": False, "error": "The knowledge graph could not be read."})
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 
 Labels are written by a person reading each question, not produced by the
 classifier. ``qa_eval`` labels are by index into ``qa_eval.QUESTIONS``;
-``hard_50`` labels follow the case ``kind``. A company-profile question (which
-exchange, when does the fiscal year end) has no QuestionType yet, so it is
+``claude_parity`` labels follow the question's category. A company-profile question
+(which exchange, when does the fiscal year end) has no QuestionType yet, so it is
 labelled ``other`` on purpose.
 
     python -m benchmarks.router_eval            # per-type precision / recall
@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import collections
 
-from benchmarks.hard_50 import CASES
+from benchmarks.claude_parity.questions import QUESTIONS as PARITY
 from sandbox_engine.qa_eval import QUESTIONS
 from sandbox_engine.question_type import QuestionType as T, classify_question
 
@@ -31,9 +31,16 @@ QA_LABELS: dict[int, T] = {
     59: _F, 60: _F, 61: _F,
 }
 
-_KIND = {"value": _F, "growth": _F, "margin": _F, "ratio": _F, "fcf": _F,
-         "refuse": _F, "market": T.MARKET_DATA, "no_leak": T.CROSS_COMPANY,
-         "exchange": T.OTHER, "year_end": T.OTHER}
+#: claude_parity category -> true type, by hand. A forward-looking or live-price question is
+#: ``market_data`` whatever its category; the ids below are the ones that differ from their category.
+_CATEGORY = {"profile": T.OTHER, "calendar": T.OTHER, "figure": _F, "derived": _F, "comparison": _F,
+             "refuse": _F}
+_BY_ID = {"i01": T.CROSS_COMPANY, "i02": T.CROSS_COMPANY,
+          "n01": T.MARKET_DATA, "n02": T.MARKET_DATA, "n05": T.MARKET_DATA,
+          "n03": _C, "n04": _C, "n06": _C,
+          "f01": T.MARKET_DATA, "f02": T.MARKET_DATA, "f03": T.MARKET_DATA, "f04": T.MARKET_DATA,
+          "f05": T.MARKET_DATA}
+_COMPANIES = {"i01": 2, "i02": 2}
 
 
 #: Written after the rules were tuned on the two sets above, and not used to
@@ -63,8 +70,9 @@ def labelled() -> list[tuple[str, str, int, T]]:
     """(set, question, company_count, true type)."""
     assert len(QUESTIONS) == len(QA_LABELS), "label every qa_eval question"
     rows = [("qa_eval", q[1], 1, QA_LABELS[i]) for i, q in enumerate(QUESTIONS)]
-    for c in CASES:
-        rows.append(("hard_50", c.question, max(1, len(c.mentions)), _KIND[c.kind]))
+    for q in PARITY:
+        rows.append(("claude_parity", q["question"], _COMPANIES.get(q["id"], 1),
+                     _BY_ID.get(q["id"], _CATEGORY.get(q["category"], _F))))
     return rows
 
 

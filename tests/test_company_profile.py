@@ -187,3 +187,62 @@ class TestNotListed(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDirectAnswerToListedQuestion(unittest.TestCase):
+    """'Is X listed, and on which exchange?' is answered yes/no first, with the exchange spelled out."""
+
+    def _payload(self, question, ipo=""):
+        return build_profile_payload(
+            question, SNOW, fetch_sec=lambda cik: SEC_SNOW, fetch_summary=lambda t: WEB_SNOW,
+            fetch_ipo=lambda name: {"form": ["S-1", "424B4"], "filingDate": ["2020-08-24", "2020-09-16"]})
+
+    def test_leads_with_yes_and_the_full_exchange_name(self):
+        text = self._payload("Is Snowflake listed, and on which exchange?")["text"]
+        self.assertIn("Yes. Snowflake Inc. is publicly listed on the New York Stock Exchange (NYSE) "
+                      "under the ticker SNOW.", text)
+
+    def test_says_when_it_went_public_if_sec_shows_the_ipo(self):
+        sec = dict(SEC_SNOW, filings={"recent": {"form": [], "filingDate": []},
+                                      "files": [{"name": "old.json", "filingFrom": "2020-08-24"}]})
+        out = build_profile_payload(
+            "Is Snowflake listed?", SNOW, fetch_sec=lambda cik: sec, fetch_summary=lambda t: WEB_SNOW,
+            fetch_ipo=lambda name: {"form": ["S-1", "424B4"], "filingDate": ["2020-08-24", "2020-09-16"]})
+        self.assertIn("It went public in September 2020.", out["text"])
+
+    def test_a_later_offering_is_not_called_the_ipo(self):
+        sec = dict(SEC_SNOW, filings={"recent": {"form": ["424B4"], "filingDate": ["2024-05-01"]},
+                                      "files": [{"name": "old.json", "filingFrom": "2010-01-01"}]})
+        out = build_profile_payload(
+            "Is Snowflake listed?", SNOW, fetch_sec=lambda cik: sec, fetch_summary=lambda t: WEB_SNOW,
+            fetch_ipo=lambda name: {"form": ["10-K"], "filingDate": ["2010-03-01"]})
+        self.assertNotIn("went public", out["text"])
+
+    def test_a_what_is_question_keeps_the_plain_opening(self):
+        text = self._payload("what is snowflake")["text"]
+        self.assertNotIn("Yes.", text)
+
+
+class TestFocusedAnswer(unittest.TestCase):
+    """A listing question gets the listing answer, not the whole profile."""
+
+    def _text(self, question):
+        return build_profile_payload(
+            question, SNOW, fetch_sec=lambda cik: SEC_SNOW, fetch_summary=lambda t: WEB_SNOW,
+            fetch_ipo=lambda name: {})["text"]
+
+    def test_listing_question_omits_the_rest_of_the_profile(self):
+        text = self._text("Is Snowflake listed, and on which exchange?")
+        for extra in ("SIC", "fiscal year", "incorporated", "Yahoo", "Ask about"):
+            self.assertNotIn(extra, text)
+
+    def test_which_exchange_is_not_answered_with_yes(self):
+        text = self._text("Which exchange is Snowflake listed on?")
+        self.assertNotIn("Yes.", text)
+        self.assertIn("New York Stock Exchange (NYSE)", text)
+
+    def test_state_suffix_is_not_part_of_the_name(self):
+        rec = CompanyRecord(cik="1874178", name="Rivian Automotive, Inc. / DE", tickers=("RIVN",), kind=KIND_LISTED)
+        text = build_profile_payload("Is Rivian listed?", rec, fetch_sec=lambda c: None,
+                                     fetch_summary=lambda t: {"exchange": "Nasdaq"}, fetch_ipo=lambda n: {})["text"]
+        self.assertIn("Rivian Automotive, Inc. is", text)

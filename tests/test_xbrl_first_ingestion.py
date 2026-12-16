@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import ladybug as lb
+from tests import graphfix as lb
 
 from sandbox_engine.buffer import CIK_TABLES, NODE_TABLES, CompanyIsolationError, StageBuffer
 from sandbox_engine.ingestion import buffer_all, stage_xbrl_facts
-from sandbox_engine.loader import BulkLoader
+from sandbox_engine import memory_graph
 from sandbox_engine.parser import chunk_body
 from tests.support.graph_fixture import load, make_result, stage
 from tests.support.xbrl_fixture import apple, microsoft
@@ -53,7 +53,7 @@ class Graph(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.db = self.tmp / "g.lbug"
+        self.db = self.tmp / "g.db"
 
     def q(self, cypher: str):
         db = lb.Database(str(self.db))
@@ -257,14 +257,14 @@ class FactToProseLinks(Graph):
 
 class IdempotentReingestion(Graph):
     def counts(self):
-        with BulkLoader(self.db) as loader:
-            return loader.counts()
+        database = memory_graph.Database(self.db)
+        return memory_graph.counts(database)
 
     def test_loading_the_same_staging_twice_inserts_nothing(self) -> None:
         buffer, first = self.ingest("a", aapl_result(), msft_result())
         before = self.counts()
         second = load(self.db, buffer)
-        self.assertEqual(sum(second["report"].inserted.values()), 0)
+        self.assertEqual(sum(second["report"]["inserted"].values()), 0)
         self.assertEqual(self.counts(), before)
 
     def test_restaging_from_scratch_yields_identical_ids_and_adds_no_rows(self) -> None:
@@ -274,7 +274,7 @@ class IdempotentReingestion(Graph):
         for table in ("MetricFact", "NarrativeChunk", "Filing", "EXPLAINED_BY", "REPORTS_METRIC"):
             ids = lambda buf: sorted(map(str, buf.load_table(table).to_pylist()))
             self.assertEqual(ids(a), ids(b), table)
-        self.assertEqual(sum(again["report"].inserted.values()), 0)
+        self.assertEqual(sum(again["report"]["inserted"].values()), 0)
         self.assertEqual(self.counts(), before)
 
     def test_a_fact_repeated_in_later_filings_is_still_one_node(self) -> None:

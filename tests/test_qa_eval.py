@@ -135,7 +135,8 @@ class NegativeControlTests(unittest.TestCase):
     def setUpClass(cls):
         from sandbox_engine import graph_store
 
-        path = graph_store.resolve_db_path()
+        from tests.support import real_graph
+        path = real_graph.path()
         if not Path(path).exists():
             raise unittest.SkipTest(f"graph not built at {path}")
         cls.kg = graph_store.KnowledgeGraph(path)

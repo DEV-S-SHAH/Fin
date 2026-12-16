@@ -1,12 +1,14 @@
 // GENERATED from ui/src/studio/answer.ts - edit the .ts, then run `npm run build` in ui/.
-import { groupSources, isReported, provenanceSummary } from "./sources.js";
+import { groupSources, isReported, provenanceSummary, chipName, relatedCard } from "./sources.js";
 import { followupList } from "./followups.js";
+import { fetchRelated } from "./api.js";
 import { announce, clear, el, md, prettyType, typeOf } from "./util.js";
 function sourceLogo(card) {
   const badge = () => el("span", {
     class: "srccard__logo srccard__logo--letter",
     "aria-hidden": "true",
-    text: (card.host || card.title || "?").charAt(0).toUpperCase()
+    // sec.gov often refuses its favicon; "S" alone would read as any other site.
+    text: card.host === "sec.gov" ? "SEC" : (card.host || card.title || "?").charAt(0).toUpperCase()
   });
   const src = card.internal ? "/static/fingraph-logo.png" : card.icon;
   if (!src) return badge();
@@ -92,14 +94,11 @@ if (typeof document !== "undefined") {
 }
 const WORD_FADE_MS = 300;
 const wordTimes = /* @__PURE__ */ new WeakMap();
-function fadeNewWords(body) {
-  const born = wordTimes.get(body) || [];
-  wordTimes.set(body, born);
+function fadeNewWords(block, born, index) {
   const now = performance.now();
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   const nodes = [];
   while (walker.nextNode()) nodes.push(walker.currentNode);
-  let index = 0;
   for (const node of nodes) {
     const parts = node.textContent.split(/(\s+)/).filter(Boolean);
     const out = parts.map((part) => {
@@ -110,6 +109,31 @@ function fadeNewWords(body) {
       return el("span", { class: "word-in", style: `animation-delay:${Math.round(at - now)}ms`, text: part });
     });
     if (out.some((part) => typeof part !== "string")) node.replaceWith(...out);
+  }
+  return index;
+}
+const blockSource = /* @__PURE__ */ new WeakMap();
+function renderStream(body, text) {
+  const next = document.createElement("template");
+  next.innerHTML = md(text);
+  tightenCitations(next.content);
+  const blocks = Array.from(next.content.children);
+  const born = wordTimes.get(body) || [];
+  wordTimes.set(body, born);
+  let kept = 0;
+  let index = 0;
+  for (; kept < blocks.length; kept += 1) {
+    const source = body.childNodes[kept] && blockSource.get(body.childNodes[kept]);
+    if (!source || source.html !== blocks[kept].outerHTML) break;
+    index += source.words;
+  }
+  while (body.childNodes.length > kept) body.lastChild.remove();
+  for (const block of blocks.slice(kept)) {
+    const html = block.outerHTML;
+    const first = index;
+    index = fadeNewWords(block, born, index);
+    blockSource.set(block, { html, words: index - first });
+    body.append(block);
   }
 }
 function tightenCitations(body) {
@@ -164,6 +188,7 @@ function comparisonView(c) {
     el("p", { class: "compare__calc", text: c.calculation })
   ]);
 }
+const relatedCache = /* @__PURE__ */ new WeakMap();
 function parseEvidenceLine(line) {
   const m = /^\[(E\d+)\]\s+(STATED|DERIVED|INFERRED|EXTERNAL|GAP)\s+·\s+([\s\S]*?)(?:\s+⟵\s+([\s\S]*))?$/.exec(String(line || ""));
   return m ? { tag: m[1], provenance: m[2], text: m[3].trim(), cite: (m[4] || "").trim() } : null;
@@ -290,9 +315,7 @@ class AnswerView {
   appendStream(text) {
     const body = this.panels.answer.querySelector(".prose");
     if (!body) return;
-    body.innerHTML = md(text);
-    tightenCitations(body);
-    fadeNewWords(body);
+    renderStream(body, text);
     body.append(el("span", { class: "caret", text: "\u258D" }));
     this.#hidePipeline();
   }
@@ -356,22 +379,53 @@ class AnswerView {
       ]));
     }
     const noVerdictToShow = !res.verdict && (res.route === "AMBIGUOUS" || res.status === "retry");
-    if (res.status !== "error" && !noVerdictToShow) fragments.push(this.#provenanceLine(res));
+    const status = res.status !== "error" && !noVerdictToShow ? this.#provenanceLine(res) : null;
+    if (status) fragments.push(status);
     const tabled = res.comparison && res.verdict === "SUPPORTED" && !violations.length;
     const body = tabled ? comparisonView(res.comparison) : el("div", { class: "prose", html: md(res.text || res.answer || "") });
     body.addEventListener("click", (event) => {
       const button = event.target.closest(".cite");
       if (!button) return;
+      const tag = button.dataset.tag;
+      if (proof && (res.sources || []).some((s) => s.tag === tag && s.quote)) {
+        this.handlers.onProof.show(() => this.#proofViews(res), proof, "sources", tag);
+        return;
+      }
       const id = tagMap[button.dataset.tag];
       if (id) this.handlers.onCite?.(id);
       else toastInline(button, "that tag was never issued by the retriever");
     });
     this.#decorateProse(body, res);
     fragments.push(body);
-    const chips = this.#sourceChips(res);
-    if (chips) fragments.push(chips);
-    const sourceList = this.#sourceFooter(res);
+    if (this.handlers.onProof && status && !status.hasAttribute("open")) {
+      const head = status.querySelector("summary");
+      head.addEventListener("click", (event) => {
+        event.preventDefault();
+        this.handlers.onProof.toggle(() => this.#proofViews(res), head, "provenance");
+      });
+    }
+    const proof = this.handlers.onProof ? this.#proofButton(res, body) : null;
+    const sourceList = proof ? null : this.#sourceFooter(res);
+    if (proof) fragments.push(proof);
     if (sourceList) fragments.push(sourceList);
+    const clean = status?.classList.contains("provline--ok") && !status.querySelector(".provline__chip--status, .provline__chip--bad");
+    if (proof && clean) {
+      proof.querySelector(".proofbtn__text").before(status.querySelector(".provline__dot"));
+      const calculated = status.querySelector(".provline__head .provline__chip");
+      if (calculated) proof.append(calculated);
+      proof.classList.add("proofbtn--ok");
+      fragments.splice(fragments.indexOf(status), 1);
+    }
+    if (sourceList && clean) {
+      const head = sourceList.querySelector("summary");
+      head.querySelector(".srcfoot__count").after(status.querySelector(".provline__dot"));
+      const calculated = status.querySelector(".provline__head .provline__chip");
+      if (calculated) head.querySelector(".srcfoot__chev").before(calculated);
+      sourceList.append(status.querySelector(".provline__body"));
+      sourceList.classList.add("srcfoot--ok");
+      fragments.splice(fragments.indexOf(status), 1);
+    }
+    if (sourceList) this.#addRelated(res, sourceList);
     const followups = this.#followups(res);
     if (followups) fragments.push(followups);
     if (res.reasoning && !this.handlers.compact) {
@@ -411,22 +465,169 @@ class AnswerView {
       if (METRIC.test(node.textContent.trim()) && node.textContent.trim().length <= 48) node.classList.add("metric");
     }
   }
-  /* One chip per cited line (per document where nothing is quoted), each with
-   * the same card a citation opens. The full list stays in the footer below. */
-  #sourceChips(res) {
-    const chips = [];
-    for (const card of groupSources(res.sources)) {
-      const name = card.kind === "filing" ? [card.form, card.period].filter(Boolean).join(" ") : card.title;
-      for (const tag of card.tags.length ? card.tags : [""]) {
-        const label = [card.host, name, tag].filter(Boolean).join(" \xB7 ");
-        const attrs = { class: "srcchip", "data-tag": tag };
-        const body = [sourceLogo(card), el("span", { class: "srcchip__label", text: label })];
-        const chip = card.url ? el("a", { ...attrs, href: card.url, target: "_blank", rel: "noopener noreferrer" }, body) : el("span", { ...attrs, tabindex: "0" }, body);
-        attachCiteCard(chip, card);
-        chips.push(chip);
-      }
+  /* Yahoo Finance and news about the cited companies. They are not evidence, so
+   * every list says so and no figure, tag or verdict depends on them. */
+  #relatedLinks(res) {
+    let links = relatedCache.get(res);
+    if (!links) {
+      const tickers = [...new Set((res.sources || []).map((s) => s.ticker).filter(Boolean))].slice(0, 3);
+      links = Promise.all(tickers.map((t) => fetchRelated(t))).then((replies) => replies.flatMap((r) => r.links || []).map(relatedCard).filter((c) => c.url)).catch(() => []);
+      relatedCache.set(res, links);
     }
-    return chips.length ? el("div", { class: "srcchips", "aria-label": "Cited sources", role: "group" }, chips) : null;
+    return links;
+  }
+  #relatedList(links) {
+    return [
+      el("p", { class: "srcrelated", text: "Related, not used in this answer" }),
+      el("ol", { class: "srcrows" }, links.map((c) => el("li", { class: "srcrow" }, [
+        el("a", { class: "srcrow__main", href: c.url, target: "_blank", rel: "noopener noreferrer" }, [
+          sourceLogo({ ...c, title: c.publisher }),
+          el("span", { class: "srcrow__text" }, [
+            el("span", { class: "srcrow__title", text: c.title }),
+            el("span", { class: "srcrow__meta", text: c.meta })
+          ])
+        ])
+      ])))
+    ];
+  }
+  /* One logo per site or publisher, cited ones first, overlapping. */
+  #fillStack(stack, cards, links) {
+    const faces = /* @__PURE__ */ new Map();
+    for (const card of cards) faces.set(card.host || card.title, card);
+    for (const c of links) {
+      const key = c.host || c.publisher;
+      if (!faces.has(key)) faces.set(key, { ...c, title: c.publisher });
+    }
+    const all = [...faces.values()];
+    clear(stack).append(...all.slice(0, 4).map(sourceLogo));
+    if (all.length > 4) stack.append(el("span", { class: "srccard__logo srccard__logo--letter", text: `+${all.length - 4}` }));
+  }
+  async #addRelated(res, sourceList) {
+    const links = await this.#relatedLinks(res);
+    if (!links.length) return;
+    sourceList.append(...this.#relatedList(links));
+    this.#fillStack(sourceList.querySelector(".srcfoot__logos"), groupSources(res.sources), links);
+    sourceList.querySelector(".srcfoot__count").append(` \xB7 ${links.length} related`);
+  }
+  /* The row under a studio answer: the source logos, and what is behind them. */
+  #proofButton(res, body) {
+    const cards = groupSources(res.sources);
+    if (!cards.length) return null;
+    const lines = cards.reduce((n, c) => n + c.quotes.length, 0);
+    const docs = cards.length === 1 ? chipName(cards[0]) : `${cards.length} documents`;
+    const stack = el("span", { class: "srcfoot__logos", "aria-hidden": "true" });
+    const count = el("span", {
+      class: "srcfoot__count",
+      text: lines ? `${docs} \xB7 ${lines} cited ${lines === 1 ? "line" : "lines"}` : docs
+    });
+    const button = el("button", { type: "button", class: "proofbtn", "aria-expanded": "false" }, [
+      stack,
+      el("span", { class: "proofbtn__text" }, [el("span", { class: "proofbtn__title", text: "Sources and proof" }), count])
+    ]);
+    button.addEventListener("click", () => this.handlers.onProof.toggle(() => this.#proofViews(res), button));
+    this.#fillStack(stack, cards, []);
+    this.#relatedLinks(res).then((links) => {
+      if (!links.length) return;
+      this.#fillStack(stack, cards, links);
+      count.append(` \xB7 ${links.length} related`);
+    });
+    return button;
+  }
+  /** Open this answer's details in the side panel, from a button under it. */
+  openDetails(res, tab, trigger) {
+    this.handlers.onProof.toggle(() => this.#proofViews(res), trigger, tab);
+  }
+  /* Everything behind one answer, by tab: the documents and quoted lines, the
+   * verdict and how each sentence was judged, and how it was retrieved. */
+  #proofViews(res) {
+    const cards = groupSources(res.sources);
+    const tagMap = res.tag_map || {};
+    const section = (title, children) => el("section", { class: "proof__section" }, [
+      el("h3", { class: "proof__heading", text: title }),
+      ...children
+    ]);
+    const sources = [];
+    if (cards.length) {
+      const documents = el("ol", { class: "srcrows" }, cards.map((card) => el("li", { class: "srcrow" }, [this.#sourceRow(card)])));
+      const list = section("Documents", [documents]);
+      this.#relatedLinks(res).then((links) => {
+        if (links.length) list.append(...this.#relatedList(links));
+      });
+      sources.push(list);
+    } else {
+      sources.push(el("div", { class: "empty", text: "This answer cites no documents." }));
+    }
+    const quotes = cards.flatMap((card) => card.quotes);
+    if (quotes.length) {
+      sources.push(section("Evidence quoted", quotes.map((q) => el("div", {
+        class: `proofev proofev--${String(q.provenance || "stated").toLowerCase()}`,
+        "data-evidence": q.tag,
+        tabindex: "-1"
+      }, [
+        el("div", { class: "proofev__head" }, [
+          el("button", {
+            class: "cite",
+            type: "button",
+            text: q.tag,
+            title: "Show this fact in the graph",
+            "aria-label": `Show ${q.tag} in the graph`,
+            onclick: () => {
+              const id = tagMap[q.tag];
+              if (id) this.handlers.onCite?.(id);
+            }
+          }),
+          q.provenance ? el("span", { class: `source__prov source__prov--${q.provenance.toLowerCase()}`, text: q.provenance, title: TAG_MEANING[q.provenance] || "" }) : null
+        ].filter(Boolean)),
+        el("q", { class: "proofev__quote", text: q.text }),
+        q.cite ? el("div", { class: "proofev__cite", text: q.cite }) : null
+      ].filter(Boolean)))));
+    }
+    const cited = new Set(res.used_tags || []);
+    const rest = (res.evidence_refs || []).map(parseEvidenceLine).filter((e) => e && !cited.has(e.tag));
+    if (rest.length) sources.push(this.#retrievedNotCited(rest));
+    const provenance = [this.#provenanceLine(res).querySelector(".provline__body")];
+    if (Array.isArray(res.provenance) ? res.provenance.length : res.provenance) {
+      const checks = el("div", { class: "proof__checks" });
+      this.#renderProvenance(res, checks, el("span"));
+      checks.addEventListener("click", (event) => {
+        const cite = event.target.closest(".cite");
+        if (cite && this.handlers.onProof.jump(cite.textContent)) event.stopPropagation();
+      }, true);
+      provenance.push(section("How each sentence was checked", [checks]));
+    }
+    const trace = [...this.panels.trace.childNodes].map((node) => node.cloneNode(true));
+    return { sources, provenance, trace };
+  }
+  #retrievedNotCited(rest) {
+    return el("details", { class: "retrieved" }, [
+      el("summary", { text: `Retrieved but not cited (${rest.length})` }),
+      el("div", { class: "stack" }, rest.map((e) => el("div", { class: "source source--retrieved" }, [
+        el("span", { class: "source__tag", text: e.tag }),
+        el("span", { class: `source__prov source__prov--${e.provenance.toLowerCase()}`, text: e.provenance, title: TAG_MEANING[e.provenance] || "" }),
+        el("span", { class: "source__name", text: e.text }),
+        e.cite ? el("span", { class: "source__type", text: e.cite }) : null
+      ])))
+    ]);
+  }
+  /* One document: logo, name, kind of filing, period and when it was filed. */
+  #sourceRow(card) {
+    const facts = card.kind === "filing" ? [card.formLabel, card.period, card.filed ? `Filed ${card.filed}` : ""] : [card.subtitle, card.host];
+    const where = card.kind === "filing" && card.subtitle ? card.subtitle.replace(/^Filed [^·]+(·\s*)?/, "").trim() : "";
+    const body = [
+      sourceLogo(card),
+      el("span", { class: "srcrow__text" }, [
+        el("span", { class: "srcrow__title", text: card.title }),
+        el("span", { class: "srcrow__meta" }, facts.filter(Boolean).map((f) => el("span", { class: "srcrow__fact", text: f }))),
+        where ? el("span", { class: "srcrow__where", text: where }) : null
+      ])
+    ];
+    return card.url ? el("a", {
+      class: "srcrow__main",
+      href: card.url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      title: `Open ${card.title} on ${card.host}`
+    }, body) : el("div", { class: "srcrow__main", title: card.title }, body);
   }
   /* The sources an answer cites, under it: one card per document, with the
    * site's own logo, and the quoted evidence behind a disclosure. Built from
@@ -442,23 +643,7 @@ class AnswerView {
     };
     const list = el("ol", { class: "srcrows" });
     for (const card of cards) {
-      const facts = card.kind === "filing" ? [card.formLabel, card.period, card.filed ? `Filed ${card.filed}` : ""] : [card.subtitle, card.host];
-      const where = card.kind === "filing" && card.subtitle ? card.subtitle.replace(/^Filed [^·]+(·\s*)?/, "").trim() : "";
-      const body = [
-        sourceLogo(card),
-        el("span", { class: "srcrow__text" }, [
-          el("span", { class: "srcrow__title", text: card.title }),
-          el("span", { class: "srcrow__meta" }, facts.filter(Boolean).map((f) => el("span", { class: "srcrow__fact", text: f }))),
-          where ? el("span", { class: "srcrow__where", text: where }) : null
-        ])
-      ];
-      const main = card.url ? el("a", {
-        class: "srcrow__main",
-        href: card.url,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        title: `Open ${card.title} on ${card.host}`
-      }, body) : el("div", { class: "srcrow__main", title: card.title }, body);
+      const main = this.#sourceRow(card);
       const item = el("li", { class: "srcrow" }, [main]);
       if (card.quotes.length) item.append(this.#evidenceChain(card, focus));
       list.append(item);
@@ -469,7 +654,10 @@ class AnswerView {
       el("summary", { class: "srcfoot__head" }, [
         el("span", { class: "srcfoot__logos", "aria-hidden": "true" }, cards.slice(0, 3).map(sourceLogo)),
         el("span", { class: "srcfoot__title", text: "Sources" }),
-        el("span", { class: "srcfoot__count", text: lines ? `${docs} \xB7 ${lines} cited ${lines === 1 ? "line" : "lines"}` : docs }),
+        el("span", {
+          class: "srcfoot__count",
+          text: cards.length === 1 ? chipName(cards[0]) : lines ? `${docs} \xB7 ${lines} cited ${lines === 1 ? "line" : "lines"}` : docs
+        }),
         el("span", { class: "srcfoot__chev", html: ICON_CHEV, "aria-hidden": "true" })
       ]),
       list
@@ -521,10 +709,9 @@ class AnswerView {
       el("div", { class: "followups__list" }, items.map((q) => el("button", {
         class: "followup",
         type: "button",
-        text: q,
         title: "Ask this question",
         onclick: () => this.handlers.onPick(q)
-      })))
+      }, [el("span", { html: ICON_NEXT, "aria-hidden": "true", class: "followup__icon" }), el("span", { text: q })])))
     ]);
   }
   /* One line under (or above) the answer saying where it came from, instead of
@@ -540,12 +727,10 @@ class AnswerView {
     const mixKeys = Object.keys(mix).sort();
     const omissions = Array.isArray(res.omissions) ? res.omissions : [];
     const tone = verdict === "REFUSED" ? "bad" : sum.kind === "general" || verdict === "QUALIFIED" || verdict === "PARTIAL" ? "warn" : "ok";
-    const docs = sum.docs === 1 ? "1 document" : `${sum.docs} documents`;
     const head = [
       el("span", { class: "provline__dot", "aria-hidden": "true" }),
       el("span", { class: "sr-only", text: "Answer provenance: " }),
       el("span", { class: "provline__label", text: sum.label }),
-      sum.docs ? el("span", { class: "provline__chip", text: docs, title: "documents the cited evidence came from" }) : null,
       !spec || verdict === "SUPPORTED" || spec.label === sum.label ? null : el("span", { class: "provline__chip provline__chip--status", text: spec.label, title: spec.desc }),
       sum.kind === "calculated" ? el("span", { class: "provline__chip", text: "includes calculations" }) : null,
       omissions.length ? el("span", {
@@ -641,15 +826,7 @@ class AnswerView {
     const cited = new Set(tags);
     const rest = (res.evidence_refs || []).map(parseEvidenceLine).filter((e) => e && !cited.has(e.tag));
     if (rest.length) {
-      host.append(el("details", { class: "retrieved" }, [
-        el("summary", { text: `Retrieved but not cited (${rest.length})` }),
-        el("div", { class: "stack" }, rest.slice(0, 40).map((e) => el("div", { class: "source source--retrieved", title: e.text }, [
-          el("span", { class: "source__tag", text: e.tag }),
-          el("span", { class: `source__prov source__prov--${e.provenance.toLowerCase()}`, text: e.provenance, title: TAG_MEANING[e.provenance] || "" }),
-          el("span", { class: "source__name", text: e.text.length > 160 ? `${e.text.slice(0, 157)}...` : e.text }),
-          e.cite ? el("span", { class: "source__type", text: e.cite }) : null
-        ])))
-      ]));
+      host.append(this.#retrievedNotCited(rest));
     }
   }
   #renderTrace(res) {
@@ -674,19 +851,19 @@ class AnswerView {
     }
     host.append(el("div", { class: "empty", text: "No retrieval trace for this answer." }));
   }
-  #renderProvenance(res) {
-    const host = clear(this.panels.provenance);
+  #renderProvenance(res, into = this.panels.provenance, count = this.counts.provenance) {
+    const host = clear(into);
     const raw = res.provenance;
     if (typeof raw === "string" && raw.trim()) {
-      this.counts.provenance.textContent = "";
+      count.textContent = "";
       host.append(el("pre", { class: "prov-ledger", text: raw }));
       return;
     }
     const verdicts = Array.isArray(raw) ? raw : [];
-    this.counts.provenance.textContent = verdicts.length ? String(verdicts.length) : "";
+    count.textContent = verdicts.length ? String(verdicts.length) : "";
     if (verdicts.length) {
       const word = verdicts.length === 1 ? "sentence" : "sentences";
-      this.counts.provenance.title = `${verdicts.length} ${word} in the answer, each judged against the evidence it cites`;
+      count.title = `${verdicts.length} ${word} in the answer, each judged against the evidence it cites`;
     }
     if (!verdicts.length) {
       host.append(el("div", {
@@ -735,8 +912,9 @@ class AnswerView {
       const row = el("div", { class: `prov-row prov-row--${tag}` });
       row.append(el("span", { class: "prov-badge", text: tag || "n/a", title: "the rule that judged this sentence" }));
       const body = el("div", { class: "prov-row__body" });
-      const text = el("div", { class: "prov-row__text", text: plainSentence(verdict.text) });
-      if ((verdict.text || "").length > 240) {
+      const tabled = /^\s*\|?\s*:?-{2,}:?\s*\|/m.test(verdict.text || "");
+      const text = tabled ? el("div", { class: "prov-row__text prov-row__text--table", html: md(verdict.text) }) : el("div", { class: "prov-row__text", text: plainSentence(verdict.text) });
+      if (!tabled && (verdict.text || "").length > 240) {
         text.classList.add("is-clamped");
       }
       body.append(text);
@@ -795,8 +973,10 @@ const ICON_CHECK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const ICON_QUALIFIED = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12h7"/></svg>`;
 const ICON_ALERT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 8v5"/><circle cx="12" cy="16.5" r="1.1" fill="currentColor" stroke="none"/></svg>`;
 const ICON_INFO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1.05" fill="currentColor" stroke="none"/></svg>`;
+const ICON_NEXT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5v6a3 3 0 0 0 3 3h11M15 10l4 4-4 4"/></svg>`;
 const ICON_CHEV = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
 const ICON_SEARCH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`;
 export {
-  AnswerView
+  AnswerView,
+  renderStream
 };

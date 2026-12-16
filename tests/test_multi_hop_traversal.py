@@ -19,7 +19,7 @@ class TestMultiHopTraversal(unittest.TestCase):
     def test_hybrid_traversal_crosses_boundary(self):
         """Create ephemeral node RIVN sourcing from TSMC; mock backbone returning TSMC->Taiwan_Geopolitics."""
         mock_kg = MagicMock()
-        # Mock LadybugDB returning (TSMC)-[:EXPOSED_TO]->(Taiwan_Geopolitics)
+        # Mock graph returning (TSMC)-[:EXPOSED_TO]->(Taiwan_Geopolitics)
         mock_kg.execute.return_value = [
             ("TSMC", "EXPOSED_TO", "Taiwan_Geopolitics", "geo_1", ["RiskFactor"], {"description": "Geopolitical risk in Taiwan strait"}),
         ]

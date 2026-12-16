@@ -1,4 +1,4 @@
-"""HNSW + BM25 search over NarrativeChunk, scoped to one issuer (ADR-0005/0007)."""
+"""BM25 + cosine search over NarrativeChunk, scoped to one issuer (ADR-0005/0007)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import ladybug as lb
+from tests import graphfix as lb
 
-from sandbox_engine.indexes import ensure_indexes, index_status, search_chunks
+from sandbox_engine.indexes import search_chunks
 from sandbox_engine.scope import CompanyScope
 from tests.support.graph_fixture import load, make_result, stage
 
@@ -18,26 +18,15 @@ class NarrativeSearchTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.path = self.tmp / "g.lbug"
+        self.path = self.tmp / "g.db"
         load(self.path, stage(self.tmp, make_result("AAPL", "0000320193"),
                               make_result("MSFT", "0000789019")))
         self.db = lb.Database(str(self.path))
         self.addCleanup(self.db.close)
         self.conn = lb.Connection(self.db)
-        ensure_indexes(self.conn)
 
     def tickers(self, scope: CompanyScope, query: str, **kw) -> set[str]:
         return {h.ticker for h in search_chunks(self.conn, scope, query, **kw)}
-
-    def test_both_native_indexes_exist_after_ensure(self) -> None:
-        status = index_status(self.conn)
-        self.assertTrue(status["bm25"])
-        self.assertTrue(status["hnsw"])
-
-    def test_ensure_indexes_is_idempotent(self) -> None:
-        ensure_indexes(self.conn)
-        ensure_indexes(self.conn)
-        self.assertTrue(index_status(self.conn)["hnsw"])
 
     def test_a_single_company_scope_never_returns_another_issuer(self) -> None:
         # "cloud revenue" is MSFT's best match by far; AAPL's scope must not see it.
@@ -73,14 +62,13 @@ class NarrativeSearchTest(unittest.TestCase):
         self.assertEqual(len(search_chunks(self.conn, CompanyScope(ticker="AAPL"), "risk", k=1)), 1)
         self.assertEqual(search_chunks(self.conn, CompanyScope(ticker="AAPL"), "  ", k=3), [])
 
-    def test_a_chunk_loaded_later_is_found_after_refresh(self) -> None:
+    def test_a_chunk_loaded_later_is_found(self) -> None:
         self.conn.close()
         self.db.close()
         load(self.path, stage(self.tmp, make_result("AAPL", "0000320193", year=2024), name="again"))
         self.db = lb.Database(str(self.path))
         self.addCleanup(self.db.close)
         self.conn = lb.Connection(self.db)
-        ensure_indexes(self.conn, refresh=True)
         hits = search_chunks(self.conn, CompanyScope(ticker="AAPL"), "iPhone Greater China", k=10)
         self.assertEqual(len(hits), 4)
 

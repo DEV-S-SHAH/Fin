@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinGraph: four ways to show the proof</title>
+<style>
+@font-face { font-family: Geist; src: url("../../ui/fingraph/vendor/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Geist Mono"; src: url("../../ui/fingraph/vendor/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; }
+:root {
+  --void:#0A0A0B; --s1:#0E0E10; --s2:#111113; --s3:#17171A;
+  --text:#EDEDEF; --muted:#A1A1A8; --faint:#8C8C94;
+  --accent:#F36712; --accent-light:#FF8A3D;
+  --green:#16C784; --derived:#8AE8BE; --caution:#D4D4D8; --external:#9CA3AF; --red:#EA3943;
+  --line:rgba(255,255,255,.08); --line-strong:rgba(255,255,255,.14);
+  --sans:Geist,ui-sans-serif,system-ui,sans-serif; --mono:"Geist Mono",ui-monospace,Menlo,monospace;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+body { background:var(--void); color:var(--text); font:14px/1.5 var(--sans); -webkit-font-smoothing:antialiased; }
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+a { color:inherit; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* ── preview controls (not part of the design) ── */
+.bar { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px 24px; align-items:center; padding:12px 16px; background:var(--void); border-bottom:1px solid var(--line); }
+.seg { display:flex; flex-wrap:wrap; gap:4px; }
+.seg button { height:36px; padding:0 16px; border:1px solid var(--line); border-radius:999px; color:var(--muted); }
+.seg button[aria-pressed="true"] { color:var(--text); border-color:var(--accent); background:rgba(243,103,18,.12); }
+.about { padding:12px 16px 0; max-width:760px; margin:0 auto; color:var(--muted); font-size:13px; text-wrap:pretty; }
+
+/* ── shared pieces ── */
+.stage { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:16px 8px 72px; max-width:760px; margin:0 auto; }
+.chat { display:flex; flex-direction:column; gap:16px; padding:24px; background:var(--s2); border:1px solid var(--line); border-radius:18px; min-width:0; }
+.q { align-self:flex-end; max-width:80%; padding:12px 16px; background:var(--s3); border-radius:20px; font-size:15px; }
+.answer { font-size:15px; line-height:1.65; overflow-wrap:break-word; }
+.answer blockquote { border-inline-start:2px solid var(--line-strong); padding-inline-start:12px; }
+.answer h4 { font-size:14px; margin-bottom:8px; }
+.cite { display:inline-block; margin-inline-start:4px; padding:0 6px; border:1px solid rgba(243,103,18,.45); border-radius:999px; background:rgba(243,103,18,.12); color:var(--accent-light); font:500 11px/18px var(--mono); vertical-align:1px; }
+.cite.is-on { background:var(--accent); color:#0A0A0B; }
+.tag { font:520 11px/18px var(--mono); letter-spacing:.08em; padding:0 6px; border-radius:4px; background:color-mix(in srgb,currentColor 10%,transparent); white-space:nowrap; }
+.STATED { color:var(--green); } .DERIVED { color:var(--derived); } .INFERRED { color:var(--caution); } .EXTERNAL { color:var(--external); } .GAP { color:var(--red); }
+.verdict { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
+.verdict b { font-weight:560; color:var(--text); }
+.dot { width:8px; height:8px; border-radius:50%; background:var(--green); flex:none; }
+.PARTIAL .dot, .QUALIFIED .dot { background:var(--caution); } .REFUSED .dot { background:var(--red); }
+.omit { color:var(--red); }
+
+.pill { display:inline-flex; align-items:center; gap:12px; align-self:flex-start; min-height:40px; padding:4px 16px 4px 8px; border:1px solid var(--line); border-radius:999px; background:var(--s1); transition-property:border-color, scale; transition-duration:150ms; transition-timing-function:ease-out; text-align:start; }
+.pill:active { scale:.96; }
+.pill[aria-expanded="true"] { border-color:var(--accent); }
+.pill small { color:var(--muted); font-size:13px; }
+.faces { display:flex; flex:none; }
+.face { width:28px; height:28px; flex:none; display:grid; place-items:center; border-radius:50%; background:var(--s3); border:2px solid var(--s1); box-shadow:0 0 0 1px var(--line-strong); font:600 10px var(--mono); color:var(--text); }
+.faces .face + .face { margin-inline-start:-8px; }
+.faces .face:nth-child(1){z-index:5}.faces .face:nth-child(2){z-index:4}.faces .face:nth-child(3){z-index:3}.faces .face:nth-child(4){z-index:2}
+.face.related { color:var(--faint); background:var(--s2); }
+
+.h { font-size:13px; font-weight:560; margin-bottom:12px; }
+.group { display:flex; flex-direction:column; gap:12px; }
+.ev { border-inline-start:3px solid currentColor; padding:4px 0 4px 12px; border-radius:2px; }
+.ev > * { color:var(--text); }
+.ev-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:4px; }
+.ev-head .tag.STATED { color:var(--green); } .ev-head .tag.DERIVED { color:var(--derived); }
+.ev-head .tag.EXTERNAL { color:var(--external); }
+.ev q { display:block; font-size:13px; line-height:1.6; font-variant-numeric:tabular-nums; }
+.meta { font-size:12px; color:var(--muted); }
+.ev > .meta { color:var(--muted); }
+.src { display:flex; gap:12px; align-items:flex-start; text-decoration:none; padding:8px 0; min-height:40px; }
+.src > span:last-child { min-width:0; }
+.src strong { display:block; font-weight:540; font-size:13px; overflow-wrap:break-word; }
+.check { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 12px; align-items:start; }
+.check p { font-size:13px; }
+.check .meta { grid-column:2; }
+.calc { font:13px/1.6 var(--mono); font-variant-numeric:tabular-nums; padding:8px 12px; border:1px solid var(--line); border-radius:10px; }
+.note { font-size:12px; color:var(--faint); }
+details.more > summary { cursor:pointer; min-height:40px; display:flex; align-items:center; color:var(--muted); font-size:13px; }
+details.more li { list-style:none; font-size:12px; color:var(--muted); padding:8px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+
+/* ── A: side panel ── */
+.stage.A.open { max-width:1200px; grid-template-columns:minmax(0,1fr) minmax(0,420px); align-items:start; }
+.panel { position:sticky; top:69px; max-height:calc(100dvh - 85px); overflow-y:auto; overscroll-behavior:contain; background:var(--s2); border:1px solid var(--line); border-radius:18px; padding:0 24px 24px; display:flex; flex-direction:column; gap:32px; }
+.panel-head { position:sticky; top:0; z-index:6; display:flex; justify-content:space-between; align-items:center; padding:12px 0; background:var(--s2); border-bottom:1px solid var(--line); margin-bottom:-12px; }
+.x { width:40px; height:40px; border-radius:50%; flex:none; }
+
+/* ── B: unfold in place ── */
+.unfold { border:1px solid var(--line); border-radius:14px; background:var(--s1); padding:0 16px 16px; }
+.tabs { display:flex; gap:24px; border-bottom:1px solid var(--line); margin-bottom:16px; overflow-x:auto; }
+.tabs button { min-height:44px; color:var(--muted); border-bottom:2px solid transparent; white-space:nowrap; }
+.tabs button[aria-selected="true"] { color:var(--text); border-bottom-color:var(--accent); }
+.tabs span { font:11px var(--mono); color:var(--faint); margin-inline-start:4px; }
+
+/* ── C: proof beside each sentence ── */
+.stage.C { max-width:1100px; }
+.ledger { display:flex; flex-direction:column; container-type:inline-size; }
+.row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px 32px; padding:24px 0; border-top:1px solid var(--line); }
+.proof { display:flex; flex-direction:column; gap:12px; }
+@container (max-width:700px) { .row { grid-template-columns:minmax(0,1fr); } }
+
+/* ── D: source cards ── */
+.deck { display:flex; gap:12px; overflow-x:auto; overscroll-behavior:contain; padding:4px; margin:-4px; scroll-snap-type:x proximity; }
+.card { flex:0 0 200px; display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--s1); text-align:start; scroll-snap-align:start; }
+.card[aria-pressed="true"] { border-color:var(--accent); }
+.card strong { font-size:13px; font-weight:540; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.card .meta { margin-top:auto; }
+.reader { border:1px solid var(--line); border-radius:14px; background:var(--s1); padding:16px; display:flex; flex-direction:column; gap:16px; }
+.sent { border-radius:4px; }
+.sent.lit { background:rgba(243,103,18,.14); box-decoration-break:clone; }
+
+@media (hover:hover) {
+  .seg button:hover, .pill:hover, .card:hover { border-color:var(--line-strong); }
+  .cite:hover { background:var(--accent); color:#0A0A0B; }
+  .src:hover strong { text-decoration:underline; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .enter { animation:in 250ms ease-out both; }
+  .panel.enter { animation:slide 350ms ease-out both; }
+}
+@keyframes in { from { opacity:0; translate:0 -8px; } }
+@keyframes slide { from { opacity:0; translate:24px 0; } }
+@media (max-width:900px) {
+  .stage.A.open { grid-template-columns:minmax(0,1fr); }
+  .panel { position:static; max-height:none; }
+  .chat { padding:16px; } .q { max-width:100%; }
+}
+</style>
+</head>
+<body>
+<nav class="bar" aria-label="Preview controls">
+  <div class="seg" id="variants"></div>
+  <div class="seg" id="questions"></div>
+</nav>
+<p class="about" id="about"></p>
+<main class="stage" id="stage"></main>
+
+<script type="application/json" id="data">{"apple": {"question": "How did Apple's revenue change from fiscal 2024 to fiscal 2025?", "text": "At Apple Inc (AAPL), total net sales grew from $391,035 million in fiscal year 2024 [E1] to $416,161 million in the fiscal year ended September 27, 2025 [E2]. The change is 416,161 - 391,035 = 25,126, or +6.4% [E1, E2].", "verdict": "SUPPORTED", "omissions": [], "sources": [{"tag": "E1", "kind": "filing", "quote": "Net Sales \u00b7 Fiscal year ended Sep 30, 2024 \u00b7 391,035 USD", "provenance": "STATED", "ticker": "AAPL", "form": "10-K", "fiscal_year": "2025", "fiscal_period": "FY", "filing_date": "2025-10-31", "period_end": "2025-09-27", "section": "", "cite": "AAPL, 10-K FY2025 (FY), filed 2025-10-31", "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193&type=10-K&dateb=&owner=include&count=40"}, {"tag": "E2", "kind": "filing", "quote": "Net Sales \u00b7 Fiscal year ended Sep 27, 2025 \u00b7 416,161 USD", "provenance": "STATED", "ticker": "AAPL", "form": "10-K", "fiscal_year": "2025", "fiscal_period": "FY", "filing_date": "2025-10-31", "period_end": "2025-09-27", "section": "", "cite": "AAPL, 10-K FY2025 (FY), filed 2025-10-31", "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193&type=10-K&dateb=&owner=include&count=40"}], "provenance": [{"text": "At Apple Inc (AAPL), total net sales grew from $391,035 million in fiscal year 2024 [E1] to $416,161 million in the fiscal year ended September 27, 2025 [E2].", "provenance": "STATED", "cites": ["E1", "E2"], "figures": ["391,035", "416,161"], "ungrounded": [], "unknown_cites": [], "misattributed": [], "reason": "cited figure present in the cited source"}, {"text": "The change is 416,161 - 391,035 = 25,126, or +6.4% [E1, E2].", "provenance": "DERIVED", "cites": ["E1", "E2"], "figures": ["416,161", "391,035", "25,126", "6.4%"], "ungrounded": ["25,126", "6.4%"], "unknown_cites": [], "misattributed": [], "reason": "arithmetic over cited facts, re-computed and verified"}], "evidence_refs": ["[E1] STATED \u00b7 Net Sales \u2014 Statement: income_statement; Reported value=391,035.00 USD, period FY ending 2024-09-30  \u27f5 AAPL, 10-K FY2025 (FY), filed 2025-10-31", "[E2] STATED \u00b7 Net Sales \u2014 Statement: income_statement; Reported value=416,161.00 USD, period FY ending 2025-09-27  \u27f5 AAPL, 10-K FY2025 (FY), filed 2025-10-31"], "related": [{"kind": "quote", "publisher": "Yahoo Finance", "title": "AAPL quote and profile", "url": "https://finance.yahoo.com/quote/AAPL", "date": ""}, {"kind": "news", "publisher": "Stocktwits", "title": "\u2018Big Short\u2019 Investor Steve Eisman Won\u2019t Sell \u2018Very Expensive\u2019 Apple Stock \u2014 Weighs Musk\u2019s \u2018Telepocalypse\u2019 And Meta\u2019s Soaring Costs", "url": "https://finance.yahoo.com/markets/stocks/articles/big-short-investor-steve-eisman-033438858.html", "date": "2026-12-08"}, {"kind": "news", "publisher": "Barrons.com", "title": "Apple Stock Is Expensive. Don\u2019t Sell It.", "url": "https://finance.yahoo.com/m/f36ce493-3d90-3b22-a5dd-3fd38b8f0d82/apple-stock-is-expensive..html", "date": "2026-12-07"}, {"kind": "news", "publisher": "Fortune", "title": "iPhone owners can claim a piece of Apple\u2019s $250 million Siri settlement\u2014and the fewer people who file by Dec. 21, the more everyone gets", "url": "https://finance.yahoo.com/technology/ai/articles/iphone-owners-claim-piece-apple-203818523.html", "date": "2026-12-07"}, {"kind": "news", "publisher": "Barchart", "title": "Remembering Warren Buffett: 2 of the Oracle of Omaha\u2019s Greatest Stock Picks", "url": "https://finance.yahoo.com/markets/stocks/articles/remembering-warren-buffett-2-oracle-200558543.html", "date": "2026-12-07"}]}, "msft": {"question": "What was Microsoft's revenue and net income in fiscal 2025?", "text": "MICROSOFT CORPORATION (MSFT) reported total net sales of $281,724 million ($281.7 billion) for fiscal year 2025 [E1].", "verdict": "PARTIAL", "omissions": ["net income FY2025"], "sources": [{"tag": "E1", "kind": "filing", "quote": "Net Sales \u00b7 Fiscal year ended Jun 30, 2025 \u00b7 281,724 USD", "provenance": "STATED", "ticker": "MSFT", "form": "10-K", "fiscal_year": "2026", "fiscal_period": "FY", "filing_date": "2026-07-29", "period_end": "2026-06-30", "section": "", "cite": "MSFT, 10-K FY2026 (FY), filed 2026-07-29", "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000789019&type=10-K&dateb=&owner=include&count=40"}], "provenance": [{"text": "MICROSOFT CORPORATION (MSFT) reported total net sales of $281,724 million ($281.7 billion) for fiscal year 2025 [E1].", "provenance": "STATED", "cites": ["E1"], "figures": ["281,724", "281.7"], "ungrounded": [], "unknown_cites": [], "misattributed": [], "reason": "cited figure present in the cited source"}], "evidence_refs": ["[E1] STATED \u00b7 Net Sales \u2014 Statement: income_statement; Reported value=281,724.00 USD, period FY ending 2025-06-30  \u27f5 MSFT, 10-K FY2026 (FY), filed 2026-07-29"], "related": [{"kind": "quote", "publisher": "Yahoo Finance", "title": "MSFT quote and profile", "url": "https://finance.yahoo.com/quote/MSFT", "date": ""}, {"kind": "news", "publisher": "Retail Banker International", "title": "RBI urges safeguards as AI reshapes financial services", "url": "https://finance.yahoo.com/news/rbi-urges-safeguards-ai-reshapes-082122967.html", "date": "2026-12-08"}, {"kind": "news", "publisher": "Business Wire", "title": "IT sure Joins PSG-backed Be-Cloud and QualityHosting Group, Strengthening Microsoft Cloud and AI Capabilities Across Europe", "url": "https://finance.yahoo.com/technology/ai/articles/sure-joins-psg-backed-cloud-070000698.html", "date": "2026-12-08"}, {"kind": "news", "publisher": "GlobeNewswire", "title": "AppViewX Strengthens Leadership Team Following Year of Growth and Product Expansion", "url": "https://finance.yahoo.com/technology/ai/articles/appviewx-strengthens-leadership-team-following-062900155.html", "date": "2026-12-08"}]}, "nvda": {"question": "What are NVIDIA's main risk factors related to export controls?", "text": "**What the filings say**\n\n> While we work to enhance the resiliency and redundancy of our supply chain, which is currently concentrated in Asia, new and existing export controls or changes to existing export controls could limit alternative manufacturing locations and negatively impact our business [E9]. Risk Factors \u2013 Risks Related to Regulatory, Legal, Our Stock, and Other Matters\u201d for a discussion of this potential impact [E9].\n> Risk factors\u201d in this annual report on Form 10-K for additional information about cybersecurity-related risks [E12].\n> Risk Factors,\u201d our Consolidated Financial Statements and related Notes thereto, as well as other cautionary statements and risks described elsewhere in this Annual Report on Form 10-K, before deciding to purchase, hold, or sell shares of our common stock [E13].", "verdict": "PARTIAL", "omissions": ["nvidia"], "sources": [{"tag": "E9", "kind": "filing", "quote": "While we work to enhance the resiliency and redundancy of our supply chain, which is currently concentrated in Asia, new and existing export controls or changes to existing export controls could limit alternative manufacturing locations and negatively impact our business. Refer to \u201cItem 1A. Risk Factors \u2013 Risks Related to Regulatory, Legal, Our Stock, and Other Matters\u201d for a discussion of this \u2026", "provenance": "STATED", "ticker": "NVDA", "form": "10-K", "fiscal_year": "2026", "fiscal_period": "FY", "filing_date": "2026-02-25", "period_end": "2026-01-25", "section": "Item 1. Business", "cite": "NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 1. Business", "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001045810&type=10-K&dateb=&owner=include&count=40"}, {"tag": "E12", "kind": "filing", "quote": "Refer to \u201cItem 1A. Risk factors\u201d in this annual report on Form 10-K for additional information about cybersecurity-related risks.", "provenance": "STATED", "ticker": "NVDA", "form": "10-K", "fiscal_year": "2026", "fiscal_period": "FY", "filing_date": "2026-02-25", "period_end": "2026-01-25", "section": "Item 1C. Cybersecurity", "cite": "NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 1C. Cybersecurity", "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001045810&type=10-K&dateb=&owner=include&count=40"}, {"tag": "E13", "kind": "filing", "quote": "The following discussion and analysis of our financial condition and results of operations should be read in conjunction with \u201cItem 1A. Risk Factors,\u201d our Consolidated Financial Statements and related Notes thereto, as well as other cautionary statements and risks described elsewhere in this Annual Report on Form 10-K, before deciding to purchase, hold, or sell shares of our common stock.", "provenance": "STATED", "ticker": "NVDA", "form": "10-K", "fiscal_year": "2026", "fiscal_period": "FY", "filing_date": "2026-02-25", "period_end": "2026-01-25", "section": "Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations", "cite": "NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations", "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001045810&type=10-K&dateb=&owner=include&count=40"}], "provenance": [{"text": "**What the filings say**\n\n> While we work to enhance the resiliency and redundancy of our supply chain, which is currently concentrated in Asia, new and existing export controls or changes to existing export controls could limit alternative manufacturing locations and negatively impact our business [E9].", "provenance": "EXTERNAL", "cites": ["E9"], "figures": [], "ungrounded": [], "unknown_cites": [], "misattributed": [], "reason": "asserts something outside the filed corpus"}, {"text": "Risk Factors \u2013 Risks Related to Regulatory, Legal, Our Stock, and Other Matters\u201d for a discussion of this potential impact [E9].\n> Risk factors\u201d in this annual report on Form 10-K for additional information about cybersecurity-related risks [E12].\n> Risk Factors,\u201d our Consolidated Financial Statements and related Notes thereto, as well as other cautionary statements and risks described elsewhere in this Annual Report on Form 10-K, before deciding to purchase, hold, or sell shares of our common stock [E13].", "provenance": "STATED", "cites": ["E9", "E12", "E13"], "figures": [], "ungrounded": [], "unknown_cites": [], "misattributed": [], "reason": "cited to a source that carries the claim"}], "evidence_refs": ["[E1] STATED \u00b7 NVIDIA CORPORATION \u2014 Ticker: NVDA, CIK: 0001045810  \u27f5 NVIDIA CORPORATION", "[E2] STATED \u00b7 10-K FY2026 (FY) \u2014 Form 10-K, Fiscal Year 2026, Period Ended 2026-01-25; Company filed report with the SEC  \u27f5 NVDA, 10-K FY2026 (FY), filed 2026-02-25", "[E3] STATED \u00b7 10-Q FY2026 (Q3) \u2014 Form 10-Q, Fiscal Year 2026, Period Ended 2025-10-26; Company filed report with the SEC  \u27f5 NVDA, 10-Q FY2026 (Q3), filed 2025-11-19", "[E4] STATED \u00b7 10-Q FY2027 (Q1) \u2014 Form 10-Q, Fiscal Year 2027, Period Ended 2026-04-26; Company filed report with the SEC  \u27f5 NVDA, 10-Q FY2027 (Q1), filed 2026-05-20", "[E5] STATED \u00b7 10-Q FY2027 (Q2) \u2014 Form 10-Q, Fiscal Year 2027, Period Ended 2026-07-26; Company filed report with the SEC  \u27f5 NVDA, 10-Q FY2027 (Q2), filed 2026-08-26", "[E6] STATED \u00b7 8-K FY2027 (EVENT) \u2014 Form 8-K, Fiscal Year 2027, Period Ended 2026-08-17; Company filed report with the SEC  \u27f5 NVDA, 8-K FY2027 (EVENT), filed 2026-08-17", "[E7] STATED \u00b7 8-K FY2027 (EVENT) \u2014 Form 8-K, Fiscal Year 2027, Period Ended 2026-08-26; Company filed report with the SEC  \u27f5 NVDA, 8-K FY2027 (EVENT), filed 2026-08-26", "[E8] STATED \u00b7 8-K FY2027 (EVENT) \u2014 Form 8-K, Fiscal Year 2027, Period Ended 2026-09-02; Company filed report with the SEC  \u27f5 NVDA, 8-K FY2027 (EVENT), filed 2026-09-03", "[E9] STATED \u00b7 Item 1. Business chunk: While we work to enhance the resiliency and redu\u2026 \u2014 While we work to enhance the resiliency and redundancy of our supply chain, which is currently concentrated in Asia, new and existing export controls or changes to existing export controls could limit alternative manufacturing locations and negatively impact our business. Refer to \u201cItem 1A. Risk Factors \u2013 Risks Related to Regulatory, Legal, Our Stock, and Other Matters\u201d for a discussion of this potential impact.; 10-K Item 1. Business prose  \u27f5 NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 1. Business", "[E10] STATED \u00b7 Item 1. Business chunk: Compliance with laws, rules, and regulations has\u2026 \u2014 Compliance with laws, rules, and regulations has not otherwise had a material effect upon our capital expenditures, results of operations, or competitive position and we do not currently anticipate material capital expenditures for environmental control facilities. Compliance with existing or future governmental regulations, including, but not limited to, those pertaining to IP ownership and infringement, taxes, import and export requirements and tariffs, anti-corruption, business acquisitions, foreign exchange controls and cash repatriation restrictions, data privacy requirements, competition and antitrust, advertising, employment, product regulations, cybersecurity, environmental, health and safety requirements, the responsible use of AI, climate change, cryptocurrency, and consumer laws, could further increase our costs, impact our competitive position, and otherwise may have a material adverse impact on our business, financial condition and results of operations in subsequent periods. Refer to \u201cItem 1A. Risk Factors\u201d for a discussion of these potential impacts.; 10-K Item 1. Business prose  \u27f5 NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 1. Business", "[E11] STATED \u00b7 Item 1A. Risk Factors chunk: We are subject to laws and regulations domestica\u2026 \u2014 We are subject to laws and regulations domestically and worldwide, affecting our operations in areas including, but not limited to, IP ownership and infringement; taxes; import and export requirements and tariffs; anti-corruption, including the Foreign Corrupt Practices Act; business acquisitions; foreign exchange controls and cash repatriation restrictions; foreign ownership and investment; data privacy requirements; competition and antitrust; advertising; employment; product regulations; cybersecurity; environmental, health, and safety requirements; the responsible use of AI; sustainability; cryptocurrency; and consumer laws. Compliance with such requirements can be onerous and expensive, could impact our competitive position, and may negatively impact our business operations and ability to manufacture and ship our products. There can be no assurance that our employees, contractors, suppliers, customers or agents will not violate applicable laws or the policies, controls, and procedures that we have designed to help ensure compliance with such laws, and violations could result in fines, criminal sanctions against us, our officers, or our employees, prohibitions on the conduct of our business, and damage to our reputation. Changes to the laws, rules and regulations to which we are subject, or changes to their interpretation and enforcement, could lead to materially greater compliance and other costs, and/or further restrictions on our ability to manufacture and supply our products and operate our business. For example, we may face increased compliance costs as a result of changes or increases in antitrust legislation, regulation, administrative rule making, increased focus from regulators on cybersecurity vulnerabilities and risks. Our position in markets relating to AI has led to increased interest in our business from regulators worldwide, including the European Union, the United States, the United Kingdom, South Korea, Japan, and China.; 10-Q Item 1A. Risk Factors prose  \u27f5 NVDA, 10-Q FY2026 (Q3), filed 2025-11-19, Item 1A. Risk Factors", "[E12] STATED \u00b7 Item 1C. Cybersecurity chunk: Refer to \u201cItem 1A. Risk factors\u201d in this annual \u2026 \u2014 Refer to \u201cItem 1A. Risk factors\u201d in this annual report on Form 10-K for additional information about cybersecurity-related risks.; 10-K Item 1C. Cybersecurity prose  \u27f5 NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 1C. Cybersecurity", "[E13] STATED \u00b7 Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations chunk: The following discussion and analysis of our fin\u2026 \u2014 The following discussion and analysis of our financial condition and results of operations should be read in conjunction with \u201cItem 1A. Risk Factors,\u201d our Consolidated Financial Statements and related Notes thereto, as well as other cautionary statements and risks described elsewhere in this Annual Report on Form 10-K, before deciding to purchase, hold, or sell shares of our common stock.; 10-K Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations prose  \u27f5 NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations", "[E14] STATED \u00b7 Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations chunk: Refer to \u201cItem 1A. Risk Factors \u2013 Risks Related \u2026 \u2014 Refer to \u201cItem 1A. Risk Factors \u2013 Risks Related to Regulatory, Legal, Our Stock and Other Matters\u201d for a further discussion of the potential impact of these factors on our business.; 10-K Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations prose  \u27f5 NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 7. Management's Discussion and Analysis of Financial Condition and Results of Operations", "[E15] STATED \u00b7 Item 2. Management\u2019s Discussion and Analysis of Financial Condition and Results of Operations chunk: The following discussion and analysis of our fin\u2026 \u2014 The following discussion and analysis of our financial condition and results of operations should be read in conjunction with the risk factors set forth in Item 1A. \u201cRisk Factors\u201d of our Annual Report on Form 10-K for the fiscal year ended January 25, 2026 and Part II, Item 1A. \u201cRisk Factors\u201d of this Quarterly Report on Form 10-Q and our Condensed Consolidated Financial Statements and related Notes thereto, as well as other cautionary statements and risks described elsewhere in this Quarterly Report on Form 10-Q and our other filings with the SEC, before deciding to purchase, hold, or sell our securities.; 10-Q Item 2. Management\u2019s Discussion and Analysis of Financial Condition and Results of Operations prose  \u27f5 NVDA, 10-Q FY2027 (Q2), filed 2026-08-26, Item 2. Management\u2019s Discussion and Analysis of Financial Condition and Results of Operations", "[E16] STATED \u00b7 Item 1A. Risk Factors chunk: Export controls have and are likely in the futur\u2026 \u2014 Export controls have and are likely in the future to have a disproportionate impact on NVIDIA and may disadvantage us against certain of our competitors that sell chips that are outside the scope of such control. Export controls have already and may in the future encourage customers outside China and other impacted regions to \u201cdesign-out\u201d certain U.S. semiconductors from their products to reduce the compliance burden and risk, and to ensure that they are able to serve markets worldwide. Export controls have already encouraged and may in the future encourage overseas governments to request that our customers purchase from our competitors rather than NVIDIA or other U.S. firms, harming our business, market position, and financial results.; 10-K Item 1A. Risk Factors prose  \u27f5 NVDA, 10-K FY2026 (FY), filed 2026-02-25, Item 1A. Risk Factors", "[E17] STATED \u00b7 Risk factor (1A): Risks Related to Regulatory, Legal, Our Stock, and \u2014 Risks Related to Regulatory, Legal, Our Stock, and Other Matters\nRisks Related to Regulatory, Legal, Our Stock, and Other Matters \u2022 We are subject to complex laws, rules, regulations, and political and other actions, including restrictions on the export of our products, which may adversely impact our business. \u2022 Scrutiny regarding our corporate sustainability practices could result in financial, reputational, or operational harm and liability. \u2022 Issues relating to the responsible use of our technologies, including AI, may result in reputational or financial harm and liability. \u2022 Adequately protecting our IP rights could be costly, and our ability to compete  \u27f5 untraced", "[E18] STATED \u00b7 Risk factor (1A): International sales and operations are a significa \u2014 International sales and operations are a significant part of our business, which exposes us to risks that could harm our business.\nInternational sales and operations are a significant part of our business, which exposes us to risks that could harm our business. We sell our products internationally, and we also have operations and conduct business internationally. Our semiconductor wafers are manufactured, assembled, tested and packaged by third parties located outside of the United States, and we generated 31% of our revenue in fiscal year 2026 from sales outside the United States. The market in China, where our offerings are limited by export controls, is highly competitive and we expect it to remain competitive going fo  \u27f5 untraced", "[E19] STATED \u00b7 Risk factor (1A): Climate change may have a long-term impact on our  \u2014 Climate change may have a long-term impact on our business.\nClimate change may have a long-term impact on our business. Climate change may have an increasingly adverse impact on our business and on our customers, partners and vendors. Water and energy availability and reliability in the regions where we conduct business is critical, and certain of our facilities may be vulnerable to the impacts of extreme weather events. Extreme heat and wind coupled with dry conditions in Northern California may lead to power safety shut offs due to wildfire risk, which can have adverse implications for our Santa Clara, California headquarter offices and data centers,  \u27f5 untraced", "[E20] STATED \u00b7 Risk factor (1A): Risks Related to Our Global Operating Business \u2014 Risks Related to Our Global Operating Business\nRisks Related to Our Global Operating Business \u2022 Adverse economic conditions may harm our business. \u2022 International sales and operations are a significant part of our business, which exposes us to risks that could harm our business. \u2022 Product, system security and data protection incidents or breaches, as well as cyber-attacks could disrupt our operations and adversely affect our financial condition, stock price and reputation. \u2022 Business disruptions could harm our operations and financial results. \u2022 Climate change may have a long-term impact on our business. \u2022 We may not be able to realize the  \u27f5 untraced", "[E21] STATED \u00b7 Risk factor (1A): Scrutiny from shareholders, regulators and others  \u2014 Scrutiny from shareholders, regulators and others regarding our corporate sustainability practices could result in additional costs or risks and adversely impact our reputation and willingness of customers and suppliers to do business with us.\nScrutiny from shareholders, regulators and others regarding our corporate sustainability practices could result in additional costs or risks and adversely impact our reputation and willingness of customers and suppliers to do business with us. Certain shareholder advocacy groups, investment funds, shareholders and other market participants, customers and government regulators have focused on corporate sustainability practices and disclosures, including those associated with climate change and human rights. Stakeholders may not be satisfied with our corporate sustainability practices and goals   \u27f5 untraced", "[E22] STATED \u00b7 Risk factor (1A): We are subject to complex laws, rules, regulations \u2014 We are subject to complex laws, rules, regulations, and political and other actions, including restrictions on the export of our products, which may adversely impact our business.\nWe are subject to complex laws, rules, regulations, and political and other actions, including restrictions on the export of our products, which may adversely impact our business. We are subject to laws and regulations domestically and worldwide, affecting our operations in areas including, but not limited to, IP ownership and infringement; taxes; import and export requirements and tariffs; anti-corruption, including the Foreign Corrupt Practices Act; business acquisitions; foreign exchange controls and cash repatriation restrictions; foreign ownership and investment; data privacy requirements  \u27f5 untraced", "[E23] STATED \u00b7 interest rates \u2192  \u2014 interest rates COMPOUNDS  \u2014 \"These investments are subject to general credit, liquidity, market and interest rate risks, which may be exacerbated by market downturns or events that affect global financial markets, as described above.\"  \u27f5 untraced", "[E24] STATED \u00b7 customers \u2192  \u2014 customers CREATES_EXPOSURE_TO  \u2014 \"Commercial arrangements expose us to counterparty risk, including customers' or partners' inability to fulfill their financial commitments and secure necessary financing or infrastructure, the occurrence of significant project delays, and c\"  \u27f5 untraced", "[E25] STATED \u00b7 tariffs \u2192  \u2014 tariffs DRIVES  \u2014 \"Revisions to laws or regulations or their interpretation and enforcement could also result in increased taxation, trade sanctions, the imposition of or increase to import duties or tariffs, restrictions and controls on imports or exports, o\"  \u27f5 untraced", "[E26] STATED \u00b7 interest rates \u2192  \u2014 interest rates DRIVES  \u2014 \"A decline in global financial markets for long periods or a downgrade of the USG credit rating due to an actual or threatened default on government debt could result in higher interest rates, a decline in the value of the U.S.\"  \u27f5 untraced", "[E27] STATED \u00b7 customer \u2192 GrossMargin \u2014 customer DRIVES GrossMargin \u2014 \"An error or defect in new products, releases or related software drivers after commencement of commercial shipments could result in failure to achieve market acceptance, loss of design wins, temporary or permanent withdrawal from a product \"  \u27f5 untraced", "[E28] STATED \u00b7 customer \u2192  \u2014 customer DRIVES  \u2014 \"Undiscovered vulnerabilities in our products or services could result in loss of data or intangible property, or expose our customers to unscrupulous third parties who develop and deploy malicious software programs that could attack our pro\"  \u27f5 untraced", "[E29] STATED \u00b7 third-party supplier \u2192  \u2014 third-party supplier MITIGATES  \u2014 \"While we invest in training programs and security awareness initiatives and take steps to detect and remediate certain vulnerabilities that we have identified, we may not always be able to prevent threats or detect and mitigate all vulnerab\"  \u27f5 untraced", "[E30] STATED \u00b7 supply chain \u2192 Demand \u2014 supply chain DRIVES Demand \u2014 \"Significant mismatches between supply and demand have varied across our market platforms, resulted in both product shortages and excess inventory, significantly harmed our financial results and could reoccur.\"  \u27f5 untraced", "[E31] STATED \u00b7 supply chain \u2192  \u2014 supply chain DRIVES  \u2014 \"We cannot guarantee that third parties and infrastructure in our supply chain or our partners\u2019 supply chains have not been compromised or that they do not contain exploitable vulnerabilities, defects or bugs that could result in a breach of\"  \u27f5 untraced", "[E32] STATED \u00b7 third-party supplier \u2192  \u2014 third-party supplier DRIVES  \u2014 \"We have in the past experienced, and may in the future experience, security incidents arising from a failure to properly handle sensitive information or adhere to our security policies and access control mechanisms, including, for example, \"  \u27f5 untraced"], "related": [{"kind": "quote", "publisher": "Yahoo Finance", "title": "NVDA quote and profile", "url": "https://finance.yahoo.com/quote/NVDA", "date": ""}, {"kind": "news", "publisher": "AFP", "title": "Stocks mostly rise after two-day drop but AI worries linger", "url": "https://finance.yahoo.com/markets/world-indices/articles/asian-stocks-mostly-rise-two-025642471.html", "date": "2026-12-08"}, {"kind": "news", "publisher": "IntelliNews", "title": "Taiwan weighs tighter export controls on advanced chips", "url": "https://finance.yahoo.com/technology/ai/articles/taiwan-weighs-tighter-export-controls-073618309.html", "date": "2026-12-08"}, {"kind": "news", "publisher": "Motley Fool", "title": "Cathie Wood Goes Bargain Hunting: 2 Growth Stocks Ark Bought Last Quarter", "url": "https://finance.yahoo.com/markets/stocks/articles/cathie-wood-goes-bargain-hunting-065502400.html", "date": "2026-12-08"}, {"kind": "news", "publisher": "Motley Fool", "title": "Where Will Nvidia Stock Be in 5 Years?", "url": "https://finance.yahoo.com/markets/stocks/articles/where-nvidia-stock-5-years-062002455.html", "date": "2026-12-08"}]}}</script>
+<script>
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const VARIANTS = {
+  A: ["A · Side panel", "A. The answer stays clean. The source stack opens a panel beside it with the checks, evidence and sources together. A citation chip jumps to its line."],
+  B: ["B · Unfold below", "B. The source stack unfolds under the answer into three tabs: Evidence, Sources and Checks. Nothing else on the screen moves sideways."],
+  C: ["C · Proof beside each sentence", "C. No clicking needed. Every sentence sits next to the line that proves it and the rule that judged it."],
+  D: ["D · Source cards", "D. The source stack spreads into cards. Pick a card to read its quoted lines, and the sentences that rely on it light up."],
+};
+const NAMES = { apple: "Apple (calculation)", msft: "Microsoft (partial)", nvda: "NVIDIA (long quotes)" };
+const VERDICT = {
+  SUPPORTED: ["Supported", "Every sentence rests on a fact in the evidence it cites."],
+  PARTIAL: ["Partial", "What is stated is backed, but the answer is incomplete."],
+};
+const state = { v: "A", q: "apple", open: false, tab: "Evidence", card: 0 };
+location.hash.slice(1).split("&").forEach((p) => { const [k, x] = p.split("="); if (k in state) state[k] = k === "open" ? x === "1" : k === "card" ? +x : x; });
+
+function h(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v !== null && v !== false) n.setAttribute(k, v);
+  }
+  n.append(...kids.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+  return n;
+}
+const d = () => DATA[state.q];
+const plain = (s) => s.replace(/\*\*[^*]+\*\*/g, "").replace(/^\s*>\s?/gm, "").trim();
+
+/* text with [E1] / [E1, E2] turned into chips */
+function withCites(text) {
+  return text.split(/\s*(\[E\d+(?:,\s*E\d+)*\])/).map((part) => {
+    const m = /^\[(E[\dE, ]+)\]$/.exec(part);
+    return m ? m[1].split(/,\s*/).map((t) => h("button", { class: "cite", "data-tag": t, "aria-label": `Show evidence ${t}`, onclick: () => cite(t) }, t)) : part;
+  }).flat();
+}
+function answerBody() {
+  const text = d().text;
+  if (!text.includes("\n>")) {
+    return h("div", { class: "answer" }, d().provenance.map((p, i) => [h("span", { class: "sent", "data-cites": p.cites.join(" ") }, withCites(p.text)), " "]));
+  }
+  return h("div", { class: "answer" }, text.split("\n").filter((l) => l.trim()).map((line) => {
+    if (line.startsWith("**")) return h("h4", {}, line.replace(/\*\*/g, ""));
+    const tags = (line.match(/E\d+/g) || []).join(" ");
+    return h(line.startsWith(">") ? "blockquote" : "p", {}, h("span", { class: "sent", "data-cites": tags }, withCites(line.replace(/^>\s?/, ""))));
+  }));
+}
+function verdictLine() {
+  const [label, desc] = VERDICT[d().verdict] || [d().verdict, ""];
+  return h("div", { class: `verdict ${d().verdict}` }, h("span", { class: "dot" }), h("b", {}, label), h("span", {}, desc),
+    d().omissions.length ? h("span", { class: "omit" }, `Not answered: ${d().omissions.join(", ")}`) : null);
+}
+
+function docs() {
+  const map = new Map();
+  for (const s of d().sources) {
+    if (!map.has(s.url)) map.set(s.url, { url: s.url, face: "SEC", title: `${s.ticker} ${s.form} · FY${s.fiscal_year}`, meta: `Filed ${s.filing_date} · sec.gov`, tags: [], lines: [] });
+    map.get(s.url).tags.push(s.tag); map.get(s.url).lines.push(s);
+  }
+  return [...map.values()];
+}
+const related = () => d().related.map((r) => ({ url: r.url, face: r.publisher[0], title: r.title, meta: [r.publisher, r.date].filter(Boolean).join(" · "), related: true }));
+const face = (s) => h("span", { class: `face${s.related ? " related" : ""}`, "aria-hidden": "true" }, s.face);
+
+function stackPill(onclick, expanded) {
+  const all = [...docs(), ...related()];
+  const lines = d().sources.length;
+  return h("button", { class: "pill", "aria-expanded": String(expanded), onclick },
+    h("span", { class: "faces" }, all.slice(0, 4).map(face)),
+    h("span", {}, "Sources and proof ", h("small", {}, `${docs().length} filing · ${lines} cited ${lines === 1 ? "line" : "lines"} · ${related().length} related`)));
+}
+
+function evidence(s) {
+  return h("div", { class: `ev ${s.provenance}`, "data-ev": s.tag },
+    h("div", { class: "ev-head" }, h("button", { class: "cite", "data-tag": s.tag, onclick: () => cite(s.tag) }, s.tag), h("span", { class: `tag ${s.provenance}` }, s.provenance)),
+    h("q", {}, s.quote),
+    h("div", { class: "meta" }, s.cite));
+}
+const srcRow = (s) => h("a", { class: "src", href: s.url, target: "_blank", rel: "noopener noreferrer" }, face(s), h("span", {}, h("strong", {}, s.title), h("span", { class: "meta" }, s.meta)));
+function sourceList() {
+  return [h("div", {}, docs().map(srcRow)),
+    related().length ? h("div", {}, h("p", { class: "note" }, "Related, not used in this answer"), related().map(srcRow)) : null];
+}
+function calc(p) {
+  const m = /The change is (.+?)\s*\[/.exec(p.text);
+  return m ? h("div", { class: "calc" }, m[1]) : null;
+}
+function check(p, withText = true) {
+  return h("div", { class: "check" }, h("span", { class: `tag ${p.provenance}` }, p.provenance),
+    h("p", {}, withText ? withCites(plain(p.text)) : p.reason),
+    withText ? h("span", { class: "meta" }, p.reason) : null);
+}
+function uncited() {
+  const used = new Set(d().sources.map((s) => s.tag));
+  const rest = d().evidence_refs.filter((l) => !used.has((/^\[(E\d+)\]/.exec(l) || [])[1]));
+  return rest.length ? h("details", { class: "more" }, h("summary", {}, `Retrieved but not cited (${rest.length})`), h("ul", {}, rest.slice(0, 40).map((l) => h("li", {}, l)))) : null;
+}
+const section = (title, ...kids) => h("section", { class: "group" }, h("h3", { class: "h" }, title), kids);
+
+/* ── variants ── */
+function chat(...kids) { return h("div", { class: "chat" }, h("div", { class: "q" }, d().question), kids); }
+
+const RENDER = {
+  A(anim) {
+    const main = chat(verdictLine(), answerBody(), stackPill(() => set({ open: !state.open }, true), state.open));
+    if (!state.open) return [main];
+    return [main, h("aside", { class: `panel${anim ? " enter" : ""}`, "aria-label": "Sources and proof" },
+      h("div", { class: "panel-head" }, h("h2", { class: "h", style: "margin:0" }, "Sources and proof"), h("button", { class: "x", "aria-label": "Close", onclick: () => set({ open: false }) }, "✕")),
+      section("How each sentence was checked", d().provenance.map((p) => check(p))),
+      section("Evidence quoted", d().sources.map(evidence)),
+      section("Sources", sourceList()), uncited())];
+  },
+  B(anim) {
+    const tabs = { Evidence: d().sources.length, Sources: docs().length + related().length, Checks: d().provenance.length };
+    const body = { Evidence: () => [d().sources.map(evidence), uncited()], Sources: sourceList, Checks: () => d().provenance.map((p) => [check(p), calc(p)]) }[state.tab]();
+    return [chat(verdictLine(), answerBody(), stackPill(() => set({ open: !state.open }, true), state.open),
+      state.open ? h("div", { class: `unfold${anim ? " enter" : ""}` },
+        h("div", { class: "tabs", role: "tablist" }, Object.entries(tabs).map(([t, n]) => h("button", { role: "tab", "aria-selected": String(state.tab === t), onclick: () => set({ tab: t }) }, t, h("span", {}, n)))),
+        h("div", { class: "group", role: "tabpanel" }, body)) : null)];
+  },
+  C(anim) {
+    const byTag = new Map(d().sources.map((s) => [s.tag, s]));
+    const shown = new Set();
+    return [chat(verdictLine(), h("div", { class: "ledger" }, d().provenance.map((p) => h("div", { class: "row" },
+      h("div", { class: "answer" }, h("span", { class: "sent" }, withCites(plain(p.text)))),
+      h("div", { class: "proof" }, check(p, false), calc(p), p.cites.map((t) => {
+        const s = byTag.get(t);
+        if (!s) return null;
+        if (shown.has(t)) return h("p", { class: "note" }, `${t} is quoted above`);
+        shown.add(t); return evidence(s);
+      }))))),
+      stackPill(() => set({ open: !state.open }, true), state.open),
+      state.open ? h("div", { class: `unfold${anim ? " enter" : ""}`, style: "padding-top:16px" }, h("div", { class: "group" }, sourceList(), uncited())) : null)];
+  },
+  D(anim) {
+    const cards = [...docs(), ...related()];
+    const pick = cards[state.card] || cards[0];
+    return [chat(verdictLine(), answerBody(), stackPill(() => set({ open: !state.open }, true), state.open),
+      state.open ? h("div", { class: `group${anim ? " enter" : ""}` },
+        h("div", { class: "deck" }, cards.map((c, i) => h("button", { class: "card", "aria-pressed": String(pick === c), onclick: () => set({ card: i }) },
+          face(c), h("strong", {}, c.title), h("span", { class: "meta" }, c.related ? `Not used · ${c.meta}` : `Cited ${c.tags.join(", ")} · ${c.meta}`)))),
+        h("div", { class: "reader" },
+          h("a", { class: "src", href: pick.url, target: "_blank", rel: "noopener noreferrer" }, face(pick), h("span", {}, h("strong", {}, `${pick.title} ↗`), h("span", { class: "meta" }, pick.meta))),
+          pick.related ? h("p", { class: "note" }, "This link was not used to write or check the answer.")
+            : [pick.lines.map(evidence), h("h3", { class: "h", style: "margin:0" }, "Checks"), d().provenance.map((p) => [check(p), calc(p)]), uncited()])) : null)];
+  },
+};
+
+function lightUp() {
+  if (state.v !== "D" || !state.open) return;
+  const pick = docs()[state.card];
+  if (!pick) return;
+  document.querySelectorAll(".sent").forEach((s) => s.classList.toggle("lit", (s.dataset.cites || "").split(" ").some((t) => pick.tags.includes(t))));
+}
+function cite(tag) {
+  if (state.v === "D") set({ open: true, card: Math.max(0, docs().findIndex((c) => c.tags.includes(tag))) });
+  else if (state.v !== "C") set({ open: true, tab: "Evidence" });
+  const line = document.querySelector(`[data-ev="${tag}"]`);
+  if (!line) return;
+  document.querySelectorAll(".cite.is-on").forEach((c) => c.classList.remove("is-on"));
+  line.querySelector(".cite").classList.add("is-on");
+  line.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+function set(patch, anim = false) {
+  const opening = anim && patch.open === true;
+  Object.assign(state, patch);
+  render(opening);
+}
+function render(anim = false) {
+  const seg = (id, entries, key) => document.getElementById(id).replaceChildren(...entries.map(([k, label]) =>
+    h("button", { "aria-pressed": String(state[key] === k), onclick: () => set({ [key]: k, card: 0, tab: "Evidence" }) }, label)));
+  seg("variants", Object.entries(VARIANTS).map(([k, x]) => [k, x[0]]), "v");
+  seg("questions", Object.entries(NAMES), "q");
+  document.getElementById("about").textContent = VARIANTS[state.v][1];
+  const stage = document.getElementById("stage");
+  stage.className = `stage ${state.v}${state.open ? " open" : ""}`;
+  stage.replaceChildren(...RENDER[state.v](anim));
+  lightUp();
+}
+render();
+</script>
+</body>
+</html>

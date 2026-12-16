@@ -177,8 +177,8 @@ a.btn { text-decoration: none; color: var(--text); }
   padding: 0 16px;
   min-height: 36px;
   gap: 8px;
-  transition: border-color 420ms var(--ease-out), background-color 420ms var(--ease-out),
-              color 420ms var(--ease-out), box-shadow 420ms var(--ease-out), transform 160ms var(--ease-out);
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out),
+              color 150ms var(--ease-out), box-shadow 150ms var(--ease-out), transform 160ms var(--ease-out);
 }
 
 .btn--sm { min-height: 30px; padding: 0 12px; font-size: 0.78125rem; }
@@ -375,7 +375,7 @@ a.brand { color: inherit; text-decoration: none; border-radius: var(--r-full); }
 
 .topbar__side .brand { gap: 10px; }
 
-.topbar__side .brand__mark { display: block; width: 28px; height: 28px; border-radius: 6px; }
+.topbar__side .brand__mark { display: block; width: 28px; height: 28px; }
 
 .topbar__side .brand__name { line-height: 1; }
 
@@ -483,14 +483,13 @@ h1, .company-hero__name { line-height: 1.1; }
     inset 0 -1px 0 rgba(0, 0, 0, 0.18),
     0 1px 2px rgba(0, 0, 0, 0.4),
     0 10px 30px -12px rgba(243, 103, 18, 0.55);
-  transition: transform var(--dur) ease, box-shadow var(--dur) ease, filter var(--dur) ease;
+  transition: transform 150ms ease, box-shadow 150ms ease, filter 150ms ease;
 }
 @media (hover: hover) {
   .btn--primary:hover:not(:disabled) {
     background: linear-gradient(180deg, var(--accent-strong), var(--accent));
     background-color: var(--accent-strong);
     border-color: rgba(255, 255, 255, 0.16);
-    transform: translateY(-2px);
     filter: brightness(1.06);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.32),
@@ -664,3 +663,212 @@ body { -moz-osx-font-smoothing: grayscale; }
 .toast__close { flex: none; min-width: 24px; min-height: 24px; margin-left: auto; background: none; border: 0; color: inherit; cursor: pointer; pointer-events: auto; }
 .side-panel-check, summary.side-panel-section-title { min-height: 24px; }
 .side-panel-body input[type="range"], .compare-sources summary { min-height: 24px; }
+
+/* ── press feedback: shows on pointer-down ───────────────────────────────── */
+.btn:active:not(:disabled), .graph-toolbar__btn:active:not(:disabled), .graph-filter-fab:active,
+.composer__send:active:not(:disabled), .chip:is(button, a):active, .tab:active, .mobile-nav button:active,
+.timeframe-btn:active, .fund-tab:active, .msg__btn:active, .rail-btn:active, .history__new:active { scale: 0.97; }
+.history__item:active, .hmenu__item:active, .palette__item:active { filter: brightness(1.25); }
+
+/* ── reduced transparency: solid surfaces, no blur ───────────────────────── */
+@media (prefers-reduced-transparency: reduce) {
+  *, *::before, *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .btn--ghost, .graph-toolbar, .graph-hint, .graph-count, .graph-inspector, .graph-side-panel,
+  .graph-filter-fab, .graph-legend-card, .side-search__panel, .topbar, .toast, .drawer__head { background: var(--panel-bg); }
+}
+
+/* Last line of a drawer clears the home indicator. */
+.drawer__body { padding-bottom: calc(var(--sp-4) + env(safe-area-inset-bottom)); }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Galaxy graph — "Advanced Graph View"
+   A dark point cloud of small glowing dots in cluster colours over faint
+   hairline links, with a compact control panel on the left and the view
+   controls in a bar along the top. Labels appear only on hover/selection.
+   ══════════════════════════════════════════════════════════════════════════ */
+/* Same surface as the other panels, with a dot grid that graph.js moves as the canvas is dragged. */
+#graph-canvas {
+  background-color: var(--panel-bg) !important;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.14) 1px, transparent 1.6px) !important;
+  background-size: var(--dot-size, 22px) var(--dot-size, 22px) !important;
+  background-position: var(--dot-x, 0) var(--dot-y, 0) !important;
+}
+
+/* nodes: small, glowing, colour by cluster */
+.g-node { --c: #8fb4ff; }
+.g-node:nth-child(7n+1) { --c: #ff8fd8; }
+.g-node:nth-child(7n+2) { --c: #7fe3ff; }
+.g-node:nth-child(7n+3) { --c: #b9a2ff; }
+.g-node:nth-child(7n+4) { --c: #ffe27a; }
+.g-node:nth-child(7n+5) { --c: #f4f4ff; }
+.g-node:nth-child(7n+6) { --c: #7affc8; }
+.g-node.type-company, .g-node.is-root { --c: #ff7a2b; }
+.g-node circle.core, .g-node .core {
+  fill: var(--c) !important;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.55);
+  filter: drop-shadow(0 0 3px var(--c)) !important;
+}
+.g-node.type-company .core, .g-node.is-root .core { transform: scale(0.7); filter: drop-shadow(0 0 7px var(--c)) !important; }
+.g-node.is-hovered .core, .g-node.is-selected .core { fill: #fff !important; transform: scale(0.9); filter: drop-shadow(0 0 8px #fff) !important; }
+.g-node.cited .core, .g-node.is-answer-path .core { fill: var(--c) !important; transform: scale(0.9); filter: drop-shadow(0 0 9px var(--c)) !important; }
+
+/* links: barely there; light up for the hovered/cited path */
+.g-edge { stroke: rgba(190, 200, 255, 0.1) !important; stroke-width: 0.8px; }
+.g-edge.is-dim { opacity: 0.4 !important; }
+.g-edge.is-hot, .g-edge.is-cited, .g-edge.is-answer-path { stroke: rgba(255, 150, 70, 0.8) !important; stroke-width: 1.2px; }
+.g-edge-label { display: none; }
+
+/* labels: only where the user is looking (companies keep theirs) */
+.g-node text.g-node-label { opacity: 0 !important; }
+.g-node.type-company text.g-node-label, .g-node.is-root text.g-node-label,
+.g-node.is-hovered text.g-node-label, .g-node.is-selected text.g-node-label { opacity: 1 !important; }
+
+/* top bar: the view controls, centred */
+.graph-toolbar {
+  top: var(--sp-3); left: 50%; right: auto; transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 2 * var(--sp-3));
+  flex-wrap: nowrap; background: var(--panel-bg); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
+}
+.graph-toolbar__btn { white-space: nowrap; }
+
+/* control panel: left, compact, collapsible sections */
+.graph-side-panel {
+  left: var(--sp-3); right: auto; top: 64px; width: min(244px, calc(100% - 2 * var(--sp-3)));
+  max-height: calc(100% - 64px - var(--sp-3));
+  background: var(--panel-bg); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
+}
+.graph-side-panel.is-collapsed { transform: translateX(calc(-100% - 24px)); }
+.graph-filter-fab { right: auto; left: var(--sp-3); top: var(--sp-3); }
+.side-panel-logo { display: none; }
+.side-panel-brand { font-size: 0.8125rem; font-weight: 650; }
+.side-panel-section { border-top: 1px solid rgba(255, 255, 255, 0.08); padding-block: var(--sp-2); }
+.side-panel-section-title {
+  text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.6875rem; font-weight: 600; color: var(--text-muted);
+}
+.side-panel-fold > summary { gap: var(--sp-2); justify-content: flex-start; }
+.side-panel-fold > summary::after, .side-panel-fold[open] > summary::after { content: none; }
+.side-panel-body .side-slider-row:has(input[type="range"]) { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); align-items: center; gap: var(--sp-2); }
+.graph-side-panel .side-panel-head__actions .btn--icon { width: 28px; height: 28px; min-width: 0; min-height: 0; }
+.side-panel-fold > summary::before { content: "\25B8"; font-size: 0.625rem; color: var(--text-faint); }
+.side-panel-fold[open] > summary::before { content: "\25BE"; }
+.side-panel-body input[type="range"] { appearance: none; -webkit-appearance: none; height: 24px; background: transparent; }
+.side-panel-body input[type="range"]::-webkit-slider-runnable-track { height: 14px; border-radius: 7px; background: rgba(255, 255, 255, 0.1); }
+.side-panel-body input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 28px; height: 14px; border-radius: 7px; background: #fff; border: 0;
+}
+.side-panel-body input[type="range"]::-moz-range-track { height: 14px; border-radius: 7px; background: rgba(255, 255, 255, 0.1); }
+.side-panel-body input[type="range"]::-moz-range-thumb { width: 28px; height: 14px; border-radius: 7px; background: #fff; border: 0; }
+
+@media (max-width: 640px) {
+  .graph-side-panel { top: 64px; }
+  .graph-toolbar { overflow-x: auto; }
+}
+
+/* --- panels run flush to the bottom edge ----------------------------------
+   The workspace used to keep a --panel-gap strip under the panels (and the
+   history drawer was inset by it), which read as dead space. The panels now
+   end at the viewport bottom (wide) or on the bottom nav (<860px); only their
+   top corners stay rounded so they sit square against that edge. Side padding
+   follows the notch so landscape phones don't clip a panel. */
+.workspace {
+  padding-bottom: 0;
+  padding-left: max(var(--panel-gap), env(safe-area-inset-left));
+  padding-right: max(var(--panel-gap), env(safe-area-inset-right));
+}
+.workspace > .panel,
+.workspace > .history,
+.workspace > .chat {
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.history { margin-bottom: 0; }
+
+@media (max-width: 1179px) {
+  .history { inset: 0 auto 0 var(--panel-gap); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+}
+
+@media (max-width: 859px) {
+  .workspace,
+  .app.is-history-collapsed .workspace {
+    padding-bottom: 0;
+    padding-left: max(6px, env(safe-area-inset-left));
+    padding-right: max(6px, env(safe-area-inset-right));
+  }
+  /* the nav already pads for the home indicator; the panel above must not add it twice */
+  .chat__bottom { padding-bottom: 8px; }
+}
+
+/* --- flush panels -----------------------------------------------------------
+   No gap between history, chat and graph, and none around them. A single 1px
+   rule divides neighbours; --panel-gap and --panel-r are 0 in tokens.css, so
+   the layout maths above still holds. */
+.workspace,
+.app.is-history-collapsed .workspace { padding: 0; }
+.panel,
+.history,
+.chat { border: 0; border-radius: 0; }
+.history,
+.chat { border-right: 1px solid var(--panel-border); }
+.splitter { z-index: 5; }
+@media (max-width: 859px) {
+  .panel,
+  .chat { border-radius: 0; }
+  .chat { border-right: 0; }
+}
+
+/* --- three panels on one backdrop, reorderable -----------------------------
+   Three-column widths only. Each panel is a card on one backdrop that fills the
+   window. app.ts places the columns. */
+.panel-grip { display: none; }
+
+@media (min-width: 1180px) {
+  .app:has(.history) .workspace {
+    --deck-gap: 10px;
+    --col-history: var(--w-history);
+    padding: var(--deck-gap);
+    background: var(--surface-2);
+    min-height: 0;
+  }
+  .app.is-history-collapsed:has(.history) .workspace { --col-history: var(--w-rail); padding: var(--deck-gap); }
+  .app:has(.history) .workspace > :is(.panel, .history) {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    box-shadow: 0 0 0 1px var(--panel-border);
+  }
+  .workspace > .is-moving { z-index: 20; opacity: 0.85; }
+  .workspace > .is-drop-target { box-shadow: 0 0 0 2px var(--accent) !important; }
+
+  .panel-grip {
+    display: block;
+    position: absolute;
+    top: 0;
+    left: 50%;
+    z-index: 15;
+    width: 44px;
+    height: 12px;
+    transform: translateX(-50%);
+    cursor: grab;
+    touch-action: none;
+  }
+  .panel-grip::before {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 10px;
+    width: 24px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border-strong);
+  }
+  .panel-grip:active { cursor: grabbing; }
+  .panel-grip:focus-visible::before { background: var(--accent); }
+  @media (hover: hover) {
+    .panel-grip:hover::before { background: var(--accent); }
+  }
+}

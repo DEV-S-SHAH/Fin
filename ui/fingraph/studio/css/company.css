@@ -13,11 +13,7 @@
 .company-panel > * { flex-shrink: 0; }
 .company-hero {
   position: relative;
-  min-height: 340px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px 24px 40px;
+  padding: 24px;
   overflow: clip;
 }
 .company-hero__bg {
@@ -35,64 +31,40 @@
   max-width: min(100%, 1160px);
   width: 100%;
   margin: 0 auto;
-  text-align: center;
-  animation: rise 900ms var(--ease-out) both;
 }
 .company-identity {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-.company-identity__ticker {
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--primary);
-  padding: 6px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: rgba(243, 103, 18, 0.1);
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
 }
 .company-identity__name {
-  font-size: clamp(2rem, 4vw, 3.5rem);
-  font-weight: 600;
-  letter-spacing: -0.035em;
-  line-height: 1.1;
+  font-size: 1.75rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   color: var(--text);
 }
 .company-identity__meta {
   display: flex;
-  align-items: center;
-  gap: 16px;
   flex-wrap: wrap;
-  justify-content: center;
+  margin-top: 4px;
   color: var(--text-muted);
   font-size: 0.875rem;
-  font-weight: 500;
 }
-.company-identity__exchange,
-.company-identity__sector,
-.company-identity__currency {
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-pill);
-  background: var(--surface-2);
-}
+.company-identity__meta > span:not([hidden]) ~ span::before { content: "·"; margin: 0 8px; }
 .company-identity__actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 14px;
-  margin-top: 8px;
+  gap: 8px;
 }
 /* Live Price Card */
 .live-price-card {
   position: relative;
   max-width: 1112px;
-  margin: 24px auto 0;
+  margin: 0 auto;
   padding: 24px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
@@ -108,39 +80,32 @@
   background: linear-gradient(90deg, transparent, var(--primary), var(--accent-2), transparent);
   opacity: 0.6;
 }
-.live-price-card__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 20px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border);
-}
 .price-timeframe {
-  display: flex;
-  gap: 6px;
+  display: inline-flex;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 24px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
 }
 .timeframe-btn {
-  padding: 6px 12px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+  min-height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: none;
   color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 550;
-  transition: all var(--dur-fast) var(--ease);
-}
-.timeframe-btn[aria-pressed="true"] {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-  color: var(--primary);
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 @media (hover: hover) {
-  .timeframe-btn:hover {
-    border-color: var(--primary);
-    background: var(--primary-soft);
-    color: var(--primary);
-  }
+  .timeframe-btn:hover { color: var(--text); }
+}
+.timeframe-btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text);
 }
 .live-price-card__main {
   display: flex;
@@ -326,7 +291,7 @@
   color: var(--text-muted);
   font-size: 0.8125rem;
   font-weight: 550;
-  transition: all var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 @media (hover: hover) {
   .fund-tab:hover { color: var(--text); background: var(--surface-2); }
@@ -424,13 +389,12 @@
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface);
-  transition: all var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 @media (hover: hover) {
   .news-item:hover {
     border-color: var(--border-2);
     background: var(--surface-2);
-    transform: translateX(4px);
   }
 }
 .news-item__thumb {
@@ -547,13 +511,12 @@
   border-radius: var(--r-md);
   background: var(--surface);
   text-align: center;
-  transition: all var(--dur-fast) var(--ease);
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 @media (hover: hover) {
   .peer-card:hover {
     border-color: var(--border-2);
     background: var(--surface-2);
-    transform: translateY(-4px);
   }
 }
 .peer-card__ticker {
@@ -593,20 +556,17 @@
     grid-template-columns: 1fr;
     max-width: 560px;
   }
-  .company-hero { min-height: 380px; }
   .live-price-card { max-width: 512px; }
-  .live-price-card__main { flex-direction: column; gap: 20px; text-align: center; }
-  .price-display { text-align: center; }
+  .live-price-card__main { flex-direction: column; align-items: stretch; gap: 16px; }
+  .timeframe-btn { min-height: 40px; padding: 0 12px; }
   .price-display__mini-chart { width: 100%; flex: none; }
   .live-price-card__stats { grid-template-columns: repeat(3, 1fr); }
   .technicals-grid { grid-template-columns: repeat(2, 1fr); }
   .fund-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 640px) {
-  .company-hero { padding: 24px 16px 32px; min-height: 340px; }
-  .company-identity__name { font-size: 2rem; }
-  .company-identity__meta { gap: 8px; }
-  .live-price-card { padding: 16px; margin: 16px 0 0; }
+  .company-hero { padding: 16px; }
+  .live-price-card { padding: 16px; margin: 0; }
   .live-price-card__stats { grid-template-columns: 1fr; }
   .technicals-grid { grid-template-columns: 1fr; }
   .fund-grid { grid-template-columns: 1fr; }
@@ -616,3 +576,4 @@
 
 /* Tab and range rows wrap, so the last choice is never cut off on a phone. */
 .fundamentals-tabs, .price-timeframe { flex-wrap: wrap; }
+.price-timeframe { align-self: flex-start; }

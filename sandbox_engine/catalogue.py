@@ -6,20 +6,17 @@ here, so a schema change (``buffer.py`` is the source of truth) touches one
 module. Queries are written in the blueprint vocabulary and translated per
 database by ``KnowledgeGraph.execute``.
 
-Each function takes anything with ``execute(cypher, params) -> rows``, and
-degrades (empty / ``None``) rather than raising: a graph with no ``SUBMITTED``
-edges is empty, not broken.
+Each function takes anything with ``execute(cypher, params) -> rows``. A graph
+with no ``SUBMITTED`` edges gives an empty result; a failing read raises, so it
+is never shown as an empty graph.
 """
 
 from __future__ import annotations
 
-import logging
 from collections import OrderedDict
 from typing import Any, Optional, Protocol
 
 __all__ = ["companies", "loaded_tickers", "recent_filings", "scope_to_company"]
-
-log = logging.getLogger(__name__)
 
 
 class _Graph(Protocol):
@@ -32,16 +29,12 @@ def companies(kg: _Graph) -> list[dict[str, Any]]:
     One query returns every filing row -- a graph with three issuers holds a few
     dozen -- and the aggregation happens here.
     """
-    try:
-        rows = kg.execute(
-            "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) "
-            "RETURN c.ticker, c.legal_name, f.form_type, "
-            "f.fiscal_year, f.fiscal_period, f.period_end_date "
-            "ORDER BY c.ticker, f.fiscal_year DESC, f.fiscal_period DESC"
-        )
-    except Exception as exc:
-        log.warning("company overview unavailable: %s", exc)
-        return []
+    rows = kg.execute(
+        "MATCH (c:Company)-[:SUBMITTED]->(f:Filing) "
+        "RETURN c.ticker, c.legal_name, f.form_type, "
+        "f.fiscal_year, f.fiscal_period, f.period_end_date "
+        "ORDER BY c.ticker, f.fiscal_year DESC, f.fiscal_period DESC"
+    )
 
     by_ticker: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
     for ticker, name, form, fy, fp, period_end in rows:
@@ -68,28 +61,20 @@ def companies(kg: _Graph) -> list[dict[str, Any]]:
     return list(by_ticker.values())
 
 
-def loaded_tickers(kg: _Graph) -> Optional[frozenset[str]]:
-    """Tickers with a Company node, or ``None`` when the graph cannot say."""
-    try:
-        rows = kg.execute("MATCH (c:Company) RETURN c.ticker")
-    except Exception as exc:
-        log.warning("catalog status unavailable: %s", exc)
-        return None
+def loaded_tickers(kg: _Graph) -> frozenset[str]:
+    """Tickers with a Company node."""
+    rows = kg.execute("MATCH (c:Company) RETURN c.ticker")
     return frozenset(str(row[0]).strip().upper() for row in rows if row and row[0])
 
 
-def recent_filings(kg: _Graph, ticker: str, limit: int = 10) -> Optional[list[dict[str, Any]]]:
-    """The issuer's newest filings, or ``None`` when the graph cannot say."""
-    try:
-        rows = kg.execute(
-            "MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing) "
-            "RETURN f.form_type, f.fiscal_year, f.fiscal_period, f.period_end_date "
-            f"ORDER BY f.fiscal_year DESC, f.fiscal_period DESC LIMIT {int(limit)}",
-            {"ticker": ticker},
-        )
-    except Exception as exc:
-        log.warning("filings unavailable for %s: %s", ticker, exc)
-        return None
+def recent_filings(kg: _Graph, ticker: str, limit: int = 10) -> list[dict[str, Any]]:
+    """The issuer's newest filings."""
+    rows = kg.execute(
+        "MATCH (c:Company {ticker: $ticker})-[:SUBMITTED]->(f:Filing) "
+        "RETURN f.form_type, f.fiscal_year, f.fiscal_period, f.period_end_date "
+        f"ORDER BY f.fiscal_year DESC, f.fiscal_period DESC LIMIT {int(limit)}",
+        {"ticker": ticker},
+    )
     return [{"form": form, "fiscal_year": fy, "period": fp, "period_end": pe}
             for form, fy, fp, pe in rows]
 

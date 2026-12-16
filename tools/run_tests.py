@@ -25,11 +25,11 @@ ROOT = Path(__file__).resolve().parent.parent
 # feature: (source module names, test file names). Follows the table in AGENTS.md section 7.
 FEATURES = {
     "ingestion": (
-        "parser ingestion loader entity_resolver ufgs_* xbrl_* derived_metrics registry "
+        "parser ingestion hydra_graph memory_graph cypher_sql entity_resolver ufgs_* xbrl_* derived_metrics registry "
         "sec_acquisition drain_staging background",
         "*ingestion* canonical_load router persistence_restart drain_staging",
     ),
-    "schema": ("ddl indexes status loader", "canonical_schema narrative_search graph_status load_budget"),
+    "schema": ("indexes status memory_graph hydra_graph backup", "canonical_load narrative_search graph_status graph_faults"),
     "provenance": (
         "provenance answer_outcome coverage",
         "provenance* verifier coverage_grading partial_disclosure",

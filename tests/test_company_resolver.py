@@ -15,12 +15,15 @@ import time
 import unittest
 from pathlib import Path
 
+import pytest
+
 from sandbox_engine.company_resolver import (
     CompanyIndex,
     CompanyResolver,
     load_index,
     parse_edgar_company_feed,
     refresh_index,
+    SEED_PATH,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -617,3 +620,27 @@ class TestOfflineCacheFallback(unittest.TestCase):
         index = load_index(self.dir / "absent.json", seed_path=None)
         self.assertEqual(len(index), 0)
         self.assertIsNone(index.lookup_ticker("AAPL"))
+
+
+def _seed_index() -> CompanyIndex:
+    """The snapshot of SEC's list shipped with the package."""
+    return load_index(FIXTURES / "no-such-index.json", seed_path=SEED_PATH)
+
+
+@pytest.mark.parametrize("question", [
+    "is it good time to invest in apple",
+    "should i buy apple stock",
+    "are apple shares expensive",
+])
+def test_an_investment_phrase_names_a_lowercase_company(question):
+    assert _seed_index().find_in_text(question).ticker == "AAPL"
+
+
+@pytest.mark.parametrize("question", [
+    "is it a good time to invest in gold",
+    "how much common stock is outstanding",
+    "should i buy penny stock",
+    "should i invest in bonds",
+])
+def test_an_investment_phrase_about_no_company_names_none(question):
+    assert _seed_index().find_in_text(question).ticker is None

@@ -29,7 +29,8 @@ DEFAULT_SEC_USER_AGENT = "FinancialGraphRAG contact@domain.com"
 
 def sec_headers() -> dict[str, str]:
     return {
-        "User-Agent": os.environ.get("SEC_USER_AGENT", DEFAULT_SEC_USER_AGENT),
+        # A blank value (``SEC_USER_AGENT=`` in .env) is "not set": SEC refuses a request with no User-Agent.
+        "User-Agent": os.environ.get("SEC_USER_AGENT", "").strip() or DEFAULT_SEC_USER_AGENT,
         "Accept-Encoding": "gzip",
     }
 

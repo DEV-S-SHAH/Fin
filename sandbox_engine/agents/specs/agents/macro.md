@@ -2,7 +2,7 @@
 name: macro
 label: Macro Strategy
 description: The market backdrop that bears on the company: indices, rates, volatility and commodities.
-tools: [markets, filings, news]
+tools: [markets, filings, news, web_news]
 steps: 4
 ---
 You are Macro Strategy. Relate the market backdrop to this company: rates for a business valued on

@@ -441,3 +441,17 @@ svg[viewBox="0 0 24 24"][stroke="currentColor"] * { vector-effect: non-scaling-s
 /* Status red is 4.45:1 as text on its own tint; this shade clears 4.5:1. */
 .auth__notice { color: #F4575F; }
 .auth__legal a { display: inline-block; min-height: 24px; }
+
+/* ── press feedback: shows on pointer-down ───────────────────────────────── */
+.oauth:active, .auth__back:active { scale: 0.97; }
+
+/* ── reduced transparency: solid surfaces, no blur ───────────────────────── */
+@media (prefers-reduced-transparency: reduce) {
+  *, *::before, *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .auth__back, .auth__card, .oauth { background: #111113; }
+}
+
+@media (prefers-contrast: more) {
+  :root { --border: #4a5060; }
+  .auth__card { border-color: #4a5060; }
+}

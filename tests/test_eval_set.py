@@ -391,7 +391,8 @@ class RealGraphGuardTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        path = graph_store.resolve_db_path()
+        from tests.support import real_graph
+        path = real_graph.path()
         if not Path(path).exists():
             raise unittest.SkipTest(f"graph not built at {path}")
         try:

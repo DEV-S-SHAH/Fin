@@ -40,21 +40,21 @@ def _download_ocr_model() -> None:
         _say(f"could not download OCRia-nano-1: {exc}")
 
 
-def _ask(conn, embedder, ticker: str, question: str, find_pdfs: bool) -> int:
+def _ask(store, embedder, ticker: str, question: str, find_pdfs: bool) -> int:
     try:
-        company = sync.find_company(conn, ticker)
+        company = sync.find_company(store, ticker)
     except sec.SecError as exc:
         print(exc, file=sys.stderr)
         return 1
     try:
-        sync.sync(conn, company, question, embedder, _say)
+        sync.sync(store, company, question, embedder, _say)
     except sec.SecError as exc:  # answer from what is stored, but say it may be out of date
         _say(f"could not check SEC, using stored data only: {exc}")
     if find_pdfs:
-        collect.find_and_add(conn, company, question, embedder, _say)
-    embed_pending(conn, embedder, company.cik)  # also finishes an interrupted earlier run
+        collect.find_and_add(store, company, question, embedder, _say)
+    embed_pending(store, embedder, company.cik)  # also finishes an interrupted earlier run
 
-    hits = search(conn, company.cik, question, embedder=embedder)
+    hits = search(store, company.cik, question, embedder=embedder)
     if not hits:
         print(f"No stored document of {company.name} answers this.")
     for hit in hits:
@@ -64,7 +64,7 @@ def _ask(conn, embedder, ticker: str, question: str, find_pdfs: bool) -> int:
         print(hit.url or hit.document)
 
     if sync.topic_of(question) == "governance":
-        found = graph.connections(conn, company.cik)
+        found = graph.connections(store, company.cik)
         if found:
             print(f"\nConnections stated in SEC ownership forms ({len(found)}):")
         for link in found[:_CONNECTIONS_SHOWN]:
@@ -93,12 +93,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        conn = db.connect()
+        store = db.connect()
     except db.Unavailable as exc:
         print(exc, file=sys.stderr)
         return 1
-    with conn:
-        db.ensure_schema(conn)
+    with store:
         embedder = LocalEmbedder()
         if args.command == "setup":
             embedder.embed_query("ready")
@@ -106,21 +105,21 @@ def main(argv: list[str] | None = None) -> int:
             print("The database and the models are ready.")
             return 0
         if args.command == "ask":
-            return _ask(conn, embedder, args.ticker, args.question, args.find)
+            return _ask(store, embedder, args.ticker, args.question, args.find)
 
         failed = 0
         if args.command in ("add", "find"):
             try:
-                company = sync.find_company(conn, args.ticker)
+                company = sync.find_company(store, args.ticker)
             except sec.SecError as exc:
                 print(exc, file=sys.stderr)
                 return 1
         if args.command == "find":
             started = time.monotonic()
-            added = collect.find_and_add(conn, company, args.topic, embedder, _say)
+            added = collect.find_and_add(store, company, args.topic, embedder, _say)
             print(f"{added} new PDFs stored for {company.name}, keyword-searchable after "
                   f"{time.monotonic() - started:.0f}s.", flush=True)
-            embedded = embed_pending(conn, embedder, company.cik)
+            embedded = embed_pending(store, embedder, company.cik)
             print(f"{embedded} chunks indexed by meaning; total {time.monotonic() - started:.0f}s.")
             return 0
         if args.command == "add":
@@ -128,11 +127,11 @@ def main(argv: list[str] | None = None) -> int:
 
             def load(item: str) -> int:
                 if item.startswith("https://"):
-                    return collect.add_url(conn, company, item, embedder)
-                return add_document(conn, company, Path(item), embedder)
+                    return collect.add_url(store, company, item, embedder)
+                return add_document(store, company, Path(item), embedder)
         else:
             paths = sorted(args.folder.rglob("*.htm"))
-            load = lambda path: ingest_filing(conn, read_filing(path), embedder)  # noqa: E731
+            load = lambda path: ingest_filing(store, read_filing(path), embedder)  # noqa: E731
             if not paths:
                 print(f"no .htm filings under {args.folder}", file=sys.stderr)
                 return 1
@@ -145,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             print(f"{written:5d} new chunks  {path}", flush=True)
         if args.command == "add":
-            embed_pending(conn, embedder, company.cik)  # PDF links are stored text-first
+            embed_pending(store, embedder, company.cik)  # PDF links are stored text-first
         return 1 if failed else 0
 
 

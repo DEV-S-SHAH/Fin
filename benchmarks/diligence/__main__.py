@@ -18,7 +18,7 @@ from benchmarks.diligence.bank import load_bank  # noqa: E402
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--bank", required=True)
-    ap.add_argument("--db", default=str(ROOT / "data" / "sandbox.lbug"))
+    ap.add_argument("--db", default=None)
     ap.add_argument("--out", default=str(ROOT / "benchmarks" / "results" / "diligence"))
     ap.add_argument("--only", default="", help="comma-separated question numbers")
     ap.add_argument("--from-capture", default="", help="re-grade a saved capture instead of asking")

@@ -2,7 +2,7 @@
 """QA evaluation harness for the UFGS graph deployment.
 
 Runs ~55 questions against the deployed ``/api/ask`` endpoint, grades each
-answer against a ground-truth token (loaded from the LadybugDB database) when
+answer against a ground-truth token (loaded from the graph) when
 one is known, and flags answers that claim the fact is absent. Output is a JSON
 report plus a Markdown table written under ``sandbox_engine/_run/``.
 

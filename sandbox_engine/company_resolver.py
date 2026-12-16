@@ -327,6 +327,18 @@ def _typo_distance(a: str, b: str) -> int:
     return d[-1][-1]
 
 
+#: "invest in X", "buy X stock", "X shares": the sentence treats X as a company.
+_INVEST_CUE_RE = re.compile(
+    r"\b(?:invest(?:ing)?\s+in|buy(?:ing)?|sell(?:ing)?)\s+(?P<name>[a-z][a-z0-9&\-]{2,})\b"
+    r"|\b(?P<held>[a-z][a-z0-9&\-]{2,})\s+(?:stock|shares)\b"
+)
+#: Kinds of stock and things people invest in that are also words in SEC names.
+_NOT_A_HOLDING = frozenset({
+    "bank", "bonds", "capital", "common", "crypto", "dividend", "energy", "gold", "growth",
+    "oil", "outstanding", "penny", "preferred", "restricted", "tech", "treasury", "value",
+})
+
+
 #: A misspelt name is only matched to an issuer this prominent (SEC's market-cap
 #: order). Typo tolerance on the long tail would turn ordinary words into SPACs.
 _TYPO_MAX_RANK = 2500
@@ -642,6 +654,9 @@ class CompanyIndex:
         * the subject of "does … do / make / sell" -- "what does anthropic do";
         * the whole of "what is X" -- "what is netflix".
 
+        * what is bought or held -- "invest in apple", "apple stock". Only a
+          prominent issuer's name counts, with no typo tolerance.
+
         It must also name exactly one company (whole name, else a unique name
         prefix). "What is the gap between…" has no cue and stays prose.
         """
@@ -656,6 +671,9 @@ class CompanyIndex:
             profile = any(m.group("name") == word
                           for r in (_PROFILE_CUE_RE, _IS_LISTED_RE, _WHAT_IS_RE) for m in r.finditer(text))
             if not (possessive or after_company_word or does_do or profile):
+                invested = self._invested(word, text)
+                if invested is not None:
+                    return invested
                 continue
             norm = normalize_name(word)
             records = self._exact.get(norm) or self._prefix.get(norm) or []
@@ -667,6 +685,17 @@ class CompanyIndex:
                 if outcome is not None:
                     return outcome
         return None
+
+    def _invested(self, word: str, text: str) -> Optional[Resolution]:
+        """The prominent issuer an investment phrase names by *word*, if exactly one."""
+        if word in _NOT_A_HOLDING or not any(
+                word in (m.group("name"), m.group("held")) for m in _INVEST_CUE_RE.finditer(text)):
+            return None
+        norm = normalize_name(word)
+        records = [r for r in (self._exact.get(norm) or self._prefix.get(norm) or [])
+                   if self._rank.get(r.cik, len(self._rank)) < _TYPO_MAX_RANK]
+        outcome = self._outcome(records, word)
+        return outcome if outcome.status == RESOLVED else None
 
     def _typo_outcome(self, norm: str, word: str) -> Optional[Resolution]:
         """A cued word one slip away from exactly one prominent issuer's first word.

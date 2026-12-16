@@ -12,7 +12,7 @@ Usage::
 
     python -m benchmarks.questionnaire [--only id,id] [--out PATH]
 
-Runs in-process against ``data/sandbox.lbug`` (read-only, no server). Issuers
+Runs in-process against the built graph (HydraDB). Issuers
 outside the graph take the cold-start route and need network access; a step
 that fails is recorded in the report, not hidden.
 """
@@ -154,7 +154,7 @@ def _in_process() -> tuple[Ask, Followups]:
     os.environ.setdefault("RAG_ANSWER_MODE", "resolver")
     from sandbox_engine import answering
     from sandbox_engine import graph_store
-    kg = graph_store.KnowledgeGraph(ROOT / "data" / "sandbox.lbug")
+    kg = graph_store.KnowledgeGraph(graph_store.graph_target())
     return (lambda question: answering.ask_rag(kg, question)), (lambda result: answering.followups_for(kg, result))
 
 

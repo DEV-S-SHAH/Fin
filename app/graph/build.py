@@ -6,9 +6,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Callable
 
-import psycopg
-
 from ..sources import sec
+from ..store.db import Store
 from . import ownership
 
 _YEARS = 3
@@ -28,21 +27,16 @@ class Connection:
     url: str
 
 
-def _store(conn: psycopg.Connection, link: ownership.Link, filed: date, url: str) -> None:
-    with conn.transaction():
-        for cik, kind, name in ((link.person_cik, link.kind, link.person),
-                                (link.company_cik, "company", link.company)):
-            conn.execute(
-                "INSERT INTO node (cik, kind, name) VALUES (%s, %s, %s) ON CONFLICT (cik) DO NOTHING",
-                (cik, kind, name))
-        conn.execute(
-            "INSERT INTO edge (src, dst, relation, title, filed, url) VALUES (%s, %s, %s, %s, %s, %s) "
-            "ON CONFLICT (src, dst, relation) DO UPDATE SET title = EXCLUDED.title, filed = EXCLUDED.filed, "
-            "url = EXCLUDED.url WHERE edge.filed <= EXCLUDED.filed",
-            (link.person_cik, link.company_cik, link.relation, link.title, filed, url))
+def _store(store: Store, link: ownership.Link, filed: date, url: str) -> None:
+    for cik, kind, name in ((link.person_cik, link.kind, link.person),
+                            (link.company_cik, "company", link.company)):
+        if not store.rows("SELECT 1 FROM node WHERE cik = ?", (cik,)):
+            store.put("node", {"cik": cik, "kind": kind, "name": name})
+    store.link({"src": link.person_cik, "dst": link.company_cik, "relation": link.relation,
+                "title": link.title, "filed": filed.isoformat(), "url": url})
 
 
-def _read(conn: psycopg.Connection, filer: str, refs: list[sec.FilingRef],
+def _read(store: Store, filer: str, refs: list[sec.FilingRef],
           report: Callable[[str], None]) -> tuple[list[ownership.Link], int]:
     links: list[ownership.Link] = []
     failed = 0
@@ -55,12 +49,12 @@ def _read(conn: psycopg.Connection, filer: str, refs: list[sec.FilingRef],
             report(f"skipped ownership form {ref.accession}: {exc}")
             continue
         for link in found:
-            _store(conn, link, ref.filed, url)
+            _store(store, link, ref.filed, url)
         links.extend(found)
     return links, failed
 
 
-def build(conn: psycopg.Connection, cik: str, index: list[sec.FilingRef], report: Callable[[str], None]) -> bool:
+def build(store: Store, cik: str, index: list[sec.FilingRef], report: Callable[[str], None]) -> bool:
     """Add the company's directors, officers and their other boards. False if anything was missed."""
     since = date.today() - timedelta(days=365 * _YEARS)
 
@@ -69,7 +63,7 @@ def build(conn: psycopg.Connection, cik: str, index: list[sec.FilingRef], report
                 and r.document.endswith(".xml")][:limit]
 
     report("reading who the directors and officers are")
-    links, failed = _read(conn, cik, recent(index, _COMPANY_FORMS), report)
+    links, failed = _read(store, cik, recent(index, _COMPANY_FORMS), report)
     directors = list(dict.fromkeys(
         link.person_cik for link in links if link.company_cik == cik and link.relation == "DIRECTOR_OF"))
     report(f"checking the other boards of {len(directors[:_DIRECTORS])} directors")
@@ -80,17 +74,17 @@ def build(conn: psycopg.Connection, cik: str, index: list[sec.FilingRef], report
             failed += 1
             report(f"skipped a director: {exc}")
             continue
-        failed += _read(conn, person, recent(theirs, _FORMS_PER_DIRECTOR), report)[1]
+        failed += _read(store, person, recent(theirs, _FORMS_PER_DIRECTOR), report)[1]
     return failed == 0
 
 
-def connections(conn: psycopg.Connection, cik: str) -> list[Connection]:
+def connections(store: Store, cik: str) -> list[Connection]:
     """Two hops: everyone linked to the company, then every other company they are linked to."""
-    rows = conn.execute(
-        "WITH people AS (SELECT DISTINCT src FROM edge WHERE dst = %(cik)s) "
+    rows = store.rows(
+        "WITH people AS (SELECT DISTINCT src FROM edge WHERE dst = :cik) "
         "SELECT p.name, e.relation, e.title, c.cik, c.name, e.filed, e.url "
         "FROM edge e JOIN people USING (src) JOIN node p ON p.cik = e.src JOIN node c ON c.cik = e.dst "
-        "ORDER BY (e.dst <> %(cik)s), p.name, c.name, e.relation",
+        "ORDER BY (e.dst <> :cik), p.name, c.name, e.relation",
         {"cik": cik},
     )
-    return [Connection(*row) for row in rows]
+    return [Connection(*row[:5], date.fromisoformat(row[5]), row[6]) for row in rows]
