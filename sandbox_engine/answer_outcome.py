@@ -18,7 +18,8 @@ from .provenance import EvidenceRef, GradedAnswer, citation_tags, summarise_sour
 #: Evidence kinds that are the filing's own prose rather than a figure line.
 PROSE_KINDS = ("DocumentChunk", "RiskFactor", "Filing excerpt", "Business overview")
 _PERIOD_WORDS = {"3M": "Quarter ended", "6M": "Six months ended",
-                 "9M": "Nine months ended", "FY": "Fiscal year ended"}
+                 "9M": "Nine months ended", "FY": "Fiscal year ended",
+                 "instant": "As of"}
 _SOURCE_QUOTE_CHARS = 400
 _SEC_ACCESSION = re.compile(r"^\d{10}-\d{2}-\d{6}$")
 
@@ -51,7 +52,7 @@ def figure_parts(ev: EvidenceRef) -> "tuple[str, str, str, str] | None":
     if "(%)" in text.split(" — ", 1)[0]:
         number, currency = f"{number}%", ""
     period = ""
-    span = re.search(r"period (3M|6M|9M|FY) ending (\d{4}-\d{2}-\d{2})", text)
+    span = re.search(r"period (3M|6M|9M|FY|instant) ending (\d{4}-\d{2}-\d{2})", text)
     if span:
         try:
             end = date.fromisoformat(span.group(2))
@@ -128,9 +129,10 @@ def sources_for(evidence_refs: Sequence[EvidenceRef], used_tags: Sequence[str]) 
         ref = by_tag.get(tag)
         if ref is None:
             continue
+        web = text(ref.source_url)
         out.append({
             "tag": tag,
-            "kind": "filing",
+            "kind": "web" if web else "filing",
             # The same reading the answer shows; the full line stays in
             # ``evidence_refs`` for the provenance view.
             "quote": clip_words(readable_evidence(ref), _SOURCE_QUOTE_CHARS),
@@ -143,8 +145,8 @@ def sources_for(evidence_refs: Sequence[EvidenceRef], used_tags: Sequence[str]) 
             "period_end": text(ref.source_period_end),
             "section": text(ref.source_section),
             "cite": ref.cite(),
-            "url": edgar_url(text(ref.source_cik), text(ref.source_form_type),
-                             text(ref.source_accession)),
+            "url": web or edgar_url(text(ref.source_cik), text(ref.source_form_type),
+                                    text(ref.source_accession)),
         })
     return out
 

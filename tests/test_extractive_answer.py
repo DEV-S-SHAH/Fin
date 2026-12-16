@@ -58,6 +58,12 @@ class ReadableEvidenceTests(unittest.TestCase):
         self.assertEqual(readable_evidence(ref("E17", text)),
                          "Gross Margin · Quarter ended Jul 26, 2026 · 75%")
 
+    def test_a_balance_sheet_figure_reads_as_of_its_date(self) -> None:
+        text = ("Total Assets — Statement: balance_sheet, Class: balance_sheet; "
+                "Reported June 27, 2026: value=383,266.00 USD, period instant ending 2026-06-27")
+        self.assertEqual(readable_evidence(ref("E9", text)),
+                         "Total Assets · As of Jun 27, 2026 · 383,266 USD")
+
     def test_a_line_it_cannot_parse_is_left_as_is(self) -> None:
         self.assertEqual(readable_evidence(ref("E1", "Net Sales: 416,161")), "Net Sales: 416,161")
 
