@@ -17,6 +17,7 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from .. import deadline as question_limit
 from ..provenance import Evidence
+from ..retrieval import _is_overview_question
 from . import specs, tools
 from .evidence import Ledger
 from .messages import Model, Reply, ToolCall
@@ -32,7 +33,9 @@ _MAIN = (
     "answer needs and no more: read data yourself for a narrow question, brief the one specialist "
     "who owns a discipline, or brief several in one step so they work at once. Make every independent "
     "call in the same step, never one after another. A question about one filing topic (segments, "
-    "a risk, a figure) needs one or two reads, not a specialist. For a known kind of "
+    "a risk, a figure) needs one or two reads, not a specialist. For what the company does, read "
+    "the filing's own business description first; background is Wikipedia, dated, a last resort. "
+    "For a known kind of "
     "research, read its skill first. When you have enough, reply without calling a tool; the "
     "answer is written next, from the evidence and the reports. Your closing reply is not read: "
     "make it the single word DONE.\n\n" + _CITING
@@ -104,6 +107,16 @@ def _loop(role: str, system: str, task: str, schemas: list, steps: int, model: M
     return ""
 
 
+_TOTALS = "What were revenue, operating income and net income in the latest fiscal year?"
+
+#: Added to a "what does X do?" question, after the filings have been read for it.
+_OVERVIEW = (
+    "\n\nThe filings were searched for this and returned:\n{found}\n\n"
+    "Answer from the filings: what the company sells, its segments, and the latest revenue and "
+    "profit. Read what is missing with financials or filings."
+)
+
+
 def run_research(
     kg: Any,
     question: str,
@@ -119,12 +132,24 @@ def run_research(
     ctx = tools.Context(kg, ticker, ledger, filters or {})
     team, skills = specs.load("agents"), specs.load("skills")
     reports: dict[str, str] = {}
+    # A question about the business is answered from the filings. Offered an encyclopedia
+    # summary, a model takes it and reads nothing else, so it is not offered one here.
+    task, withheld = question, ()
+    if _is_overview_question(question):
+        task += _OVERVIEW.format(found="\n".join(
+            _run_tool(ctx, (name,), ToolCall("overview", name, json.dumps(args)))
+            for name, args in (
+                ("financials", {"question": _TOTALS}),
+                ("filings", {"query": question}))))
+        withheld = ("background",)
+        note("Read the filings' business description and latest results")
     deadline = time.monotonic() + question_limit.remaining(_BUDGET_SECONDS)
 
     def specialist(spec: specs.Spec, task: str) -> str:
         return _loop(
             spec.name, _SPECIALIST.format(body=spec.body, ticker=ticker), task,
-            [tools.TOOLS[t].schema for t in spec.tools], spec.steps, model, deadline,
+            [tools.TOOLS[t].schema for t in spec.tools if t not in withheld], spec.steps,
+            model, deadline,
             lambda calls: [_run_tool(ctx, spec.tools, c) for c in calls])
 
     def run_main(calls: list[ToolCall]) -> list[str]:
@@ -167,11 +192,11 @@ def run_research(
         ticker=ticker,
         agents="\n".join(f"- {s.name}: {s.description}" for s in team.values()),
         skills="\n".join(f"- {s.name}: {s.description}" for s in skills.values()) or "- none")
-    schemas = [t.schema for t in tools.TOOLS.values()] + [
+    schemas = [t.schema for t in tools.TOOLS.values() if t.name not in withheld] + [
         _function("brief", "Brief a specialist and get its report.",
                   agent={"type": "string", "enum": list(team)}, task={"type": "string"}),
         _function("read_skill", "How to carry out a known kind of research.",
                   name={"type": "string", "enum": list(skills)}),
     ]
-    _loop("main", system, question, schemas, _MAIN_STEPS, model, deadline, run_main)
+    _loop("main", system, task, schemas, _MAIN_STEPS, model, deadline, run_main)
     return ResearchResult(ledger.evidence, reports, list(ledger.nodes.values()), ledger.edges)

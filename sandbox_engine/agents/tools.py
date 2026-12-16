@@ -133,6 +133,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          _external(lambda c: sources.studies(c.ticker, _company_name(c)))),
     Tool("discussions", "Recent articles and blog posts about the company shared on Hacker News.",
          _external(lambda c: sources.discussions(c.ticker, _company_name(c)))),
-    Tool("background", "Wikipedia's summary of what the company is.",
+    Tool("background", "Wikipedia's summary of the company: third-party and often dated. Use it only "
+                       "when the filings do not describe the business, and say it is Wikipedia.",
          _external(lambda c: sources.background(c.ticker, _company_name(c)))),
 )}

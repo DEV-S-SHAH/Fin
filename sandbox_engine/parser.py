@@ -70,7 +70,7 @@ import re
 import time
 import warnings
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
@@ -1097,6 +1097,38 @@ def extract_cells(
     if len(cells) < min_rows:
         return "", []
     return classify_statement(labels), cells
+
+
+def name_goodwill_breakdowns(
+    tables: Sequence[tuple[str, list[TableCell]]],
+) -> list[tuple[str, list[TableCell]]]:
+    """Name the rows of a goodwill-by-segment table as goodwill.
+
+    The goodwill note's table has segments for rows and dates for columns, and
+    nothing in it says what is measured: left alone, "Intelligent Cloud" becomes
+    a line item holding 25,741, which reads as that segment's revenue. A table
+    is that breakdown when its "Total" row is the filing's reported goodwill on
+    at least two dates.
+    """
+    goodwill = {
+        (cell.period, cell.number.value)
+        for _, cells in tables for cell in cells if cell.canonical_name == "Goodwill"
+    }
+    named: list[tuple[str, list[TableCell]]] = []
+    for category, cells in tables:
+        totals = [c for c in cells if _normalise_label(c.label).lower() == "total"]
+        if sum((c.period, c.number.value) in goodwill for c in totals) >= 2:
+            category = "balance_sheet"
+            cells = [
+                replace(
+                    cell, category=category,
+                    canonical_name="Goodwill" if cell in totals
+                    else f"Goodwill: {cell.canonical_name}",
+                )
+                for cell in cells
+            ]
+        named.append((category, cells))
+    return named
 
 
 # ---------------------------------------------------------------------------
@@ -2235,14 +2267,12 @@ class FilingParser:
         currency = metadata["currency"]
         year_end = self._year_end(raw)
         filing_period_end = filing_period_end_iso(metadata)
-        for frame in self.tables(raw):
-            if frame is None or frame.empty:
-                continue
-            category, cells = extract_cells(
-                frame, year_end=year_end, filing_period_end=filing_period_end
-            )
-            if not cells:
-                continue
+        tables = [
+            extract_cells(frame, year_end=year_end, filing_period_end=filing_period_end)
+            for frame in self.tables(raw)
+            if frame is not None and not frame.empty
+        ]
+        for category, cells in name_goodwill_breakdowns(tables):
             for cell in cells:
                 node_id, name = self._metric_id(
                     cell.canonical_name, cell.period, metadata.get("ticker", "")

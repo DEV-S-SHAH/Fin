@@ -364,3 +364,24 @@ def test_new_research_hosts_are_allowed_and_others_are_not():
     for host in ("news.google.com", "api.openalex.org", "hn.algolia.com"):
         assert host in DEFAULT_CONFIG.allowed_hosts
     assert not validate_url("https://blog.example/x", DEFAULT_CONFIG)[0]
+
+
+def test_a_business_question_reads_the_filings_and_is_not_offered_wikipedia(kg):
+    model = Scripted(main=[call("brief", agent="equity", task="What does Apple do?"), say("done")],
+                     equity=[say("Sales were reported [E1].")])
+
+    result = agents.run_research(kg, "What does Apple do?", "AAPL", model=model)
+
+    assert result.evidence, "the filings were read before the model chose anything"
+    messages, tools = model.seen["main"][0]
+    assert "[E1]" in messages[-1]["content"]
+    for turns in model.seen.values():
+        assert "background" not in {t["function"]["name"] for t in turns[0][1]}
+
+
+def test_the_team_is_told_the_filing_describes_the_business_before_wikipedia():
+    """'What does X do?' answered from a dated Wikipedia line instead of the 10-K."""
+    from sandbox_engine.agents import specs, team, tools
+    assert "last resort" in team._MAIN
+    assert "only when the filings do not describe" in tools.TOOLS["background"].schema["function"]["description"]
+    assert "Item 1" in specs.load("agents")["equity"].body
