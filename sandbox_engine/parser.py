@@ -1099,34 +1099,52 @@ def extract_cells(
     return classify_statement(labels), cells
 
 
-def name_goodwill_breakdowns(
+#: Balances a note splits by segment, and the balance-sheet rows that add up to
+#: each. Neither table says in its rows what it measures.
+_SPLIT_BALANCES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Goodwill", re.compile(r"^goodwill$", re.I)),
+    ("Unearned Revenue", re.compile(r"unearned revenue", re.I)),
+)
+
+
+def _amount_year(period: str) -> str:
+    """The year of a period key: a note's bare "2025" column is FY2025, the balance sheet's a date."""
+    year = re.search(r"(?:19|20)\d{2}", period)
+    return year.group() if year else period
+
+
+def name_balance_breakdowns(
     tables: Sequence[tuple[str, list[TableCell]]],
 ) -> list[tuple[str, list[TableCell]]]:
-    """Name the rows of a goodwill-by-segment table as goodwill.
+    """Name the rows of a balance-by-segment table after the balance.
 
-    The goodwill note's table has segments for rows and dates for columns, and
-    nothing in it says what is measured: left alone, "Intelligent Cloud" becomes
-    a line item holding 25,741, which reads as that segment's revenue. A table
-    is that breakdown when its "Total" row is the filing's reported goodwill on
-    at least two dates.
+    Such a table has segments for rows and dates for columns, so left alone
+    "Intelligent Cloud" becomes a line item holding 25,741, which reads as that
+    segment's revenue. A table is a split of a balance when its "Total" row is
+    what the filing's own rows for that balance add up to, on two dates or more.
     """
-    goodwill = {
-        (cell.period, cell.number.value)
-        for _, cells in tables for cell in cells if cell.canonical_name == "Goodwill"
-    }
+    reported: dict[str, set[tuple[str, float]]] = {}
+    for measure, pattern in _SPLIT_BALANCES:
+        for _, cells in tables:
+            sums: dict[str, float] = {}
+            for cell in cells:
+                if pattern.search(_normalise_label(cell.label)):
+                    sums[cell.period] = sums.get(cell.period, 0.0) + cell.number.value
+            reported.setdefault(measure, set()).update(
+                (_amount_year(period), value) for period, value in sums.items())
     named: list[tuple[str, list[TableCell]]] = []
     for category, cells in tables:
         totals = [c for c in cells if _normalise_label(c.label).lower() == "total"]
-        if sum((c.period, c.number.value) in goodwill for c in totals) >= 2:
-            category = "balance_sheet"
-            cells = [
-                replace(
-                    cell, category=category,
-                    canonical_name="Goodwill" if cell in totals
-                    else f"Goodwill: {cell.canonical_name}",
-                )
-                for cell in cells
-            ]
+        for measure, amounts in reported.items():
+            if sum((_amount_year(c.period), c.number.value) in amounts for c in totals) >= 2:
+                category = "balance_sheet"
+                cells = [
+                    replace(cell, category=category,
+                            canonical_name=measure if cell in totals
+                            else f"{measure}: {cell.canonical_name}")
+                    for cell in cells
+                ]
+                break
         named.append((category, cells))
     return named
 
@@ -2272,7 +2290,7 @@ class FilingParser:
             for frame in self.tables(raw)
             if frame is not None and not frame.empty
         ]
-        for category, cells in name_goodwill_breakdowns(tables):
+        for category, cells in name_balance_breakdowns(tables):
             for cell in cells:
                 node_id, name = self._metric_id(
                     cell.canonical_name, cell.period, metadata.get("ticker", "")
