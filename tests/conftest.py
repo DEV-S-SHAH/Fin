@@ -28,4 +28,7 @@ def _no_network(monkeypatch):
     monkeypatch.setattr("sandbox_engine.tier1_fetch.SECRuntimeFetcher.get_budgeted", offline)
     from sandbox_engine import coldstart_overlay
     monkeypatch.setattr(coldstart_overlay, "_DEFAULT", None)
+    # A remembered answer from one test must never answer another.
+    from sandbox_engine import answer_cache
+    answer_cache.clear()
     yield

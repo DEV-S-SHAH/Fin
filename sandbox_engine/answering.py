@@ -60,6 +60,7 @@ from . import coldstart_sources
 from . import market_data
 from . import deadline
 from . import env_settings
+from . import answer_cache
 from . import extractive
 from . import graph_store
 from . import llm_client
@@ -91,12 +92,22 @@ Format (every sentence is checked against the tags it cites, so keep claims in f
 - Show any arithmetic inline in the sentence that cites its inputs, e.g. "155,237 / 331,839 = 46.8% [E1, E2]."
 - Keep the whole answer under about 120 words unless the question asks for a breakdown.
 - Do not use headings, tables, bold labels on their own line, or a closing summary without citations.
+
+Tone and quality:
+- Write like a sharp analyst briefing a colleague: plain, direct, confident. No filler ("it is worth noting"), no restating the question, no mention of "the evidence" or "the context".
+- Answer every part of the question, in the order it was asked. A question with two parts gets a first sentence for each.
+- Lead with what the reader asked for. When the question is how something is split or ranked, give each part's own reported figure with its period, one cited sentence per part, before any description. Add a share only with its arithmetic in the same sentence ("162,850 / 177,837 = 91.6% [E27, E37]"), and state a total only when an evidence line carries it or you sum cited lines inline.
+- Name each period exactly as the filing does ("fiscal 2026", "the quarter ended July 26, 2026"), and never mix periods in one comparison without saying so.
+- Leave out boilerplate that does not bear on the question, such as generic accounting-policy steps, unless the question asks for it.
+- Prefer the most recent period the evidence covers, then say which one it is.
+- If part of the question is not in the evidence, say so in one short final sentence, and name what is missing.
 """
 
 
 #: Added for the research team, whose questions ask for more than one figure.
 AGENTS_FORMAT = """
-This question was researched by a team. Up to eight bullets and about 250 words are fine. The
+This question was researched by a team. Up to six bullets and about 200 words are fine; spend them on
+the figures and the facts that answer the question, not on background. The
 research reports below are notes, not evidence: cite only evidence tags, and drop any claim in a
 report that its evidence does not carry. Lines marked EXTERNAL are third-party market data, so say
 that they are. Give a recommendation only if the user asked for one."""
@@ -1658,4 +1669,16 @@ def ask_rag(
     filters = {name: value for name, value in (
         ("fiscal_year", fiscal_year), ("fiscal_quarter", fiscal_quarter),
         ("form_type", form_type)) if value is not None}
-    return _model_route(run, routing, mode, filters)
+    # The model path is the slow one, so a repeat of the same question over the
+    # same graph, model and mode is answered from memory (answer_cache.py).
+    cache_key = answer_cache.key(
+        question, routing.ticker, mode, tuple(sorted(filters.items())),
+        llm_client.get_backends().resolve().get("model"))
+    remembered = answer_cache.get(cache_key)
+    if remembered is not None:
+        detail("synthesis", "Answered from memory: this question was already answered over the same filings")
+        remembered["stage_latencies_ms"] = timer.as_wire()
+        return remembered
+    payload = _model_route(run, routing, mode, filters)
+    answer_cache.put(cache_key, payload)
+    return payload

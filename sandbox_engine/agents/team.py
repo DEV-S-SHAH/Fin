@@ -30,9 +30,12 @@ _CITING = (
 _MAIN = (
     "You lead a financial research team answering one question about {ticker}. Gather what the "
     "answer needs and no more: read data yourself for a narrow question, brief the one specialist "
-    "who owns a discipline, or brief several in one step so they work at once. For a known kind of "
+    "who owns a discipline, or brief several in one step so they work at once. Make every independent "
+    "call in the same step, never one after another. A question about one filing topic (segments, "
+    "a risk, a figure) needs one or two reads, not a specialist. For a known kind of "
     "research, read its skill first. When you have enough, reply without calling a tool; the "
-    "answer is written next, from the evidence and the reports.\n\n" + _CITING
+    "answer is written next, from the evidence and the reports. Your closing reply is not read: "
+    "make it the single word DONE.\n\n" + _CITING
     + "\n\nSpecialists:\n{agents}\n\nSkills:\n{skills}"
 )
 _SPECIALIST = (
@@ -42,9 +45,9 @@ _SPECIALIST = (
 _WRAP_UP = "The limit is reached. Reply now from what you have, and say what is missing."
 
 #: Steps the main agent may take, the last of which has no tools.
-_MAIN_STEPS = 6
+_MAIN_STEPS = 4
 #: How much of one question's time the research may use before it must wrap up.
-_BUDGET_SECONDS = 240.0
+_BUDGET_SECONDS = 90.0
 
 
 class ResearchResult(NamedTuple):

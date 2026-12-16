@@ -616,7 +616,10 @@ def chat(messages: list, tools: list, *, role: str) -> "tuple[str, list[tuple[st
         request["tools"] = tools
     if extra:
         request["extra_body"] = extra
+    started = time.perf_counter()
     message = client.chat.completions.create(**request).choices[0].message
+    log.info("agent turn %s on %s took %.1fs (%d tool call(s))", role, request["model"],
+             time.perf_counter() - started, len(message.tool_calls or []))
     return message.content or "", [
         (c.id, c.function.name, c.function.arguments) for c in message.tool_calls or []]
 
